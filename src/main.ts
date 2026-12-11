@@ -105,25 +105,46 @@ function mount(): Runtime {
         <span>语音</span>
       </a>
     `;
-    wrap.querySelector('a')?.addEventListener('click', (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      openPanel();
-      try {
-        const menuEl = hostDocument.getElementById('extensionsMenu');
-        if (menuEl) menuEl.style.display = 'none';
-      } catch {
-        /* ignore */
-      }
-    });
     menu.appendChild(wrap);
     return true;
   }
 
-  // 酒馆会在切聊天时重建扩展菜单：周期检查比常驻 MutationObserver 便宜
+  /**
+   * 点击走**事件委托**，不挂在元素上。
+   * 热更新之后旧实例的入口可能没删干净（酒馆会重建 #extensionsMenu），
+   * 那种残留元素上的旧监听指向的是已经 unmount 的 Vue 实例——点了没反应。
+   * 委托到 document 上，不管点到的是哪一份入口，召出的都是当前这个面板。
+   */
+  function onMenuClick(event: Event): void {
+    const target = event.target as HTMLElement | null;
+    if (!target || typeof target.closest !== 'function') return;
+    if (!target.closest(`#${MENU_ID}`)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    openPanel();
+    try {
+      const menuEl = hostDocument.getElementById('extensionsMenu');
+      if (menuEl) menuEl.style.display = 'none';
+    } catch {
+      /* ignore */
+    }
+  }
+  hostDocument.addEventListener('click', onMenuClick, true);
+  disposers.push(() => hostDocument.removeEventListener('click', onMenuClick, true));
+
+  // 酒馆会在切聊天时重建扩展菜单：周期检查比常驻 MutationObserver 便宜。
+  // 头几秒密一点——扩展菜单常常比脚本晚挂上去，等 6 秒用户早以为坏了。
+  let ticks = 0;
   menuTimer = setInterval(() => {
+    ticks += 1;
     if (!hostDocument.getElementById(MENU_ID)) insertMenu();
-  }, 6000);
+    if (ticks === 20 && menuTimer) {
+      clearInterval(menuTimer);
+      menuTimer = setInterval(() => {
+        if (!hostDocument.getElementById(MENU_ID)) insertMenu();
+      }, 6000);
+    }
+  }, 400);
   insertMenu();
 
   function dispose(): void {

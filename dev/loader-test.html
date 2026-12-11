@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>loader harness · 假酒馆 + 真加载器</title>
+<style>
+  html, body { margin: 0; background: #15151a; color: #ddd; font: 13px/1.6 system-ui, sans-serif; }
+  #extensionsMenu { position: fixed; right: 10px; top: 10px; background: #26262e; padding: 8px; border-radius: 10px; z-index: 1; }
+  #extensionsMenu .list-group-item { display: flex; gap: 6px; align-items: center; color: #cfe3ff; text-decoration: none; padding: 6px 10px; }
+  #log { position: fixed; left: 10px; top: 10px; right: 230px; bottom: 10px; overflow: auto; white-space: pre-wrap;
+         font-family: ui-monospace, SFMono-Regular, monospace; font-size: 11px; color: #9fe0b0; }
+</style>
+</head>
+<body>
+<div id="extensionsMenu"></div>
+<pre id="log"></pre>
+<script>
+  window.__log = [];
+  window.P = function (s) {
+    window.__log.push(String(s));
+    document.getElementById('log').textContent = window.__log.join('\n');
+  };
+
+  // —— 假酒馆：加载器和 bundle 会用到的几样东西 ——
+  window.toastr = {
+    info: function (m) { P('toastr.info: ' + m); },
+    success: function (m) { P('toastr.success: ' + m); },
+    warning: function (m) { P('toastr.warning: ' + m); },
+    error: function (m) { P('toastr.error: ' + m); },
+  };
+  window.SillyTavern = {
+    getContext: function () {
+      return { chatId: 'harness-chat', name2: '柏', characters: [{ name: '柏' }, { name: '林' }], characterId: 0 };
+    },
+  };
+  window.onerror = function (m, s, l) { P('PAGE ERROR: ' + m + ' @' + l); };
+  window.addEventListener('unhandledrejection', function (e) {
+    P('PAGE REJECT: ' + (e.reason && e.reason.message ? e.reason.message : e.reason));
+  });
+
+  window.__clickMenu = function () {
+    var a = document.getElementById('st-voice-menu-entry');
+    if (!a) return 'no menu entry';
+    a.click();
+    return 'clicked';
+  };
+
+  window.__state = function () {
+    var api = window.STVoice;
+    return {
+      hasApi: !!api,
+      build: api ? api.build : null,
+      version: api ? api.version : null,
+      menuEntry: !!document.getElementById('st-voice-menu-entry'),
+      rootContainer: !!document.getElementById('st-voice-root'),
+      vvRoot: !!document.querySelector('.vv-root'),
+      panel: !!document.querySelector('.vv-panel'),
+      isOpen: api && typeof api.isOpen === 'function' ? api.isOpen() : null,
+      diag: api && typeof api.diag === 'function' ? api.diag() : null,
+    };
+  };
+
+  // —— 用真的加载器：读 loader/voice-loader.json 的 content，写进 iframe 执行 ——
+  // 酒馆助手就是这么跑的：脚本在 iframe 里，面板挂在 window.parent 上。
+  // iframe 默认铺满，和酒馆里一致；?frame=zero 可以模拟"脚本 iframe 是 0×0"的宿主。
+  var zero = /[?&]frame=zero/.test(location.search);
+  var frame = document.createElement('iframe');
+  frame.id = 'script-frame';
+  frame.style.cssText = zero
+    ? 'position:fixed;width:0;height:0;border:0;left:-9999px;'
+    : 'position:fixed;inset:0;width:100%;height:100%;border:0;';
+  document.body.appendChild(frame);
+
+  var doc = frame.contentDocument;
+  doc.open();
+  doc.write('<!doctype html><html><body></body></html>');
+  doc.close();
+
+  var hook = doc.createElement('script');
+  hook.textContent =
+    'window.onerror=function(m,s,l){try{parent.P("IFRAME ERROR: "+m+" @"+l)}catch(e){}};' +
+    'window.addEventListener("unhandledrejection",function(e){try{parent.P("IFRAME REJECT: "+(e.reason&&e.reason.message||e.reason))}catch(x){}});';
+  doc.body.appendChild(hook);
+
+  fetch('../loader/voice-loader.json')
+    .then(function (r) { return r.json(); })
+    .then(function (json) {
+      P('loader info: ' + json.info);
+      // ?local=1 时直接跑本地 dist，不走 GitHub——改完代码还没推的时候用它验
+      if (/[?&]local=1/.test(location.search)) {
+        return fetch('../dist/st-voice.js?t=' + Date.now())
+          .then(function (r) { return r.text(); })
+          .then(function (code) {
+            P('local bundle: ' + code.slice(0, 80));
+            var s = doc.createElement('script');
+            s.textContent = code;
+            doc.body.appendChild(s);
+            P('local bundle injected');
+          });
+      }
+      var s = doc.createElement('script');
+      s.textContent = json.content;
+      doc.body.appendChild(s);
+      P('loader injected, waiting for bundle…');
+    })
+    .catch(function (e) { P('loader fetch failed: ' + e.message); });
+</script>
+</body>
+</html>

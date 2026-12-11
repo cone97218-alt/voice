@@ -1362,27 +1362,27 @@
   }
 }
 
-@media (max-width: 720px) {
-  /* 手机端全屏：贴边、不留圆角。
-     高度用 --vv-vh（App.vue 里按 visualViewport 实时写），不要用 vh——
-     手机浏览器的 100vh 按"地址栏收起"算，地址栏一露出来就比可视区高，
-     再叠加 margin:auto 居中，面板上下各被裁掉一截（"半截在屏幕外"）。
-     --vv-vh 没写进来时退回 100dvh，再退回 100vh。 */
-  .vv-panel {
-    top: var(--vv-vt, 0px);
-    left: 0;
-    right: 0;
-    bottom: auto;
-    margin: 0;
-    width: 100%;
-    height: 100vh;
-    height: 100dvh;
-    height: var(--vv-vh, 100dvh);
-    max-height: none;
-    border: 0;
-    border-radius: 0;
-  }
+/* 手机端全屏：贴边、不留圆角。
+   这里不用媒体查询判断"是不是手机"——媒体查询量的是 iframe 的视口，而面板挂在宿主页面上，
+   酒馆助手的脚本 iframe 可能只有 0×0，判断会错。data-layout 由 App.vue 按宿主视口写。
+   高度用 --vv-vh（宿主的 visualViewport 高度）：手机浏览器的 100vh 按"地址栏收起"算，
+   地址栏一露出来就比可视区高，再叠加居中，面板上下各被裁掉一截（"半截在屏幕外"）。 */
+.vv-root[data-layout='phone'] .vv-panel {
+  top: var(--vv-vt, 0px);
+  left: 0;
+  right: 0;
+  bottom: auto;
+  margin: 0;
+  width: 100%;
+  height: 100vh;
+  height: 100dvh;
+  height: var(--vv-vh, 100dvh);
+  max-height: none;
+  border: 0;
+  border-radius: 0;
+}
 
+@media (max-width: 720px) {
   .vv-head {
     padding: 12px 14px 10px 16px;
     gap: 10px;

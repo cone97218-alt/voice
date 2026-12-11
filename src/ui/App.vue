@@ -100,18 +100,36 @@ watch(
 );
 
 /**
+ * 面板挂在**宿主页面**上，所以量尺寸也必须量宿主，不能量 iframe。
+ * 酒馆助手跑脚本的 iframe 可能只有 0×0 或者几十像素（它只是个执行壳），
+ * 拿它的 visualViewport 算出来的高度会让面板塌成一条缝——看起来就是"点了没反应"。
+ */
+function hostViewport(): { width: number; height: number; top: number } {
+  const view = hostWindow.visualViewport;
+  const width = view && view.width > 0 ? view.width : hostWindow.innerWidth;
+  const height = view && view.height > 0 ? view.height : hostWindow.innerHeight;
+  return {
+    width: Math.round(width || 0),
+    height: Math.round(height || 0),
+    top: Math.max(0, Math.round(view?.offsetTop || 0)),
+  };
+}
+
+/**
  * 手机端面板高度不能靠 vh：手机浏览器的 100vh 是按"地址栏收起"算的，地址栏一露出来，
  * 面板就比可视区高，再叠加居中，上下各被裁掉一截——就是"半截在屏幕外"。
- * 所以手机上直接用 visualViewport 的真实高度/偏移写成 --vv-vh / --vv-vt，CSS 只负责用。
- * （键盘弹起时 visualViewport 也会缩，这里跟着缩，输入框不会被顶到屏幕外。）
+ * 这里把宿主的真实可视高度写进 --vv-vh，并顺手把"是不是手机"落到 data-layout 上。
+ * （不靠 CSS 媒体查询判断手机：媒体查询量的是 iframe，不是宿主。）
  */
 function syncViewport(): void {
   const el = root.value;
   if (!el) return;
-  const view = window.visualViewport;
-  const height = view && view.height > 0 ? view.height : window.innerHeight;
-  el.style.setProperty('--vv-vh', `${Math.round(height)}px`);
-  el.style.setProperty('--vv-vt', `${Math.round(view?.offsetTop || 0)}px`);
+  const { width, height, top } = hostViewport();
+  // 量不到（iframe 被裁成 0）时给个下限，宁可铺满也不要塌成 0
+  const safeHeight = height > 240 ? height : Math.max(hostWindow.innerHeight || 0, 640);
+  el.style.setProperty('--vv-vh', `${safeHeight}px`);
+  el.style.setProperty('--vv-vt', `${top}px`);
+  el.dataset.layout = width > 0 && width <= 720 ? 'phone' : 'desktop';
 }
 
 function onViewportChange(): void {
@@ -140,18 +158,18 @@ onMounted(() => {
   applyTheme(root.value, settings.value.general);
   syncViewport();
   hostWindow.addEventListener('keydown', onKey, true);
-  window.addEventListener('resize', onViewportChange);
-  window.addEventListener('orientationchange', onViewportChange);
-  window.visualViewport?.addEventListener('resize', onViewportChange);
-  window.visualViewport?.addEventListener('scroll', onViewportChange);
+  hostWindow.addEventListener('resize', onViewportChange);
+  hostWindow.addEventListener('orientationchange', onViewportChange);
+  hostWindow.visualViewport?.addEventListener('resize', onViewportChange);
+  hostWindow.visualViewport?.addEventListener('scroll', onViewportChange);
 });
 
 onBeforeUnmount(() => {
   hostWindow.removeEventListener('keydown', onKey, true);
-  window.removeEventListener('resize', onViewportChange);
-  window.removeEventListener('orientationchange', onViewportChange);
-  window.visualViewport?.removeEventListener('resize', onViewportChange);
-  window.visualViewport?.removeEventListener('scroll', onViewportChange);
+  hostWindow.removeEventListener('resize', onViewportChange);
+  hostWindow.removeEventListener('orientationchange', onViewportChange);
+  hostWindow.visualViewport?.removeEventListener('resize', onViewportChange);
+  hostWindow.visualViewport?.removeEventListener('scroll', onViewportChange);
   offQueue();
 });
 </script>
