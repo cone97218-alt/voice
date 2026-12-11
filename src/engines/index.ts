@@ -1,5 +1,6 @@
 import { registerEngine } from './registry';
 import { fishEngine } from './fish';
+import { minimaxEngine } from './minimax';
 
 /**
  * 内置引擎在这里注册。
@@ -12,6 +13,7 @@ export function bootstrapEngines(): void {
   if (done) return;
   done = true;
   registerEngine(fishEngine);
+  registerEngine(minimaxEngine);
 }
 
 export { getEngine, listEngines, registerEngine } from './registry';

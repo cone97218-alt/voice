@@ -163,7 +163,7 @@ function toggleGroup(id: string, groupId: string): void {
           @change="patch(def.id, 'relay', ($event.target as HTMLInputElement).value)"
         />
       </div>
-      <div class="vv-field">
+      <div class="vv-field" v-if="'relayApi' in connOf(def.id)">
         <label>中转接口格式</label>
         <select class="vv-select" :value="connOf(def.id).relayApi || 'fish'" @change="patch(def.id, 'relayApi', ($event.target as HTMLSelectElement).value)">
           <option value="fish">和官方一样</option>

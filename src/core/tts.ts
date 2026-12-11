@@ -124,13 +124,14 @@ const KEY_SWITCH = new Set([401, 402, 403, 429]);
 
 /**
  * 连接配置里"会影响声音"的部分：参与缓存 key。
- * 密钥 / 当前密钥 / 中转地址不参与 —— 换密钥、换中转不应该让整库音频重新计费。
+ * 密钥 / 当前密钥 / 中转地址 / GroupId 不参与 —— 换密钥、换中转、换账号不应该让整库音频重新计费。
  */
 function soundOf(conn: Record<string, any>): Record<string, unknown> {
-  const { keys: _k, current: _c, relay: _r, ...rest } = conn;
+  const { keys: _k, current: _c, relay: _r, groupId: _g, ...rest } = conn;
   void _k;
   void _c;
   void _r;
+  void _g;
   return rest;
 }
 

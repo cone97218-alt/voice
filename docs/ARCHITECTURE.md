@@ -12,7 +12,7 @@
 仓库 `cone97218-alt/voice`、脚本 `dist/st-voice.js`、接口 `window.STVoice` / `window.STVoiceLoader`、
 设置 `localStorage['st-voice:settings:v1']`、数据库 IndexedDB `st-voice`。以后新增的名字也照这个来。
 
-- 第一家引擎：**Fish Audio**（原生 `/v1/tts` 与 OpenAI 格式中转两种形态）。
+- 引擎：**Fish Audio**（原生 `/v1/tts` 与 OpenAI 格式中转两种形态）、**MiniMax**（`/v1/t2a_v2`，hex 解码，情绪走 `voice_setting.emotion`）。
 - 并发调度是自己写的（小手机没有并发概念），见 `src/core/queue.ts`。
 - UI 与相册同一套视觉语言（CSS 变量 `--vv-*`），并开放自定义样式给用户。
 
@@ -47,6 +47,7 @@ voice/
    │  ├─ types.ts          EngineDef 契约（groups 声明式控件 / build / decode / voices / balance / validate）
    │  ├─ registry.ts       注册表（注册时顺带登记出厂配置）
    │  ├─ fish.ts           Fish Audio
+   │  ├─ minimax.ts        MiniMax（hex 解码 / 情绪枚举 / 声音效果器）
    │  └─ index.ts          内置引擎在这里注册
    ├─ state/               界面状态
    │  ├─ app.ts            打开/页签/轻提示/播放器（单音轨）
@@ -154,10 +155,12 @@ npm run build         # → dist/st-voice.js + dist/version.json + loader/voice-
 | 被拒的密钥永久拉黑 | 一次 429 之后这把密钥整个会话都不再用 | 被拒状态 10 分钟过期 |
 | 面板容器 `pointer-events: none` | 面板和遮罩点不动 | 遮罩 / 面板 / toast 显式 `pointer-events: auto` |
 | 酒馆的全局样式渗进面板 | 字体、行高被宿主改掉 | `.vv-root { all: initial }` 后再设自己的 |
+| MiniMax 把错误藏在 200 里 | `base_resp.status_code = 1004` 时不换密钥，整池只有第一把在挨骂 | `decode()` 把它包成 `HttpError(401/402/429)`，密钥轮换照常生效 |
+| MiniMax 的 `whisper` / `fluent` 只有 2.6 系列认 | 发给 2.8 会报参数不合法 | `gateEmotion()` 里按模型降级成 `calm` |
 
 ## 8. 还没做的（按清单的批次）
 
-- 其余引擎：MiniMax / ElevenLabs / MiMo / 豆包 / 自定义接口模板（清单第 3 节有抄哪里）
+- 其余引擎：ElevenLabs / MiMo / 豆包 / 自定义接口模板（清单第 3 节有抄哪里）
 - 正文配音层：台词格式、朗读规则提示词、音效库（清单 A–K 组）
 - 相册留声改为调用 `window.STVoice.synthesize()`
 - GitHub Actions 自动构建（现在是在本地构建后手动提交 `dist/`）
