@@ -1,0 +1,156 @@
+# voice（voice）架构说明
+
+> 给接手的人（或下一个 AI）看的。读完这一份就知道文件在哪、为什么这样分、下一步往哪加。
+> 复刻范围与「去哪里抄」见上一级的 `TTS复刻清单.md`；本文只讲**这个工程本身**。
+
+## 1. 它是什么
+
+柏宝绘系列里独立的**语音端**：一个酒馆助手全局脚本，内置多家 TTS 引擎、角色音色绑定、音频缓存、用量账本、密钥池与并发调度。
+相册的「留声」、以后的正文配音、任何第三方脚本都通过 `window.STBaiBaiVoice` 调它，自己不碰网络和缓存。
+
+- 第一家引擎：**Fish Audio**（原生 `/v1/tts` 与 OpenAI 格式中转两种形态）。
+- 并发调度是自己写的（小手机没有并发概念），见 `src/core/queue.ts`。
+- UI 与相册同一套视觉语言（CSS 变量 `--vv-*`），并开放自定义样式给用户。
+
+## 2. 工作目录
+
+```
+voice/
+├─ package.json            名称 st-baibai-voice；脚本 dev / build / typecheck
+├─ vite.config.ts          IIFE 单文件库构建（name = STBaiBaiVoice）
+├─ tsconfig.json           strict；@/* → src/*
+├─ scripts/build.mjs       构建：vite → CSS 内联 → 计算 buildHash → 写 dist/version.json 和 loader/voice-loader.json
+├─ loader/loader.js        酒馆助手里装的「远程加载器」（本地缓存启动 + 多镜像校验热更新）
+├─ loader/voice-loader.json 构建生成，直接导入酒馆助手即可
+├─ docs/ARCHITECTURE.md    本文
+└─ src/
+   ├─ main.ts              入口：挂载、暴露 window.STBaiBaiVoice、扩展菜单入口、热更新时的实例清理
+   ├─ api.ts               对外接口的唯一来源（VoiceApi）
+   ├─ core/                ★ 与界面无关的能力，任何一层都可以 import
+   │  ├─ build.ts          构建期常量（版本、build hash）
+   │  ├─ env.ts            宿主环境（酒馆跑在 window.parent）
+   │  ├─ settings.ts       设置的唯一真相（localStorage）；出厂配置登记
+   │  ├─ keys.ts           密钥清洗 / 校验 / 打码
+   │  ├─ http.ts           请求：超时 + 取消 + 酒馆 /proxy/ 兜底 + 状态码人话
+   │  ├─ audio.ts          字节 → 可播 Blob（PCM 封 WAV、G711、hex/base64）
+   │  ├─ hash.ts           缓存 key 的计算（什么参与、什么不参与）
+   │  ├─ idb.ts            极小 IndexedDB 封装（两张表：audio / ledger）
+   │  ├─ cache.ts          音频缓存（LRU，上限来自设置）
+   │  ├─ ledger.ts         用量账本（按天 + 引擎 + 设备）
+   │  ├─ queue.ts          ★ 并发调度器：按引擎限流、同 key 合并、优先级、取消
+   │  └─ tts.ts            ★ 合成流水线：角色 → 引擎 → 缓存 → 排队 → 密钥轮换 → 解码 → 记账
+   ├─ engines/             ★ 每家语音服务一个文件
+   │  ├─ types.ts          EngineDef 契约（groups 声明式控件 / build / decode / voices / balance / validate）
+   │  ├─ registry.ts       注册表（注册时顺带登记出厂配置）
+   │  ├─ fish.ts           Fish Audio
+   │  └─ index.ts          内置引擎在这里注册
+   ├─ state/               界面状态
+   │  ├─ app.ts            打开/页签/轻提示/播放器（单音轨）
+   │  ├─ useSettings.ts    设置的响应式镜像
+   │  └─ theme.ts          皮肤旋钮 → CSS 变量；customCss 注入
+   ├─ ui/                  Vue 组件
+   │  ├─ App.vue           外壳：标题栏 + 页签 + 内容区 + toast
+   │  ├─ Engines.vue       引擎页（卡片由 EngineDef.groups 自动生成）
+   │  ├─ Roles.vue         角色页：谁用哪把嗓子
+   │  ├─ Library.vue       音频库：缓存列表 + 用量
+   │  ├─ SettingsView.vue  通用设置 + 自定义样式 + 数据导入导出
+   │  ├─ Field.vue         通用字段控件（所有表单一格都是它）
+   │  └─ format.ts         字节/时间/摘要格式化
+   └─ styles/main.css      设计令牌与全部样式（--vv-*）
+```
+
+带 ★ 的是最该先读的五个文件。
+
+## 3. 数据长什么样
+
+全部存在 `localStorage['st-baibai-voice:settings:v1']`，音频和账本在 IndexedDB `st-baibai-voice`。
+
+```jsonc
+{
+  "version": 1,
+  "general": { "theme": "system", "accent": "#ff9d7a", "radius": 26, "density": "comfy",
+               "defaultLanguage": "zh", "concurrency": 2, "timeoutMs": 60000,
+               "proxyFallback": true, "cacheEnabled": true, "cacheLimitMB": 200, "customCss": "" },
+  "connections": {
+    "fish": { "keys": ["…"], "current": 0, "model": "s2.1-pro", "relay": "", "relayApi": "fish",
+              "params": { "speed": 1, "volume": 0, "format": "mp3", "sampleRate": 44100, "…": "…" } }
+  },
+  "roles": [ { "id": "role_x", "name": "柏宝", "engine": "fish", "model": "", "voice": "<音色 id>",
+               "language": "zh", "volume": 1 } ]
+}
+```
+
+约定：**连接配置里只有 `keys / current / model`（以及引擎自己的 `relay` 之类）是平级字段，所有"影响声音的参数"都放在 `params` 下**，并且每一个都必须对应 `groups` 里声明的一个控件。这样缓存签名可以统一取 `params` 整块。
+
+## 4. 请求是怎么走完的
+
+```
+synthesize({ role, text, emotion })
+  → findRole()                      没有角色就直接给 engine + voice
+  → engine.build(conn, req, key)    引擎只负责"拼出要发的请求"
+  → cacheKeyOf()                    引擎/模型/音色/情绪/文本/格式/采样率/params 参与；密钥、中转不参与
+  → cacheGet()  命中直接返回
+  → queue.submit()                  同 key 合并；按引擎限流；优先级高的先走
+      ↳ 逐个密钥发请求               401/402/403/429 换下一个密钥（被拒 10 分钟）；5xx / 网络错误不换
+      ↳ engine.decode()             特殊返回格式在这里解
+      ↳ toBlob()                    PCM 封 WAV、G711 解码
+  → ledgerVoice() + cachePut()      只在新生成时记账
+```
+
+试听 `audition()` 是同一条路的精简版：不排队、不落缓存、不记账。
+
+## 5. 怎么加东西
+
+### 加一家引擎
+1. 新建 `src/engines/xxx.ts`，实现 `EngineDef`：
+   - `groups`：参数控件声明（界面自动生成，不用写 UI）；
+   - `build()`：必须；`decode()` / `voices()` / `balance()` / `validate()` / `decorate()` 按需；
+   - 如果有控件管不到的连接字段（中转之类），写 `defaults: () => ({ relay: '' })`。
+2. 在 `src/engines/index.ts` 里 `registerEngine(xxxEngine)`。
+3. 完了。设置页会出现新卡片，默认配置自动进入设置，密钥池 / 缓存 / 账本 / 并发全部自动生效。
+
+### 加一个页签
+1. `src/state/app.ts` 的 `TabId` 加一项；
+2. `src/ui/App.vue` 的 `TABS` 加一项，`views` 映射里加组件；
+3. `src/ui/` 下新建组件。
+
+### 加一种表单控件
+`src/engines/types.ts` 的 `FieldType` 加类型，`src/ui/Field.vue` 加一个分支。所有引擎和设置页同时受益。
+
+### 加一个对外方法
+只在 `src/api.ts` 的 `VoiceApi` 里加。内部模块随时可以重排，这个对象的方法只增不改名。
+
+### 让用户能自定义外观
+不要在组件里写死颜色，一律用 `--vv-*` 变量；新变量加在 `styles/main.css` 的 `.vv-root`，并在 `[data-mode='light']` 里给亮色值。
+用户在设置页写 `customCss`，注入在所有样式之后，可以覆盖任何 `.vv-*`。
+
+## 6. 构建与安装
+
+```bash
+npm install
+npm run typecheck     # vue-tsc
+npm run build         # → dist/st-baibai-voice.js + dist/version.json + loader/voice-loader.json
+```
+
+装进酒馆：把 `loader/voice-loader.json` 导入酒馆助手（它会从 GitHub 拉取 bundle 并热更新）。
+**加载器里的仓库地址是 `cone97218-alt/voice`，这个仓库目前还没有创建**——第一次发布前要先建仓库、把工程推上去，并确认 `OWNER / REPO / BRANCH` 三行正确。
+
+本地预览（不需要酒馆）：`npx vite` 后用一个带 `window.SillyTavern.getContext()` 桩的页面加载 `dist/st-baibai-voice.js` 即可。
+
+## 7. 已经踩过的坑（别再踩）
+
+| 坑 | 后果 | 现在的做法 |
+|---|---|---|
+| 构建占位符写成裸标识符 `typeof __X__` | 替换后变成 `typeof 0.1.0`，整份 bundle 语法错误 | 占位符放在字符串里、用正则判断格式（`core/build.ts`） |
+| 引擎参数平铺在连接配置里 | 缓存签名要逐个字段枚举，漏一个就会"改了参数还听到旧声音" | 统一放 `params`，签名取整块 |
+| 同一句话连点两次 | 两次都排队、都计费 | `queue` 的 inflight 索引覆盖"排队中 + 运行中" |
+| 被拒的密钥永久拉黑 | 一次 429 之后这把密钥整个会话都不再用 | 被拒状态 10 分钟过期 |
+| 面板容器 `pointer-events: none` | 面板和遮罩点不动 | 遮罩 / 面板 / toast 显式 `pointer-events: auto` |
+| 酒馆的全局样式渗进面板 | 字体、行高被宿主改掉 | `.vv-root { all: initial }` 后再设自己的 |
+
+## 8. 还没做的（按清单的批次）
+
+- 其余引擎：MiniMax / ElevenLabs / MiMo / 豆包 / 自定义接口模板（清单第 3 节有抄哪里）
+- 正文配音层：台词格式、朗读规则提示词、音效库（清单 A–K 组）
+- 相册留声改为调用 `window.STBaiBaiVoice.synthesize()`
+- 仓库创建与首次发布；GitHub Actions 自动构建

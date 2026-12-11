@@ -1,0 +1,306 @@
+import { cacheGet, cachePut } from './cache';
+import { toBlob } from './audio';
+import { HttpError, httpReason, request } from './http';
+import { hashKey, hashParts } from './hash';
+import { ledgerVoice } from './ledger';
+import { maskKey } from './keys';
+import { queue } from './queue';
+import { getSettings, updateConnection, type RoleRoute } from './settings';
+import { requireEngine } from '../engines/registry';
+import type { BuiltRequest, EngineDef, SynthRequest } from '../engines/types';
+
+/**
+ * 合成流水线：**这一层是唯一需要懂"怎么拿到音频"的地方**。
+ *
+ *   解析角色 → 选引擎 → 拼请求 → 查缓存 → 排队 → 发请求（密钥轮换）→ 解码 → 存缓存 → 记账
+ *
+ * 上层（相册留声、正文配音、第三方脚本）只调 synthesize()，拿一个 Blob 就走。
+ * 试听走 audition()：不写账本、不落缓存、不排队 —— 换音色试来试去不该污染缓存。
+ */
+
+export interface SynthOptions {
+  /** 角色名：按设置里的绑定找音色；找不到就必须直接给 engine + voice */
+  role?: string;
+  text: string;
+  emotion?: string;
+  engine?: string;
+  model?: string;
+  voice?: string;
+  language?: string;
+  /** 越大越先做：用户点的 10，提前生成 5，后台预读 1 */
+  priority?: number;
+  signal?: AbortSignal;
+}
+
+export interface SynthResult {
+  blob: Blob;
+  engine: string;
+  model: string;
+  voice: string;
+  fromCache: boolean;
+  /** 缓存 key，界面"音频库"里用它定位 */
+  key: string;
+}
+
+export interface VoiceStatus {
+  ready: boolean;
+  /** 不能用的原因（说人话） */
+  missing: string;
+  role: string;
+  engine: string;
+}
+
+export function findRole(role: string): RoleRoute | null {
+  const name = String(role || '').trim();
+  if (!name) return null;
+  return getSettings().roles.find((item) => item.name === name) || null;
+}
+
+export function voiceStatus(role: string): VoiceStatus {
+  const route = findRole(role);
+  const engineId = route?.engine || '';
+  if (!route) return { ready: false, missing: '还没有给这个角色绑定音色', role, engine: engineId };
+  if (!route.voice) return { ready: false, missing: '这个角色还没有选音色', role, engine: engineId };
+  const conn = getSettings().connections[route.engine];
+  if (!conn) return { ready: false, missing: `引擎 ${route.engine} 没有配置`, role, engine: engineId };
+  try {
+    const def = requireEngine(route.engine);
+    const error = def.validate?.(conn) || '';
+    if (error) return { ready: false, missing: error, role, engine: engineId };
+  } catch (error) {
+    return { ready: false, missing: error instanceof Error ? error.message : String(error), role, engine: engineId };
+  }
+  return { ready: true, missing: '', role, engine: engineId };
+}
+
+/* ── 密钥池 ──────────────────────────────────────────────────────────── */
+
+/** 被拒绝的密钥：key → 到期时间。过期后自动重新参与轮换（429 多半是暂时限流）。 */
+const refused = new Map<string, Map<string, number>>();
+const REFUSE_MS = 10 * 60 * 1000;
+
+function refusedOf(engine: string): Map<string, number> {
+  let set = refused.get(engine);
+  if (!set) {
+    set = new Map();
+    refused.set(engine, set);
+  }
+  return set;
+}
+
+function isRefused(engine: string, key: string): boolean {
+  const until = refusedOf(engine).get(key);
+  if (!until) return false;
+  if (until <= Date.now()) {
+    refusedOf(engine).delete(key);
+    return false;
+  }
+  return true;
+}
+
+function keysOf(conn: Record<string, any> | undefined): string[] {
+  return Array.isArray(conn?.keys) ? conn.keys.map(String).filter(Boolean) : [];
+}
+
+/** 这次请求要用的密钥顺序：从"正在用"那个开始，跳过被拒的，转一圈。 */
+function keyOrder(engine: string, conn: Record<string, any> | undefined): string[] {
+  const keys = keysOf(conn);
+  if (!keys.length) return [''];
+  const start = Math.min(Math.max(0, Number(conn?.current) || 0), keys.length - 1);
+  const ordered = [...keys.slice(start), ...keys.slice(0, start)];
+  const usable = ordered.filter((key) => !isRefused(engine, key));
+  return usable.length ? usable : ordered;
+}
+
+function markRefused(engine: string, key: string): void {
+  if (!key) return;
+  refusedOf(engine).set(key, Date.now() + REFUSE_MS);
+}
+
+/** 401/402/403/429 才换密钥；500 类不换（服务自己的问题，换密钥也没用）。 */
+const KEY_SWITCH = new Set([401, 402, 403, 429]);
+
+/* ── 缓存签名 ────────────────────────────────────────────────────────── */
+
+/**
+ * 连接配置里"会影响声音"的部分：参与缓存 key。
+ * 密钥 / 当前密钥 / 中转地址不参与 —— 换密钥、换中转不应该让整库音频重新计费。
+ */
+function soundOf(conn: Record<string, any>): Record<string, unknown> {
+  const { keys: _k, current: _c, relay: _r, ...rest } = conn;
+  void _k;
+  void _c;
+  void _r;
+  return rest;
+}
+
+async function cacheKeyOf(engineId: string, model: string, voice: string, emotion: string, text: string, built: BuiltRequest, conn: Record<string, any>): Promise<string> {
+  return hashKey(
+    hashParts({
+      engine: engineId,
+      model,
+      voice,
+      emotion,
+      text,
+      format: built.format,
+      sampleRate: built.sampleRate,
+      // 语速、温度等所有生成参数都在里面：改了任何一项都该重新生成
+      extras: { params: soundOf(conn) },
+    }),
+  );
+}
+
+function reasonOf(def: EngineDef<any>, error: unknown, keys: string[]): string {
+  if (error instanceof DOMException) return error.name === 'TimeoutError' ? '请求超时，请稍后再试' : '已取消';
+  if (error instanceof HttpError) return `${def.name}：${httpReason(error.status)}${error.body ? `（${maskKey(error.body.slice(0, 200), keys)}）` : ''}`;
+  return error instanceof Error ? error.message : String(error || '生成失败');
+}
+
+export async function synthesize(options: SynthOptions): Promise<SynthResult> {
+  const settings = getSettings();
+  const route = options.role ? findRole(options.role) : null;
+  const engineId = options.engine || route?.engine || '';
+  if (!engineId) throw new Error('没有指定引擎，也没有给这个角色绑定音色');
+
+  const def: EngineDef<any> = requireEngine(engineId);
+  const conn = settings.connections[engineId];
+  if (!conn) throw new Error(`引擎 ${def.name} 没有配置`);
+
+  const text = String(options.text || '').trim();
+  if (!text) throw new Error('配音文本不能为空');
+  if (text.length > 20000) throw new Error('这一段超过 20000 字，请按台词分段提交');
+
+  const voice = String(options.voice || route?.voice || '').trim();
+  const model = String(options.model || route?.model || conn.model || def.defaultModel).trim();
+  if (!voice) throw new Error('请先选择音色');
+  const language = String(options.language || route?.language || settings.general.defaultLanguage || 'zh');
+  const emotion = options.emotion || '';
+
+  const req: SynthRequest = { text, emotion, voice, model, language };
+  const probe = def.build(conn, req, null);
+  const key = await cacheKeyOf(engineId, model, voice, emotion, text, probe, conn);
+
+  const cached = await cacheGet(key);
+  if (cached) {
+    return { blob: cached, engine: engineId, model, voice, fromCache: true, key };
+  }
+
+  const keys = keyOrder(engineId, conn);
+  const blob = await queue.submit<Blob>({
+    key,
+    engine: engineId,
+    priority: options.priority ?? 10,
+    signal: options.signal,
+    run: async (signal) => {
+      let lastError: unknown = null;
+      for (const keyValue of keys) {
+        const built: BuiltRequest = def.build(conn, req, keyValue || null);
+        try {
+          const response = await request(built.url, {
+            method: built.method,
+            headers: built.headers,
+            body: built.body,
+            signal,
+          });
+          if (!response.ok) {
+            const body = await response.text().catch(() => '');
+            lastError = new HttpError(httpReason(response.status), response.status, body);
+            if (KEY_SWITCH.has(response.status) && keys.length > 1) {
+              markRefused(engineId, keyValue);
+              continue;
+            }
+            break;
+          }
+          const bytes = def.decode ? await def.decode(response, built) : new Uint8Array(await response.arrayBuffer());
+          return toBlob(bytes, built.format, built.sampleRate, built.channels);
+        } catch (error) {
+          if (error instanceof DOMException) throw error;
+          lastError = error;
+          // 网络类错误换密钥没意义，直接停
+          if (!(error instanceof HttpError) || !KEY_SWITCH.has(error.status)) break;
+          if (keys.length > 1) markRefused(engineId, keyValue);
+        }
+      }
+      throw new Error(reasonOf(def, lastError, keysOf(conn)));
+    },
+  });
+
+  // 只在新生成时记账（缓存命中不算，否则统计会虚高）
+  const decorated = def.decorate ? def.decorate(text, emotion, conn) : text;
+  void ledgerVoice(engineId, decorated);
+  void cachePut(key, blob, { engine: engineId, model, voice, text, emotion });
+
+  return { blob, engine: engineId, model, voice, fromCache: false, key };
+}
+
+/** 试听：不写账本、不落缓存、不排队（换音色时不该污染缓存和统计）。 */
+export async function audition(options: SynthOptions): Promise<Blob> {
+  const engineId = options.engine || (options.role ? findRole(options.role)?.engine : '');
+  if (!engineId) throw new Error('没有指定引擎');
+  const def = requireEngine(engineId);
+  const conn = getSettings().connections[engineId];
+  if (!conn) throw new Error(`引擎 ${def.name} 没有配置`);
+  const text = String(options.text || '').trim();
+  if (!text) throw new Error('试听文本不能为空');
+
+  const model = options.model || conn.model || def.defaultModel;
+  const req: SynthRequest = { text, emotion: options.emotion, voice: options.voice || '', model, language: options.language };
+  const keys = keyOrder(engineId, conn);
+  let lastError: unknown = null;
+  for (const keyValue of keys) {
+    const built = def.build(conn, req, keyValue || null);
+    try {
+      const response = await request(built.url, {
+        method: built.method,
+        headers: built.headers,
+        body: built.body,
+        signal: options.signal,
+      });
+      if (!response.ok) {
+        const body = await response.text().catch(() => '');
+        lastError = new HttpError(httpReason(response.status), response.status, body);
+        if (KEY_SWITCH.has(response.status) && keys.length > 1) {
+          markRefused(engineId, keyValue);
+          continue;
+        }
+        break;
+      }
+      const bytes = def.decode ? await def.decode(response, built) : new Uint8Array(await response.arrayBuffer());
+      return toBlob(bytes, built.format, built.sampleRate, built.channels);
+    } catch (error) {
+      if (error instanceof DOMException) throw error;
+      lastError = error;
+      if (!(error instanceof HttpError) || !KEY_SWITCH.has(error.status)) break;
+      if (keys.length > 1) markRefused(engineId, keyValue);
+    }
+  }
+  throw new Error(reasonOf(def, lastError, keysOf(conn)));
+}
+
+/** 换密钥（界面上「用这个」）：写入设置并解除它的被拒状态。 */
+export function useKey(engineId: string, index: number): void {
+  const conn = getSettings().connections[engineId];
+  if (!conn) return;
+  const keys = keysOf(conn);
+  if (index < 0 || index >= keys.length) return;
+  refusedOf(engineId).delete(keys[index]);
+  updateConnection(engineId, { current: index });
+}
+
+/** 取消一条排队中/生成中的任务（关面板、切句时用）。 */
+export function cancel(key: string): void {
+  queue.cancel(key);
+}
+
+/** 先算出某句话的缓存 key（不生成），给"预取/取消"用。 */
+export async function peekKey(options: SynthOptions): Promise<string | null> {
+  const route = options.role ? findRole(options.role) : null;
+  const engineId = options.engine || route?.engine || '';
+  const conn = getSettings().connections[engineId];
+  if (!engineId || !conn) return null;
+  const def = requireEngine(engineId);
+  const model = String(options.model || route?.model || conn.model || def.defaultModel).trim();
+  const voice = String(options.voice || route?.voice || '').trim();
+  const built = def.build(conn, { text: options.text, voice, model }, null);
+  return cacheKeyOf(engineId, model, voice, options.emotion || '', options.text, built, conn);
+}

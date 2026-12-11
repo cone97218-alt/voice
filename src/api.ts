@@ -1,0 +1,218 @@
+import { cacheClear, cacheList, cacheStats } from './core/cache';
+import { BUILD, VERSION } from './core/build';
+import { getSettings, onSettingsChange, updateSettings, type RoleRoute, type Settings } from './core/settings';
+import { audition, cancel, synthesize, voiceStatus, type SynthOptions, type SynthResult } from './core/tts';
+import { ledgerDays, ledgerTotal } from './core/ledger';
+import { listEngines, registerEngine, getEngine, type EngineDef } from './engines';
+import { playBlob, stopAudio, toast, app, type TabId } from './state/app';
+
+/**
+ * 对外接口：`window.STBaiBaiVoice`。
+ *
+ * 相册、正文配音、任何第三方脚本都只应该用这里的东西，不要去 import 内部模块 ——
+ * 内部文件随时可能重排，这个对象的方法只会加不会改名。
+ *
+ * 快速用法：
+ *   const v = window.STBaiBaiVoice;
+ *   const { blob, fromCache } = await v.synthesize({ role: '柏宝', text: '今天也要加油。', emotion: '开心' });
+ *   v.play(blob);
+ */
+
+export type VoiceEvent = 'ready' | 'synthesize' | 'settings' | 'open' | 'close';
+
+export interface OpenOptions {
+  tab?: TabId;
+}
+
+export interface VoiceApi {
+  apiVersion: 1;
+  version: string;
+  build: string;
+
+  /** 打开面板（可指定落在哪一页） */
+  open: (options?: OpenOptions) => void;
+  close: () => void;
+  toggle: (options?: OpenOptions) => void;
+  isOpen: () => boolean;
+
+  /** 合成一句话：走角色绑定、缓存、排队、密钥轮换、记账 */
+  synthesize: (options: SynthOptions) => Promise<SynthResult>;
+  /** 试听：不落缓存、不记账、不排队 */
+  audition: (options: SynthOptions) => Promise<Blob>;
+  /** 这个角色现在能不能配音；不能的话原因在 missing 里 */
+  voiceStatus: (role: string) => ReturnType<typeof voiceStatus>;
+  /** 取消一条排队中/生成中的任务 */
+  cancel: (key: string) => void;
+
+  /** 播放 / 停止（单音轨：新的打断旧的） */
+  play: (blob: Blob, id?: string) => Promise<void>;
+  stop: () => void;
+
+  roles: () => RoleRoute[];
+  /** 新增或覆盖一条角色绑定（按 name 匹配） */
+  setRole: (role: Partial<RoleRoute> & { name: string }) => void;
+  removeRole: (name: string) => void;
+
+  engines: {
+    list: () => EngineDef<any>[];
+    get: (id: string) => EngineDef<any> | null;
+    /** 第三方注册自己的引擎，设置页会自动出现它的卡片 */
+    register: (def: EngineDef<any>) => void;
+  };
+
+  settings: {
+    get: () => Settings;
+    update: (patch: Partial<Settings>) => Settings;
+    onChange: (fn: (settings: Settings) => void) => () => void;
+    exportJson: () => string;
+    importJson: (text: string) => Settings;
+  };
+
+  cache: {
+    stats(): Promise<{ count: number; bytes: number; limitBytes: number }>;
+    list(): Promise<CacheListRow[]>;
+    clear: () => Promise<void>;
+  };
+
+  ledger: {
+    days(): ReturnType<typeof ledgerDays>;
+    total(): ReturnType<typeof ledgerTotal>;
+  };
+
+  /** 事件：ready / synthesize / settings / open / close */
+  on(event: VoiceEvent, fn: (payload: any) => void): () => void;
+  /** 诊断信息（手机上开不了控制台时把它发出来） */
+  diag(): Record<string, unknown>;
+  dispose(): void;
+}
+
+export interface CacheListRow {
+  key: string;
+  size: number;
+  at: number;
+  meta: Record<string, string>;
+}
+
+type Listener = (payload: any) => void;
+const listeners = new Map<VoiceEvent, Set<Listener>>();
+
+function emit(event: VoiceEvent, payload?: unknown): void {
+  for (const fn of listeners.get(event) || []) {
+    try {
+      fn(payload);
+    } catch (error) {
+      console.warn('[voice] listener error', event, error);
+    }
+  }
+}
+
+function on(event: VoiceEvent, fn: Listener): () => void {
+  const set = listeners.get(event) || new Set<Listener>();
+  set.add(fn);
+  listeners.set(event, set);
+  return () => set.delete(fn);
+}
+
+export function createApi(openPanel: (options?: OpenOptions) => void, closePanel: () => void): VoiceApi {
+  const api: VoiceApi = {
+    apiVersion: 1,
+    version: VERSION,
+    build: BUILD,
+
+    open: (options) => openPanel(options),
+    close: () => closePanel(),
+    toggle: (options) => (app.open ? closePanel() : openPanel(options)),
+    isOpen: () => app.open,
+
+    synthesize: async (options) => {
+      const result = await synthesize(options);
+      emit('synthesize', { ...result, blob: undefined, options: { ...options, signal: undefined } });
+      return result;
+    },
+    audition: (options) => audition(options),
+    voiceStatus: (role) => voiceStatus(role),
+    cancel: (key) => cancel(key),
+
+    play: (blob, id) => playBlob(blob, id),
+    stop: () => stopAudio(),
+
+    roles: () => getSettings().roles.map((role) => ({ ...role })),
+    setRole: (role) => {
+      const current = getSettings().roles;
+      const existing = current.find((item) => item.name === role.name);
+      const next: RoleRoute = {
+        id: existing?.id || `role_${Date.now().toString(36)}`,
+        name: role.name,
+        engine: role.engine || existing?.engine || 'fish',
+        model: role.model ?? existing?.model ?? '',
+        voice: role.voice ?? existing?.voice ?? '',
+        language: role.language ?? existing?.language ?? getSettings().general.defaultLanguage,
+        volume: role.volume ?? existing?.volume ?? 1,
+      };
+      updateSettings({ roles: existing ? current.map((item) => (item.name === role.name ? next : item)) : [...current, next] });
+    },
+    removeRole: (name) => updateSettings({ roles: getSettings().roles.filter((role) => role.name !== name) }),
+
+    engines: {
+      list: () => listEngines(),
+      get: (id) => getEngine(id),
+      register: (def) => registerEngine(def),
+    },
+
+    settings: {
+      get: () => getSettings(),
+      update: (patch) => updateSettings(patch),
+      onChange: (fn) => onSettingsChange(fn),
+      exportJson: () => JSON.stringify(getSettings(), null, 2),
+      importJson: (text) => {
+        const parsed = JSON.parse(text);
+        if (!parsed || typeof parsed !== 'object' || !parsed.general) throw new Error('这不是 voice 的设置');
+        return updateSettings(parsed);
+      },
+    },
+
+    cache: {
+      stats: () => cacheStats(),
+      list: async () => (await cacheList()).map((row) => ({ key: row.key, size: row.size, at: row.at, meta: row.meta as unknown as Record<string, string> })),
+      clear: () => cacheClear(),
+    },
+
+    ledger: {
+      days: () => ledgerDays(),
+      total: () => ledgerTotal(),
+    },
+
+    on,
+
+    diag: () => ({
+      version: VERSION,
+      build: BUILD,
+      engines: listEngines().map((def) => ({ id: def.id, name: def.name, models: def.models.length })),
+      roles: getSettings().roles.length,
+      keys: Object.fromEntries(Object.entries(getSettings().connections).map(([id, conn]) => [id, Array.isArray((conn as any).keys) ? (conn as any).keys.length : 0])),
+      open: app.open,
+      queue: app.queue,
+      cache: app.cache,
+    }),
+
+    dispose: () => {
+      stopAudio();
+      listeners.clear();
+    },
+  };
+  return api;
+}
+
+export function notifyReady(): void {
+  emit('ready', { version: VERSION, build: BUILD });
+}
+
+export function notifyOpen(opened: boolean): void {
+  emit(opened ? 'open' : 'close', undefined);
+}
+
+export function emitSettings(settings: Settings): void {
+  emit('settings', settings);
+}
+
+export { toast };

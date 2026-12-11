@@ -1,0 +1,256 @@
+import { hostWindow, notify } from './env';
+
+/**
+ * 设置：整个脚本只有这一份配置，全部放在宿主 localStorage（跟着酒馆账号走）。
+ * 音频缓存和账本在 IndexedDB，不放这里（体积差三个数量级）。
+ *
+ * 加新引擎时：写一个 engines/xxx.ts，在它的 EngineDef 里声明 `groups`（参数控件），
+ * 注册时顺手 `registerConnectionFactory(id, () => ({ model, params: {...} }))`，
+ * 本文件不需要改。
+ */
+
+export interface FishParams {
+  speed: number;
+  volume: number;
+  normalizeLoudness: boolean;
+  temperature: number;
+  topP: number;
+  format: 'mp3' | 'wav' | 'pcm' | 'opus';
+  sampleRate: number;
+  mp3Bitrate: number;
+  latency: 'normal' | 'balanced' | 'low';
+  normalize: boolean;
+  conditionOnPrevious: boolean;
+  repetitionPenalty: number;
+}
+
+export interface FishConnection {
+  keys: string[];
+  /** 正在用第几个密钥（0 起） */
+  current: number;
+  model: string;
+  /** 中转地址，空 = 直连 */
+  relay: string;
+  /** 中转的接口形态 */
+  relayApi: 'fish' | 'openai';
+  params: FishParams;
+}
+
+export interface RoleRoute {
+  id: string;
+  /** 角色名，和正文/角色 App 里的名字一致 */
+  name: string;
+  engine: string;
+  model: string;
+  voice: string;
+  language: string;
+  /** 0.2–2，1 = 原始音量 */
+  volume: number;
+}
+
+export interface GeneralSettings {
+  /** 自动 / 亮 / 暗 */
+  theme: 'system' | 'light' | 'dark';
+  accent: string;
+  radius: number;
+  density: 'comfy' | 'compact';
+  defaultLanguage: string;
+  /** 每个引擎同时最多发几个请求 */
+  concurrency: number;
+  timeoutMs: number;
+  /** 直连被 CORS 挡时是否退回酒馆的 /proxy/ */
+  proxyFallback: boolean;
+  cacheEnabled: boolean;
+  cacheLimitMB: number;
+  /** 用户自定义样式，注入在 root 之下，可以完全改外观 */
+  customCss: string;
+}
+
+export interface Settings {
+  version: 1;
+  general: GeneralSettings;
+  connections: Record<string, any>;
+  roles: RoleRoute[];
+}
+
+const STORE_KEY = 'st-baibai-voice:settings:v1';
+
+export const DEFAULT_FISH_PARAMS: FishParams = {
+  speed: 1,
+  volume: 0,
+  normalizeLoudness: true,
+  temperature: 0.7,
+  topP: 0.7,
+  format: 'mp3',
+  sampleRate: 44100,
+  mp3Bitrate: 128,
+  latency: 'normal',
+  normalize: true,
+  conditionOnPrevious: true,
+  repetitionPenalty: 1.2,
+};
+
+export function defaultFish(): FishConnection {
+  return {
+    keys: [],
+    current: 0,
+    model: 's2.1-pro',
+    relay: '',
+    relayApi: 'fish',
+    params: { ...DEFAULT_FISH_PARAMS },
+  };
+}
+
+export function defaultSettings(): Settings {
+  return {
+    version: 1,
+    general: {
+      theme: 'system',
+      accent: '#ff9d7a',
+      radius: 26,
+      density: 'comfy',
+      defaultLanguage: 'zh',
+      concurrency: 2,
+      timeoutMs: 60000,
+      proxyFallback: true,
+      cacheEnabled: true,
+      cacheLimitMB: 200,
+      customCss: '',
+    },
+    connections: { fish: defaultFish() },
+    roles: [],
+  };
+}
+
+let cache: Settings | null = null;
+const listeners = new Set<(s: Settings) => void>();
+
+function read(): Settings {
+  try {
+    const raw = hostWindow.localStorage.getItem(STORE_KEY);
+    if (!raw) return defaultSettings();
+    const parsed = JSON.parse(raw) as Partial<Settings>;
+    return normalize(parsed);
+  } catch {
+    return defaultSettings();
+  }
+}
+
+/**
+ * 每家引擎的「空配置」从哪来。引擎在注册时把自己登记进来（见 engines/index.ts），
+ * 这里就不用每加一家改一次。fish 写死在这里只是为了保证默认设置永远完整。
+ */
+const factories: Record<string, () => Record<string, any>> = { fish: defaultFish };
+
+export function registerConnectionFactory(id: string, factory: () => Record<string, any>): void {
+  factories[id] = factory;
+}
+
+/** 所有已登记引擎的出厂配置（「恢复默认」用）。 */
+export function defaultConnections(): Record<string, any> {
+  const out: Record<string, any> = {};
+  for (const [id, factory] of Object.entries(factories)) out[id] = factory();
+  return out;
+}
+
+/** 宽容归一：缺字段补默认，多余字段保留（第三方扩展写进来的东西不能被吃掉）。 */
+export function normalize(value: Partial<Settings> | null | undefined): Settings {
+  const base = defaultSettings();
+  if (!value || typeof value !== 'object') return base;
+  const general = { ...base.general, ...(value.general || {}) };
+  general.concurrency = clamp(Math.round(Number(general.concurrency) || 2), 1, 8);
+  general.timeoutMs = clamp(Math.round(Number(general.timeoutMs) || 60000), 5000, 180000);
+  general.cacheLimitMB = clamp(Math.round(Number(general.cacheLimitMB) || 200), 0, 4096);
+  general.radius = clamp(Math.round(Number(general.radius) || 26), 0, 40);
+
+  const connections: Record<string, any> = {};
+  for (const [id, factory] of Object.entries(factories)) {
+    connections[id] = normalizeConnection(factory(), (value.connections || {})[id]);
+  }
+  // 没登记出厂函数的引擎配置（第三方直接写进 localStorage 的）原样留着
+  for (const [id, raw] of Object.entries(value.connections || {})) {
+    if (!(id in connections)) connections[id] = raw;
+  }
+
+  return {
+    version: 1,
+    general,
+    connections,
+    roles: Array.isArray(value.roles) ? value.roles.map(normalizeRole) : [],
+  };
+}
+
+function normalizeConnection(base: Record<string, any>, raw: any): Record<string, any> {
+  if (!raw || typeof raw !== 'object') return base;
+  const out: Record<string, any> = { ...base, ...raw };
+  if (base.params && typeof base.params === 'object') out.params = { ...base.params, ...(raw.params || {}) };
+  if (Array.isArray(base.keys) || Array.isArray(raw.keys)) {
+    const keys = Array.isArray(raw.keys) ? raw.keys.map(String).filter(Boolean) : [];
+    out.keys = keys;
+    out.current = clamp(Math.round(Number(raw.current) || 0), 0, Math.max(0, keys.length - 1));
+  }
+  return out;
+}
+
+function normalizeRole(raw: any): RoleRoute {
+  return {
+    id: String(raw?.id || ''),
+    name: String(raw?.name || '').trim(),
+    engine: String(raw?.engine || 'fish'),
+    model: String(raw?.model || ''),
+    voice: String(raw?.voice || '').trim(),
+    language: String(raw?.language || 'zh').trim(),
+    volume: clamp(Number(raw?.volume) || 1, 0.2, 2),
+  };
+}
+
+const clamp = (n: number, min: number, max: number): number => Math.min(max, Math.max(min, n));
+
+export function getSettings(): Settings {
+  if (!cache) cache = read();
+  return cache;
+}
+
+export function updateSettings(patch: Partial<Settings>): Settings {
+  const next = normalize({ ...getSettings(), ...patch });
+  cache = next;
+  persist();
+  for (const fn of listeners) {
+    try {
+      fn(next);
+    } catch (error) {
+      console.warn('[voice] settings listener error', error);
+    }
+  }
+  return next;
+}
+
+/** 改单个引擎的连接（设置页每一格都走这里，避免整份覆盖）。 */
+export function updateConnection(engine: string, patch: Record<string, unknown>): Settings {
+  const current = getSettings();
+  return updateSettings({
+    connections: { ...current.connections, [engine]: { ...current.connections[engine], ...patch } },
+  });
+}
+
+export function onSettingsChange(fn: (s: Settings) => void): () => void {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+}
+
+function persist(): void {
+  try {
+    hostWindow.localStorage.setItem(STORE_KEY, JSON.stringify(cache));
+  } catch (error) {
+    notify('error', `设置保存失败：${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+/** 设置体积（诊断用）。 */
+export function settingsSize(): number {
+  try {
+    return JSON.stringify(getSettings()).length;
+  } catch {
+    return 0;
+  }
+}

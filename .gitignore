@@ -1,0 +1,7 @@
+node_modules/
+# 构建产物要提交：加载器从仓库的 dist/ 拉取脚本和 version.json（和相册仓库的做法一致）
+dist/*.css
+*.log
+.DS_Store
+Thumbs.db
+.vscode/

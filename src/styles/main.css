@@ -1,0 +1,535 @@
+/*
+ * voice 的外观层。
+ *
+ * 设计原则（和柏宝绘相册同一套语言，改这里就能整体换皮）：
+ * - .vv-root 上的一组 CSS 变量是「皮肤旋钮」：颜色、圆角、密度、模糊。
+ * - [data-mode] 只负责明暗；[data-density] 只负责行高与间距。
+ * - 组件里不写死颜色，一律走变量；用户自定义样式通过 settings.customCss 注入到这里之下。
+ *
+ * 性能约定（照小手机的做法，这是"丝滑"的来源）：
+ * - 只用 transform / opacity 做过渡，不动 width/height/top/left；
+ * - 列表重绘时用 key 复用节点，不做全量 innerHTML 重建；
+ * - 滚动容器只有一个，面板本身不滚动。
+ */
+
+.vv-root {
+  --vv-font: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', 'Microsoft YaHei', sans-serif;
+  --vv-mono: ui-monospace, 'SF Mono', 'Cascadia Mono', Menlo, Consolas, monospace;
+
+  --vv-text: #f4f2ef;
+  --vv-text-strong: #ffffff;
+  --vv-dim: rgba(255, 255, 255, 0.52);
+  --vv-panel-bg: rgba(19, 19, 25, 0.9);
+  --vv-panel-solid: #14141a;
+  --vv-border: rgba(255, 255, 255, 0.08);
+  --vv-line: rgba(255, 255, 255, 0.08);
+  --vv-scrim: rgba(4, 4, 8, 0.62);
+  --vv-accent: #ff9d7a;
+  --vv-accent-soft: rgba(255, 157, 122, 0.13);
+  --vv-accent-line: rgba(255, 157, 122, 0.32);
+  --vv-card: rgba(255, 255, 255, 0.035);
+  --vv-card-hover: rgba(255, 255, 255, 0.06);
+  --vv-recessed: rgba(0, 0, 0, 0.25);
+  --vv-danger: #ff9a92;
+  --vv-warn: #d78074;
+
+  --vv-radius-panel: 26px;
+  --vv-radius-card: 14px;
+  --vv-radius-btn: 10px;
+  --vv-gap: 10px;
+  --vv-blur: 30px;
+  --vv-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --vv-row: 44px;
+
+  /* 隔离酒馆自身的全局样式：不继承宿主的字体、行高、颜色 */
+  all: initial;
+  display: block;
+  font-family: var(--vv-font);
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--vv-text);
+  -webkit-font-smoothing: antialiased;
+  color-scheme: dark;
+}
+
+.vv-root[data-mode='light'] {
+  color-scheme: light;
+  --vv-text: #2b2521;
+  --vv-text-strong: #161210;
+  --vv-dim: rgba(38, 32, 28, 0.58);
+  --vv-panel-bg: rgba(252, 249, 244, 0.94);
+  --vv-panel-solid: #fcf9f4;
+  --vv-border: rgba(38, 32, 28, 0.1);
+  --vv-line: rgba(38, 32, 28, 0.1);
+  --vv-scrim: rgba(54, 42, 32, 0.32);
+  --vv-card: rgba(38, 32, 28, 0.04);
+  --vv-card-hover: rgba(38, 32, 28, 0.07);
+  --vv-recessed: rgba(38, 32, 28, 0.05);
+  --vv-danger: #c0392b;
+  --vv-warn: #a8642f;
+}
+
+.vv-root[data-density='compact'] {
+  --vv-gap: 6px;
+  --vv-row: 36px;
+}
+
+/* ── 遮罩与面板 ─────────────────────────────────────────────────────── */
+
+.vv-scrim {
+  pointer-events: auto;
+  position: fixed;
+  inset: 0;
+  background: var(--vv-scrim);
+  backdrop-filter: blur(var(--vv-blur)) saturate(0.9);
+  -webkit-backdrop-filter: blur(var(--vv-blur)) saturate(0.9);
+  z-index: 100001;
+  animation: vv-fade 0.18s var(--vv-ease);
+}
+
+.vv-panel {
+  pointer-events: auto;
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(1080px, calc(100vw - 48px));
+  height: min(86vh, 900px);
+  z-index: 100002;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: var(--vv-radius-panel);
+  background: var(--vv-panel-bg);
+  border: 1px solid var(--vv-border);
+  box-shadow: 0 60px 140px -40px rgba(0, 0, 0, 0.85);
+  backdrop-filter: blur(var(--vv-blur)) saturate(1.1);
+  -webkit-backdrop-filter: blur(var(--vv-blur)) saturate(1.1);
+  animation: vv-pop 0.22s var(--vv-ease);
+}
+
+@media (max-width: 720px) {
+  .vv-panel {
+    width: 100vw;
+    height: 100vh;
+    border-radius: 0;
+    border: 0;
+  }
+}
+
+@keyframes vv-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes vv-pop {
+  from { opacity: 0; transform: translateY(10px) scale(0.99); }
+  to { opacity: 1; transform: none; }
+}
+
+.vv-no-motion *,
+.vv-no-motion *::before,
+.vv-no-motion *::after {
+  animation: none !important;
+  transition: none !important;
+}
+
+/* ── 头部 ───────────────────────────────────────────────────────────── */
+
+.vv-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 16px 20px 12px;
+  border-bottom: 1px solid var(--vv-line);
+  flex: 0 0 auto;
+}
+
+.vv-brand {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.vv-brand b {
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.vv-brand span {
+  font-size: 11px;
+  color: var(--vv-dim);
+  font-family: var(--vv-mono);
+}
+
+.vv-tabs {
+  display: flex;
+  gap: 2px;
+  margin-left: auto;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--vv-recessed);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.vv-tabs::-webkit-scrollbar { display: none; }
+
+.vv-tab {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--vv-dim);
+  font: inherit;
+  font-size: 13px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 0.16s var(--vv-ease), background 0.16s var(--vv-ease);
+}
+
+.vv-tab:hover { color: var(--vv-text); }
+
+.vv-tab.is-on {
+  background: var(--vv-card-hover);
+  color: var(--vv-text-strong);
+}
+
+.vv-close {
+  appearance: none;
+  border: 1px solid var(--vv-border);
+  background: transparent;
+  color: var(--vv-dim);
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  cursor: pointer;
+  font-size: 15px;
+  line-height: 1;
+  flex: 0 0 auto;
+  transition: color 0.16s var(--vv-ease), border-color 0.16s var(--vv-ease);
+}
+
+.vv-close:hover { color: var(--vv-text); border-color: var(--vv-accent-line); }
+
+/* ── 主体 ───────────────────────────────────────────────────────────── */
+
+.vv-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 16px 20px calc(24px + env(safe-area-inset-bottom, 0px));
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  scrollbar-width: thin;
+}
+
+.vv-body::-webkit-scrollbar { width: 6px; }
+.vv-body::-webkit-scrollbar-thumb { background: var(--vv-border); border-radius: 999px; }
+
+/* ── 卡片与行 ───────────────────────────────────────────────────────── */
+
+.vv-card {
+  border: 1px solid var(--vv-border);
+  border-radius: var(--vv-radius-card);
+  background: var(--vv-card);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.vv-card-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.vv-card-title {
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.vv-card-sub {
+  font-size: 11.5px;
+  color: var(--vv-dim);
+  font-family: var(--vv-mono);
+}
+
+.vv-card-head .vv-spacer { flex: 1 1 auto; }
+
+.vv-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: var(--vv-row);
+  padding: 6px 0;
+}
+
+.vv-row + .vv-row { border-top: 1px solid var(--vv-line); }
+
+.vv-row-label {
+  font-size: 12.5px;
+  color: var(--vv-dim);
+  flex: 0 0 auto;
+  min-width: 84px;
+}
+
+.vv-row-main { flex: 1 1 auto; min-width: 0; }
+
+.vv-ellipsis {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ── 表单 ───────────────────────────────────────────────────────────── */
+
+.vv-field {
+  display: grid;
+  grid-template-columns: 136px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  padding: 5px 0;
+}
+
+.vv-field > label {
+  font-size: 12.5px;
+  color: var(--vv-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vv-input,
+.vv-select,
+.vv-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  font: inherit;
+  font-size: 13px;
+  color: var(--vv-text);
+  background: var(--vv-recessed);
+  border: 1px solid var(--vv-border);
+  border-radius: var(--vv-radius-btn);
+  padding: 7px 10px;
+  outline: none;
+  transition: border-color 0.16s var(--vv-ease);
+}
+
+.vv-input:focus,
+.vv-select:focus,
+.vv-textarea:focus { border-color: var(--vv-accent-line); }
+
+.vv-textarea {
+  resize: vertical;
+  min-height: 64px;
+  font-family: var(--vv-mono);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.vv-select { appearance: none; cursor: pointer; }
+
+/* ── 按钮 ───────────────────────────────────────────────────────────── */
+
+.vv-btn {
+  appearance: none;
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--vv-text);
+  background: var(--vv-card-hover);
+  border: 1px solid var(--vv-border);
+  border-radius: var(--vv-radius-btn);
+  padding: 7px 12px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 0.16s var(--vv-ease), background 0.16s var(--vv-ease), opacity 0.16s var(--vv-ease);
+}
+
+.vv-btn:hover { border-color: var(--vv-accent-line); }
+.vv-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+.vv-btn.is-primary {
+  background: var(--vv-accent);
+  border-color: transparent;
+  color: #221410;
+  font-weight: 600;
+}
+
+.vv-btn.is-ghost { background: transparent; }
+.vv-btn.is-danger { color: var(--vv-danger); }
+.vv-btn.is-tiny { padding: 4px 9px; font-size: 11.5px; }
+
+/* ── 开关 ───────────────────────────────────────────────────────────── */
+
+.vv-switch {
+  position: relative;
+  width: 38px;
+  height: 22px;
+  flex: 0 0 auto;
+  border-radius: 999px;
+  background: var(--vv-recessed);
+  border: 1px solid var(--vv-border);
+  cursor: pointer;
+  transition: background 0.18s var(--vv-ease), border-color 0.18s var(--vv-ease);
+}
+
+.vv-switch::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--vv-dim);
+  transition: transform 0.18s var(--vv-ease), background 0.18s var(--vv-ease);
+}
+
+.vv-switch.is-on { background: var(--vv-accent-soft); border-color: var(--vv-accent-line); }
+.vv-switch.is-on::after { transform: translateX(16px); background: var(--vv-accent); }
+
+/* ── 杂项 ───────────────────────────────────────────────────────────── */
+
+.vv-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+
+.vv-chip {
+  font-size: 11.5px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: var(--vv-recessed);
+  border: 1px solid var(--vv-border);
+  color: var(--vv-dim);
+  cursor: pointer;
+}
+
+.vv-chip.is-on { color: var(--vv-accent); border-color: var(--vv-accent-line); background: var(--vv-accent-soft); }
+
+.vv-empty {
+  padding: 34px 20px;
+  text-align: center;
+  color: var(--vv-dim);
+  font-size: 13px;
+  line-height: 1.8;
+}
+
+.vv-hint { font-size: 11.5px; color: var(--vv-dim); line-height: 1.7; }
+
+.vv-err { color: var(--vv-danger); font-size: 12px; line-height: 1.6; }
+
+.vv-toast {
+  pointer-events: auto;
+  position: fixed;
+  left: 50%;
+  bottom: 28px;
+  transform: translateX(-50%);
+  z-index: 100010;
+  max-width: min(620px, calc(100vw - 40px));
+  padding: 11px 16px;
+  border-radius: 12px;
+  background: rgba(24, 24, 30, 0.95);
+  border: 1px solid var(--vv-border);
+  color: #f4f2ef;
+  font-size: 12.5px;
+  line-height: 1.6;
+  box-shadow: 0 18px 40px -18px rgba(0, 0, 0, 0.8);
+  animation: vv-pop 0.18s var(--vv-ease);
+  user-select: text;
+}
+
+.vv-toast.is-error { border-color: rgba(255, 154, 146, 0.45); }
+.vv-toast.is-success { border-color: rgba(255, 157, 122, 0.45); }
+
+.vv-busy { display: inline-flex; align-items: center; gap: 6px; color: var(--vv-dim); font-size: 11.5px; }
+
+.vv-spacer { flex: 1 1 auto; }
+
+/* ── 音频库 / 设置页用到的控件 ───────────────────────────────────────── */
+
+.vv-meter {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--vv-recessed);
+  overflow: hidden;
+}
+
+.vv-meter > i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--vv-accent);
+  transform-origin: left center;
+  transition: transform 0.3s var(--vv-ease);
+}
+
+.vv-play {
+  appearance: none;
+  width: 34px;
+  height: 34px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  border: 1px solid var(--vv-border);
+  background: var(--vv-card-hover);
+  color: var(--vv-text);
+  cursor: pointer;
+  font-size: 11px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.16s var(--vv-ease), border-color 0.16s var(--vv-ease), color 0.16s var(--vv-ease);
+}
+
+.vv-play:hover { border-color: var(--vv-accent-line); }
+
+.vv-play.is-on {
+  background: var(--vv-accent-soft);
+  border-color: var(--vv-accent-line);
+  color: var(--vv-accent);
+}
+
+.vv-color {
+  width: 44px;
+  height: 30px;
+  padding: 2px;
+  border: 1px solid var(--vv-border);
+  border-radius: var(--vv-radius-btn);
+  background: var(--vv-recessed);
+  cursor: pointer;
+}
+
+.vv-root input[type='range'] {
+  flex: 1 1 auto;
+  height: 22px;
+  accent-color: var(--vv-accent);
+}
+
+.vv-range {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.vv-root[data-mode='light'] .vv-toast {
+  background: rgba(252, 249, 244, 0.97);
+  color: #2b2521;
+  box-shadow: 0 18px 40px -18px rgba(0, 0, 0, 0.35);
+}
+
+.vv-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--vv-accent);
+  animation: vv-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes vv-pulse {
+  0%, 100% { opacity: 0.3; }
+  50% { opacity: 1; }
+}

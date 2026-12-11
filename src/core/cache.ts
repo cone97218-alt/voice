@@ -1,0 +1,127 @@
+import { STORE_AUDIO, idbAll, idbClear, idbDelete, idbGet, idbPut } from './idb';
+import { getSettings } from './settings';
+
+/**
+ * 音频缓存。
+ *
+ * 一条记录：{ key, blob, meta, at, size }
+ * - key  请求哈希（见 core/hash.ts）
+ * - meta { engine, model, voice, text, emotion } —— 只给界面显示用，不参与判断
+ *
+ * 淘汰策略：按 at（最近使用）从旧到新删，直到总量回到上限以内。
+ * 上限来自设置（默认 200MB）；设成 0 等于关闭缓存。
+ */
+
+export interface CacheMeta {
+  engine: string;
+  model: string;
+  voice: string;
+  text: string;
+  emotion?: string;
+}
+
+export interface CacheRow {
+  key: string;
+  blob: Blob;
+  meta: CacheMeta;
+  at: number;
+  size: number;
+}
+
+export interface CacheStats {
+  count: number;
+  bytes: number;
+  limitBytes: number;
+}
+
+const MAX_BYTES = 200 * 1024 * 1024;
+
+export function cacheLimitBytes(): number {
+  const mb = getSettings().general.cacheLimitMB;
+  return mb > 0 ? mb * 1024 * 1024 : 0;
+}
+
+export function cacheEnabled(): boolean {
+  const general = getSettings().general;
+  return general.cacheEnabled && general.cacheLimitMB > 0;
+}
+
+export async function cacheGet(key: string): Promise<Blob | null> {
+  if (!cacheEnabled()) return null;
+  try {
+    const row = await idbGet<CacheRow>(STORE_AUDIO, key);
+    if (!row?.blob) return null;
+    // 命中就刷新时间，LRU 才不会把常用的删掉
+    void idbPut(STORE_AUDIO, { ...row, at: Date.now() }).catch(() => {});
+    return row.blob;
+  } catch (error) {
+    console.warn('[voice] 缓存读取失败', error);
+    return null;
+  }
+}
+
+export async function cachePut(key: string, blob: Blob, meta: CacheMeta): Promise<void> {
+  if (!cacheEnabled()) return;
+  try {
+    await idbPut<CacheRow>(STORE_AUDIO, { key, blob, meta, at: Date.now(), size: blob.size });
+    await trim();
+  } catch (error) {
+    // 缓存失败不能影响播放
+    console.warn('[voice] 缓存写入失败', error);
+  }
+}
+
+/** 超出上限就按最旧的删。 */
+export async function trim(): Promise<number> {
+  const limit = cacheLimitBytes() || MAX_BYTES;
+  let removed = 0;
+  try {
+    const rows = await idbAll<CacheRow>(STORE_AUDIO);
+    let total = rows.reduce((sum, row) => sum + (row.size || 0), 0);
+    if (total <= limit) return 0;
+    rows.sort((a, b) => (a.at || 0) - (b.at || 0));
+    for (const row of rows) {
+      if (total <= limit) break;
+      await idbDelete(STORE_AUDIO, row.key);
+      total -= row.size || 0;
+      removed += 1;
+    }
+  } catch (error) {
+    console.warn('[voice] 缓存清理失败', error);
+  }
+  return removed;
+}
+
+export async function cacheStats(): Promise<CacheStats> {
+  try {
+    const rows = await idbAll<CacheRow>(STORE_AUDIO);
+    return {
+      count: rows.length,
+      bytes: rows.reduce((sum, row) => sum + (row.size || 0), 0),
+      limitBytes: cacheLimitBytes(),
+    };
+  } catch {
+    return { count: 0, bytes: 0, limitBytes: cacheLimitBytes() };
+  }
+}
+
+/** 音频库列表（新的在前），不含 blob，避免一次读几百兆进内存。 */
+export async function cacheList(): Promise<Array<Omit<CacheRow, 'blob'>>> {
+  const rows = await idbAll<CacheRow>(STORE_AUDIO);
+  return rows
+    .map(({ blob: _blob, ...rest }) => rest)
+    .sort((a, b) => (b.at || 0) - (a.at || 0));
+}
+
+export async function cacheRemove(key: string): Promise<void> {
+  await idbDelete(STORE_AUDIO, key);
+}
+
+export async function cacheClear(): Promise<void> {
+  await idbClear(STORE_AUDIO);
+}
+
+export async function cacheBlob(key: string): Promise<Blob | null> {
+  const row = await idbGet<CacheRow>(STORE_AUDIO, key);
+  return row?.blob || null;
+}
