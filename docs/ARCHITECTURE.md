@@ -1,4 +1,4 @@
-# voice（voice）架构说明
+# voice 架构说明
 
 > 给接手的人（或下一个 AI）看的。读完这一份就知道文件在哪、为什么这样分、下一步往哪加。
 > 复刻范围与「去哪里抄」见上一级的 `TTS复刻清单.md`；本文只讲**这个工程本身**。
@@ -133,7 +133,10 @@ npm run build         # → dist/st-baibai-voice.js + dist/version.json + loader
 ```
 
 装进酒馆：把 `loader/voice-loader.json` 导入酒馆助手（它会从 GitHub 拉取 bundle 并热更新）。
-**加载器里的仓库地址是 `cone97218-alt/voice`，这个仓库目前还没有创建**——第一次发布前要先建仓库、把工程推上去，并确认 `OWNER / REPO / BRANCH` 三行正确。
+**仓库是 `cone97218-alt/voice`（公开——加载器用到的几个镜像源都要求仓库公开）。**
+发布的完整动作：改 `package.json` 的版本号 → `npm run build` → 把 `dist/` 和 `loader/voice-loader.json` 一起提交并推送；
+加载器按 `version.json` 里的版本号和 buildHash 决定要不要更新，所以**只推源码不推 dist 等于没发布**。
+换仓库只需要改加载器里的 `OWNER / REPO / BRANCH` 三行。
 
 本地预览（不需要酒馆）：`npx vite` 后用一个带 `window.SillyTavern.getContext()` 桩的页面加载 `dist/st-baibai-voice.js` 即可。
 
@@ -153,4 +156,4 @@ npm run build         # → dist/st-baibai-voice.js + dist/version.json + loader
 - 其余引擎：MiniMax / ElevenLabs / MiMo / 豆包 / 自定义接口模板（清单第 3 节有抄哪里）
 - 正文配音层：台词格式、朗读规则提示词、音效库（清单 A–K 组）
 - 相册留声改为调用 `window.STBaiBaiVoice.synthesize()`
-- 仓库创建与首次发布；GitHub Actions 自动构建
+- GitHub Actions 自动构建（现在是在本地构建后手动提交 `dist/`）
