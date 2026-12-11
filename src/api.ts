@@ -113,6 +113,47 @@ function on(event: VoiceEvent, fn: Listener): () => void {
   return () => set.delete(fn);
 }
 
+/**
+ * 手机端布局出问题时，靠这堆数字判断到底是 iframe 本身比屏幕矮，还是面板算错了高度。
+ * 三段都单独 try：任何一段跨域都不该让整个 diag 挂掉。
+ */
+function viewportInfo(): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  try {
+    out.innerWidth = window.innerWidth;
+    out.innerHeight = window.innerHeight;
+    out.dpr = window.devicePixelRatio;
+    out.docClientHeight = document.documentElement.clientHeight;
+    out.screen = `${window.screen.width}x${window.screen.height}`;
+    out.visualViewport = window.visualViewport
+      ? {
+          width: Math.round(window.visualViewport.width),
+          height: Math.round(window.visualViewport.height),
+          scale: Number(window.visualViewport.scale.toFixed(3)),
+        }
+      : null;
+  } catch (error) {
+    out.selfError = String(error);
+  }
+  try {
+    const frame = window.frameElement as HTMLElement | null;
+    if (frame) {
+      const rect = frame.getBoundingClientRect();
+      out.frame = { w: Math.round(rect.width), h: Math.round(rect.height), style: frame.getAttribute('style') || '' };
+    } else {
+      out.frame = 'no frameElement（顶层窗口或跨域）';
+    }
+  } catch (error) {
+    out.frameError = String(error);
+  }
+  try {
+    out.parent = { innerWidth: window.parent.innerWidth, innerHeight: window.parent.innerHeight };
+  } catch (error) {
+    out.parentError = String(error);
+  }
+  return out;
+}
+
 export function createApi(openPanel: (options?: OpenOptions) => void, closePanel: () => void): VoiceApi {
   const api: VoiceApi = {
     apiVersion: 1,
@@ -193,6 +234,7 @@ export function createApi(openPanel: (options?: OpenOptions) => void, closePanel
       open: app.open,
       queue: app.queue,
       cache: app.cache,
+      viewport: viewportInfo(),
     }),
 
     dispose: () => {

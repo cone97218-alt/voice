@@ -100,6 +100,25 @@ watch(
 );
 
 /**
+ * 手机端面板高度不能靠 vh：手机浏览器的 100vh 是按"地址栏收起"算的，地址栏一露出来，
+ * 面板就比可视区高，再叠加居中，上下各被裁掉一截——就是"半截在屏幕外"。
+ * 所以手机上直接用 visualViewport 的真实高度/偏移写成 --vv-vh / --vv-vt，CSS 只负责用。
+ * （键盘弹起时 visualViewport 也会缩，这里跟着缩，输入框不会被顶到屏幕外。）
+ */
+function syncViewport(): void {
+  const el = root.value;
+  if (!el) return;
+  const view = window.visualViewport;
+  const height = view && view.height > 0 ? view.height : window.innerHeight;
+  el.style.setProperty('--vv-vh', `${Math.round(height)}px`);
+  el.style.setProperty('--vv-vt', `${Math.round(view?.offsetTop || 0)}px`);
+}
+
+function onViewportChange(): void {
+  if (app.open) syncViewport();
+}
+
+/**
  * 面板是 `v-if` 挂上去的：第一次 onMounted 时根节点还不存在，
  * 主题色、圆角这些写到根节点 style 上的变量就落空了。所以每次打开都补一次。
  * （明暗和密度走模板绑定，不受这个时机影响。）
@@ -108,7 +127,10 @@ watch(
   () => app.open,
   (open) => {
     if (!open) return;
-    void nextTick(() => applyTheme(root.value, settings.value.general));
+    void nextTick(() => {
+      applyTheme(root.value, settings.value.general);
+      syncViewport();
+    });
   },
   { immediate: true },
 );
@@ -116,11 +138,20 @@ watch(
 // 主题色 / 圆角这类皮肤旋钮在面板第一次渲染时根节点还不存在，挂上后补一次
 onMounted(() => {
   applyTheme(root.value, settings.value.general);
+  syncViewport();
   hostWindow.addEventListener('keydown', onKey, true);
+  window.addEventListener('resize', onViewportChange);
+  window.addEventListener('orientationchange', onViewportChange);
+  window.visualViewport?.addEventListener('resize', onViewportChange);
+  window.visualViewport?.addEventListener('scroll', onViewportChange);
 });
 
 onBeforeUnmount(() => {
   hostWindow.removeEventListener('keydown', onKey, true);
+  window.removeEventListener('resize', onViewportChange);
+  window.removeEventListener('orientationchange', onViewportChange);
+  window.visualViewport?.removeEventListener('resize', onViewportChange);
+  window.visualViewport?.removeEventListener('scroll', onViewportChange);
   offQueue();
 });
 </script>
