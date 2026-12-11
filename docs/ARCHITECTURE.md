@@ -162,5 +162,6 @@ npm run build         # → dist/st-voice.js + dist/version.json + loader/voice-
 
 - 其余引擎：ElevenLabs / MiMo / 豆包 / 自定义接口模板（清单第 3 节有抄哪里）
 - 正文配音层：台词格式、朗读规则提示词、音效库（清单 A–K 组）
-- 相册留声改为调用 `window.STVoice.synthesize()`
 - GitHub Actions 自动构建（现在是在本地构建后手动提交 `dist/`）
+
+相册留声已经切过来了（相册 v0.15.54 的 `core/tts.ts` 优先找 `window.STVoice`，找不到才退回小手机）。
