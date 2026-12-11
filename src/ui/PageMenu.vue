@@ -18,13 +18,6 @@ function go(page: PageId): void {
 <template>
   <div class="vv-menu" role="dialog" aria-label="切换页面" @click.self="app.menuOpen = false">
     <nav class="vv-menu-card">
-      <header class="vv-menu-head">
-        <span>voice</span>
-        <button class="vv-round" type="button" aria-label="关闭" @click="app.menuOpen = false">
-          <Icon name="close" :size="14" />
-        </button>
-      </header>
-
       <button
         v-for="page in PAGES"
         :key="page.id"

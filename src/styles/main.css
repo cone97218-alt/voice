@@ -256,14 +256,12 @@
 
 .vv-head {
   position: relative;
-  z-index: 6;
   flex: 0 0 auto;
   display: flex;
   align-items: center;
   gap: 14px;
   padding: 15px 20px 12px 22px;
   border-bottom: 1px solid var(--vv-line);
-  background: linear-gradient(to bottom, color-mix(in srgb, var(--vv-bar-bg) 62%, transparent), transparent);
 }
 
 .vv-brand {
@@ -1354,9 +1352,6 @@
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
   }
-  .vv-root .vv-head {
-    background: var(--vv-bar-bg);
-  }
   .vv-root .vv-toast {
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
@@ -1417,6 +1412,7 @@
 /* ── 切换卡：点顶栏小图标弹出的页面列表（照相册的 ViewMenu） ─────────────── */
 
 .vv-menu {
+  pointer-events: auto;
   position: fixed;
   inset: 0;
   z-index: 100003;
@@ -1431,22 +1427,11 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: 10px;
+  padding: 6px;
   background: var(--vv-panel-solid);
   border: 1px solid var(--vv-border);
   border-radius: var(--vv-radius-card);
   box-shadow: var(--vv-shadow-panel);
-}
-
-.vv-menu-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 6px 8px 10px;
-  font-size: 13px;
-  font-weight: 650;
-  letter-spacing: 0.06em;
-  color: var(--vv-text-strong);
 }
 
 .vv-menu-item {
@@ -1514,6 +1499,7 @@
 /* ── 弹层：顶栏右侧的「设置」「用量」 ───────────────────────────────────── */
 
 .vv-sheet-wrap {
+  pointer-events: auto;
   position: fixed;
   inset: 0;
   z-index: 100004;

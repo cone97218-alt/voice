@@ -54,6 +54,22 @@
 
 ---
 
+## 工作日志
+
+> 每次改了代码就在这里加一条，最新的在最上面。只写「改了什么、为什么、落地在哪」，不写过程。
+
+### 2026-12-12 · UI 细调三处
+
+| # | 用户说的 | 改了什么 | 落地 |
+|---|---|---|---|
+| 1 | 顶部栏有阴影遮罩 | 删掉 `.vv-head` 的 `z-index: 6` 和那层渐变背景；顺手删掉 `@media (pointer:coarse)` 里配套的 `background: var(--vv-bar-bg)` 覆盖。顶栏现在只留一条 1px 底线，内容滚到顶不会被一层渐变压住。 | `src/styles/main.css` `.vv-head` |
+| 2 | 切换卡要能点框外关闭，删掉标题和关闭按钮 | 删掉 `PageMenu.vue` 里的 `<header class="vv-menu-head">`（原来有「voice」标题和一个 ×）。点框外关闭**本来就有**（`@click.self="app.menuOpen = false"`），只是标题一直在。删掉后把卡片的 `padding` 从 `10px` 收到 `6px`。 | `src/ui/PageMenu.vue`、`src/styles/main.css` `.vv-menu-card` |
+| 3 | 账本和设置页点了打不开 | **真因**：`main.ts` 里挂面板的容器是 `pointer-events: none`（为了让没打开面板时不挡酒馆），而 `.vv-menu` 和 `.vv-sheet-wrap` 是 `fixed` 定位的全屏层，**但没有显式 `pointer-events: auto`**——`vv-scrim` / `vv-panel` / `vv-toast` 都有，就这两个漏了，所以点击穿过去打到宿主页面上，看起来就是「点了没反应」。给这两个补 `pointer-events: auto`。 | `src/styles/main.css` `.vv-menu`、`.vv-sheet-wrap` |
+
+构建：`npm run typecheck` 通过；`npm run build` 通过（build `912698bd3f5f2265`，179.9 KiB）。
+
+---
+
 ## 1. 工作区（三个仓库的关系）
 
 工作区：`D:\自制酒馆助手脚本`。三个仓库都是本人维护（GitHub `cone97218-alt`，同一个 git 身份），没有「第三方不能改」的限制。
@@ -464,7 +480,7 @@ synthesize({ role, text, emotion })
 > **没做到**：下拉还是原生 `<select class="vv-select">`（`Field.vue`、`Engines.vue`、`Roles.vue`、`Library.vue` 里都有），
 > 底部选择器还没写。这是手机端最刺眼的一处，优先补。
 
-### 6.4 导航：跟相册一致，不常驻 tab 条 ✅ 已落地
+### 6.4 导航：跟相册一致，不常驻 tab 条 ✅ 已落地（2026-12-12 微调：切换卡去掉标题和关闭按钮，点框外即关）
 
 **相册怎么做的**（`ST-BaiBai-Album` 的 `src/ui/App.vue` + `ViewMenu.vue`）：
 顶栏左边是「logo 按钮 + 品牌文字」——logo 图标跟着当前视图变，文字是当前视图名 + 一行实时副标题（`12 张 · 3 个角色`）。
@@ -1455,6 +1471,7 @@ voice 只记语音那一路，16 种文字用途不归它管。但「按用途�
 | 同一句话连点两次 | 两次都排队、都计费 | `queue` 的 inflight 索引覆盖「排队中 + 运行中」 |
 | 被拒的密钥永久拉黑 | 一次 429 之后这把密钥整个会话都不再用，用户手动加回来的也一直被跳过 | **有意偏离清单**：被拒状态 10 分钟过期，且 `useKey()` 会主动解除该密钥的被拒状态 |
 | 面板容器 `pointer-events: none` | 面板和遮罩点不动 | 遮罩 / 面板 / toast 显式 `pointer-events: auto` |
+| `vv-menu` / `vv-sheet-wrap` 漏了 `pointer-events: auto` | 账本和设置页点了打不开（点击穿透到宿主页面） | 两个弹层补上 `pointer-events: auto`（2026-12-12，见工作日志） |
 | 酒馆的全局样式渗进面板 | 字体、行高被宿主改掉 | `.vv-root { all: initial }` 后再设自己的 |
 | MiniMax 把错误藏在 200 里 | `base_resp.status_code = 1004` 时不换密钥，整池只有第一把在挨骂 | `decode()` 把它包成 `HttpError(401/402/429)`，密钥轮换照常生效 |
 | MiniMax 的 `whisper` / `fluent` 只有 2.6 系列认 | 发给 2.8 会报参数不合法 | `gateEmotion()` 里按模型降级成 `calm` |
