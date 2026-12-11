@@ -3,9 +3,10 @@ import { computed } from 'vue';
 import type { Field } from '@/engines/types';
 
 /**
- * 通用字段：**引擎卡片里的每一格都是它渲染的**。
+ * 通用字段：**引擎卡片和设置页里的每一格都是它渲染的**。
  *
  * 所以加一家新引擎不需要写任何界面代码 —— 在 EngineDef.groups 里声明字段就行。
+ * 版式照相册的设置面板：左边是「名称 + 一句说明」，右边是控件，中间一条细分隔线。
  * 想支持新的控件类型（比如文件、颜色），在这里加一个分支即可，所有引擎同时受益。
  */
 
@@ -13,6 +14,9 @@ const props = defineProps<{ field: Field; modelValue: unknown }>();
 const emit = defineEmits<{ (e: 'update', value: unknown): void }>();
 
 const value = computed(() => props.modelValue ?? props.field.value ?? '');
+
+/** 多行文本占满一行（标签在上面），其它控件在右侧。 */
+const isColumn = computed(() => ['textarea', 'lines'].includes(props.field.type));
 
 function onInput(event: Event): void {
   const target = event.target as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
@@ -37,15 +41,13 @@ function onSelect(event: Event): void {
 </script>
 
 <template>
-  <div class="vv-field">
-    <label :title="field.label">{{ field.label }}</label>
+  <div class="vv-set-row" :class="{ 'is-column': isColumn }">
+    <div class="vv-set-text">
+      <span>{{ field.label }}</span>
+      <small v-if="field.help">{{ field.help }}</small>
+    </div>
 
-    <select
-      v-if="field.type === 'select'"
-      class="vv-select"
-      :value="String(value)"
-      @change="onSelect"
-    >
+    <select v-if="field.type === 'select'" class="vv-select" :value="String(value)" @change="onSelect">
       <option v-for="[v, text] in field.options || []" :key="String(v)" :value="String(v)">{{ text }}</option>
     </select>
 
@@ -57,7 +59,9 @@ function onSelect(event: Event): void {
       :aria-pressed="value === true"
       :aria-label="field.label"
       @click="emit('update', value !== true)"
-    />
+    >
+      <span />
+    </button>
 
     <textarea
       v-else-if="field.type === 'textarea' || field.type === 'lines'"
@@ -78,7 +82,7 @@ function onSelect(event: Event): void {
 
     <div v-else-if="field.type === 'range'" class="vv-range">
       <input type="range" :min="field.min" :max="field.max" :step="field.step" :value="Number(value)" @input="onInput" />
-      <span class="vv-hint">{{ value }}</span>
+      <span>{{ value }}</span>
     </div>
 
     <input

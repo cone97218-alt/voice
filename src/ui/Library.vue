@@ -6,12 +6,15 @@ import { ledgerClear, ledgerDays, ledgerTotal } from '@/core/ledger';
 import { stopAudio, app, playBlob, toast } from '@/state/app';
 import { useSettings } from '@/state/useSettings';
 import { excerpt, formatBytes, formatTime } from './format';
+import Icon from './Icon.vue';
 
 /**
  * 音频库页：缓存了什么 + 用了多少。
  *
  * 列表只读元数据（不把几百兆音频读进内存），点播放才取那一条的 blob。
  * 这里的每一项操作都直接落在 IndexedDB 上，不经过设置。
+ *
+ * 版式：顶部四个数字（条数 / 占用 / 累计句数 / 累计字数）→ 搜索与筛选 → 列表 → 用量明细。
  */
 
 type Row = Awaited<ReturnType<typeof cacheList>>[number];
@@ -126,62 +129,90 @@ onMounted(reload);
 </script>
 
 <template>
-  <div class="vv-card">
-    <div class="vv-card-head">
-      <span class="vv-card-title">音频库</span>
-      <span class="vv-card-sub">{{ stats.count }} 条 · {{ formatBytes(stats.bytes) }}<template v-if="stats.limitBytes"> / {{ formatBytes(stats.limitBytes) }}</template></span>
-      <span class="vv-spacer" />
-      <button class="vv-btn is-tiny" :disabled="loading" @click="reload">刷新</button>
-      <button class="vv-btn is-tiny is-ghost is-danger" :disabled="!stats.count" @click="clearAll">
-        {{ confirmClear ? '再点一次确认清空' : '清空音频' }}
-      </button>
+  <!-- 四个数字 -->
+  <div class="vv-metrics">
+    <div class="vv-metric">
+      <b>{{ stats.count }}</b>
+      <span>条声音</span>
     </div>
+    <div class="vv-metric">
+      <b>{{ formatBytes(stats.bytes) }}</b>
+      <span>占用{{ stats.limitBytes ? ` / ${formatBytes(stats.limitBytes)}` : '' }}</span>
+    </div>
+    <div class="vv-metric">
+      <b>{{ total.lines }}</b>
+      <span>累计句数</span>
+    </div>
+    <div class="vv-metric">
+      <b>{{ total.chars }}</b>
+      <span>累计字数</span>
+    </div>
+  </div>
 
+  <div class="vv-card">
     <div v-if="stats.limitBytes" class="vv-meter" :title="`已用 ${usedPct.toFixed(1)}%`">
       <i :style="{ transform: `scaleX(${usedPct / 100})` }" />
     </div>
     <p v-else-if="!settings.general.cacheEnabled" class="vv-hint">缓存已关闭：每次都会重新生成并计费。</p>
     <p v-else class="vv-hint">读不到本地数据库：浏览器可能禁用了 IndexedDB，这次先把缓存当作关闭处理。</p>
 
-    <div class="vv-row">
-      <input v-model="search" class="vv-input" placeholder="搜索台词、音色或模型" />
-      <select v-if="engines.length > 1" v-model="filter" class="vv-select" style="max-width: 160px">
+    <div class="vv-chips" style="margin-top: 2px">
+      <input v-model="search" class="vv-input" style="flex: 1 1 200px; min-width: 0" placeholder="搜索台词、音色或模型" />
+      <select v-if="engines.length > 1" v-model="filter" class="vv-select" style="flex: 0 0 130px">
         <option value="">全部引擎</option>
         <option v-for="id in engines" :key="id" :value="id">{{ nameOf(id) }}</option>
       </select>
+      <button class="vv-btn is-tiny" :disabled="loading" @click="reload">
+        <Icon name="refresh" :size="12" />
+        刷新
+      </button>
+      <button class="vv-btn is-tiny is-ghost is-danger" :disabled="!stats.count" @click="clearAll">
+        {{ confirmClear ? '再点一次确认清空' : '清空' }}
+      </button>
     </div>
   </div>
 
-  <div class="vv-empty" v-if="!filtered.length && !loading">
-    {{ rows.length ? '没有符合条件的声音。' : '还没有生成过任何声音。到「角色」页点一次「生成并缓存」，这里就会出现。' }}
+  <!-- 列表 -->
+  <div v-if="!filtered.length && !loading" class="vv-empty">
+    <span class="vv-empty-icon"><Icon :name="rows.length ? 'search' : 'disc'" :size="22" /></span>
+    <h3>{{ rows.length ? '没有符合条件的声音' : '还没有生成过声音' }}</h3>
+    <p>{{ rows.length ? '换个关键词，或把筛选切回全部引擎。' : '到「角色」页点一次生成，这里就会出现；同一句话不会重复计费。' }}</p>
   </div>
 
-  <div class="vv-card" style="padding: 0; gap: 0" v-else>
-    <div v-for="row in filtered" :key="row.key" class="vv-row" style="padding: 9px 16px">
+  <div v-else class="vv-list">
+    <div v-for="row in filtered" :key="row.key" class="vv-list-row">
       <button class="vv-play" :class="{ 'is-on': app.playing === row.key }" :title="app.playing === row.key ? '停止' : '播放'" @click="play(row)">
-        <i v-if="app.playing === row.key">■</i><i v-else>▶</i>
+        <Icon :name="app.playing === row.key ? 'stop' : 'play'" :size="12" />
       </button>
       <span class="vv-row-main vv-ellipsis" :title="row.meta.text">
         {{ excerpt(row.meta.text) }}
-        <span class="vv-hint"> · {{ nameOf(row.meta.engine) }} / {{ row.meta.model }} / {{ row.meta.voice }}<template v-if="row.meta.emotion"> · {{ row.meta.emotion }}</template></span>
+        <span class="vv-hint">
+          · {{ nameOf(row.meta.engine) }}<template v-if="row.meta.model"> / {{ row.meta.model }}</template
+          ><template v-if="row.meta.emotion"> · {{ row.meta.emotion }}</template>
+        </span>
       </span>
-      <span class="vv-hint" style="white-space: nowrap">{{ formatBytes(row.size) }}</span>
+      <span class="vv-hint vv-mono" style="white-space: nowrap">{{ formatBytes(row.size) }}</span>
       <span class="vv-hint" style="white-space: nowrap">{{ formatTime(row.at) }}</span>
-      <button class="vv-btn is-tiny is-ghost" @click="download(row)">保存</button>
-      <button class="vv-btn is-tiny is-ghost is-danger" @click="remove(row)">删除</button>
+      <button class="vv-btn is-tiny is-icon is-ghost" title="保存到本地" @click="download(row)">
+        <Icon name="download" :size="12" />
+      </button>
+      <button class="vv-btn is-tiny is-icon is-ghost is-danger" title="删除这一条" @click="remove(row)">
+        <Icon name="trash" :size="12" />
+      </button>
     </div>
   </div>
 
+  <!-- 用量 -->
   <div class="vv-card">
     <div class="vv-card-head">
       <span class="vv-card-title">用量</span>
-      <span class="vv-card-sub">累计 {{ total.lines }} 句 · {{ total.chars }} 字（只统计新生成，缓存命中不算）</span>
+      <span class="vv-card-sub">只统计新生成，缓存命中不算</span>
       <span class="vv-spacer" />
       <button class="vv-btn is-tiny is-ghost is-danger" :disabled="!days.length" @click="clearLedger">清零</button>
     </div>
-    <div v-if="!days.length" class="vv-hint">还没有记录。</div>
+    <p v-if="!days.length" class="vv-hint">还没有记录。</p>
     <div v-for="day in days.slice(0, 30)" :key="day.day" class="vv-row">
-      <span class="vv-row-label" style="min-width: 96px">{{ day.day }}</span>
+      <span class="vv-row-label vv-mono" style="min-width: 92px">{{ day.day }}</span>
       <span class="vv-row-main vv-hint">
         <template v-for="(by, id) in day.byEngine" :key="id">{{ nameOf(String(id)) }} {{ by.lines }} 句 / {{ by.chars }} 字&nbsp;&nbsp;</template>
       </span>

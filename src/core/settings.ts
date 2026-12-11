@@ -126,6 +126,8 @@ let cache: Settings | null = null;
 const listeners = new Set<(s: Settings) => void>();
 
 function read(): Settings {
+  // 读盘时一定会跑一次 normalize，所以"过期"这件事到这里就算了结了
+  stale = false;
   try {
     const raw = hostWindow.localStorage.getItem(STORE_KEY);
     if (!raw) return defaultSettings();
@@ -142,8 +144,18 @@ function read(): Settings {
  */
 const factories: Record<string, () => Record<string, any>> = { fish: defaultFish };
 
+/**
+ * 登记之后设置就"过期"了：之前读过的缓存里没有这家引擎（或它的 params 是空的），
+ * 下次 getSettings() 必须重新归一一次，把新引擎的默认参数补上。
+ *
+ * 不做这一步的后果很具体：新加一家引擎，老用户进去看到的是空 params，
+ * 校验直接报「语速要在 0.5–2 之间」，得随手动一个控件才能用。
+ */
+let stale = false;
+
 export function registerConnectionFactory(id: string, factory: () => Record<string, any>): void {
   factories[id] = factory;
+  stale = true;
 }
 
 /** 所有已登记引擎的出厂配置（「恢复默认」用）。 */
@@ -207,12 +219,20 @@ function normalizeRole(raw: any): RoleRoute {
 const clamp = (n: number, min: number, max: number): number => Math.min(max, Math.max(min, n));
 
 export function getSettings(): Settings {
-  if (!cache) cache = read();
+  if (!cache) {
+    cache = read();
+  } else if (stale) {
+    // 有新引擎登记进来：重新归一，补齐它的默认连接配置
+    cache = normalize(cache);
+    stale = false;
+    persist();
+  }
   return cache;
 }
 
 export function updateSettings(patch: Partial<Settings>): Settings {
   const next = normalize({ ...getSettings(), ...patch });
+  stale = false;
   cache = next;
   persist();
   for (const fn of listeners) {

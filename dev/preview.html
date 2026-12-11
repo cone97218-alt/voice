@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>voice · 本地预览</title>
+    <style>
+      /* 假的酒馆聊天页：给面板的毛玻璃和遮罩一点真实背景 */
+      html { margin: 0; height: 100%; background: #0f1014; color-scheme: dark; }
+      body {
+        margin: 0;
+        min-height: 100%;
+        background-color: #0f1014;
+        background-image:
+          radial-gradient(900px 600px at 78% 12%, #2a2233, transparent 60%),
+          radial-gradient(700px 500px at 12% 82%, #1d2a2f, transparent 62%);
+        color: #d9d4cf;
+        font-family: 'Inter', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+      }
+      #chat { max-width: 760px; margin: 0 auto; padding: 48px 24px 140px; display: flex; flex-direction: column; gap: 18px; }
+      .mes { display: flex; gap: 12px; align-items: flex-start; }
+      .mes .avatar { width: 38px; height: 38px; border-radius: 12px; flex: none; background: linear-gradient(140deg, #ff9d7a, #7e8cff); opacity: 0.75; }
+      .mes .bubble { background: rgba(255,255,255,0.045); border: 1px solid rgba(255,255,255,0.07); border-radius: 14px; padding: 12px 15px; font-size: 13.5px; line-height: 1.85; }
+      .mes.me { flex-direction: row-reverse; }
+      .mes.me .bubble { background: rgba(255,157,122,0.09); border-color: rgba(255,157,122,0.2); }
+      .name { font-size: 11px; color: rgba(255,255,255,0.4); margin-bottom: 4px; letter-spacing: 0.06em; }
+      #extensionsMenu { position: fixed; left: 16px; bottom: 16px; display: flex; gap: 8px; padding: 8px; border-radius: 12px; background: #1c1d24; }
+      #extensionsMenu .list-group-item { padding: 6px 10px; border-radius: 8px; color: #ccc; text-decoration: none; font-size: 12px; }
+      #hint { position: fixed; right: 16px; bottom: 16px; font: 11px/1.6 ui-monospace, monospace; color: rgba(255,255,255,0.28); }
+    </style>
+  </head>
+  <body>
+    <div id="chat">
+      <div class="mes">
+        <div class="avatar"></div>
+        <div class="bubble">
+          <div class="name">柏宝</div>
+          雨还没停。屋檐下那盏灯忽明忽暗的，你要不要先进来坐一会儿？
+        </div>
+      </div>
+      <div class="mes me">
+        <div class="avatar"></div>
+        <div class="bubble">
+          <div class="name">我</div>
+          好。正好我也不太想回家。
+        </div>
+      </div>
+      <div class="mes">
+        <div class="avatar"></div>
+        <div class="bubble">
+          <div class="name">柏宝</div>
+          那就坐吧。我把炉子拨旺一点——外套湿了的话，挂那边。
+        </div>
+      </div>
+    </div>
+
+    <div id="extensionsMenu">
+      <a class="list-group-item" href="#">🎨 绘</a>
+      <a class="list-group-item" href="#">📷 相册</a>
+    </div>
+    <div id="hint">?tab=engines|roles|library|settings &nbsp;·&nbsp; ?mode=light|dark</div>
+
+    <script>
+      // 酒馆宿主的桩：voice 只在有 SillyTavern.getContext 时才拿聊天数据，没有也能跑
+      window.SillyTavern = {
+        getContext: () => ({
+          chatId: 'preview',
+          name2: '柏宝',
+          characters: [{ name: '柏宝' }],
+          characterId: 0,
+          getRequestHeaders: () => ({ 'Content-Type': 'application/json' }),
+        }),
+      };
+
+      const params = new URLSearchParams(location.search);
+      const tab = params.get('tab') || 'engines';
+      const mode = params.get('mode') || 'dark';
+
+      // —— 造一份像样的设置，方便看满状态下的样子 ——
+      const settings = {
+        version: 1,
+        general: {
+          theme: mode,
+          accent: '#ff9d7a',
+          radius: 26,
+          density: 'comfy',
+          defaultLanguage: 'zh',
+          concurrency: 2,
+          timeoutMs: 60000,
+          proxyFallback: true,
+          cacheEnabled: true,
+          cacheLimitMB: 200,
+          customCss: '',
+        },
+        connections: {
+          fish: {
+            keys: ['sk-fish-9f3c1d7e4b2a8c60d5e1', 'sk-fish-2b8e4f6a9c0d1e3f5a7b'],
+            current: 0,
+            model: 's2.1-pro',
+            relay: '',
+            relayApi: 'fish',
+            params: {},
+          },
+          minimax: {
+            keys: ['eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.preview'],
+            current: 0,
+            model: 'speech-2.6-hd',
+            relay: '',
+            groupId: '',
+            params: {},
+          },
+        },
+        roles: [
+          { id: 'role_1', name: '柏宝', engine: 'minimax', model: '', voice: 'female-shaonv', language: 'zh', volume: 1 },
+          { id: 'role_2', name: '林晚', engine: 'fish', model: '', voice: '7f92f8af-b8ec-43d0-b1e5-f8e4a2b1c3d4', language: 'zh', volume: 0.9 },
+          { id: 'role_3', name: '旁白', engine: 'fish', model: '', voice: '', language: 'zh', volume: 1 },
+        ],
+      };
+      localStorage.setItem('st-voice:settings:v1', JSON.stringify(settings));
+
+      // —— 造几条缓存与用量，音频库那一页才有东西看 ——
+      function seedDb() {
+        return new Promise((resolve) => {
+          const req = indexedDB.open('st-voice', 1);
+          req.onupgradeneeded = () => {
+            const db = req.result;
+            if (!db.objectStoreNames.contains('audio')) db.createObjectStore('audio', { keyPath: 'key' }).createIndex('at', 'at');
+            if (!db.objectStoreNames.contains('ledger')) db.createObjectStore('ledger', { keyPath: 'id' }).createIndex('day', 'day');
+          };
+          req.onsuccess = () => {
+            const db = req.result;
+            const now = Date.now();
+            const rows = [
+              { text: '雨还没停。屋檐下那盏灯忽明忽暗的，你要不要先进来坐一会儿？', engine: 'minimax', model: 'speech-2.6-hd', voice: 'female-shaonv', emotion: '温柔', size: 96432 },
+              { text: '好。正好我也不太想回家。', engine: 'fish', model: 's2.1-pro', voice: '7f92f8af', emotion: '平静', size: 41280 },
+              { text: '那就坐吧。我把炉子拨旺一点——外套湿了的话，挂那边。', engine: 'minimax', model: 'speech-2.6-hd', voice: 'female-shaonv', emotion: '温柔', size: 118940 },
+              { text: '风从门缝里钻进来，带着雨水的凉。', engine: 'fish', model: 's2.1-pro', voice: '7f92f8af', emotion: '低落', size: 38640 },
+            ];
+            const tx = db.transaction('audio', 'readwrite');
+            const store = tx.objectStore('audio');
+            // 每次刷新都从干净状态开始：否则反复打开会一行行堆上去
+            store.clear();
+            rows.forEach((row, i) => {
+              const blob = new Blob([new Uint8Array(row.size)], { type: 'audio/mpeg' });
+              store.put({
+                key: `preview-${i}`,
+                blob,
+                meta: { engine: row.engine, model: row.model, voice: row.voice, text: row.text, emotion: row.emotion },
+                at: now - i * 3600_000,
+                size: row.size,
+              });
+            });
+            const day = new Date();
+            const pad = (n) => String(n).padStart(2, '0');
+            const today = `${day.getFullYear()}-${pad(day.getMonth() + 1)}-${pad(day.getDate())}`;
+            const yesterday = `${day.getFullYear()}-${pad(day.getMonth() + 1)}-${pad(day.getDate() - 1)}`;
+            const ledger = db.transaction('ledger', 'readwrite').objectStore('ledger');
+            ledger.put({ id: `${today}|minimax|dev`, day: today, engine: 'minimax', device: 'dev', lines: 86, chars: 2140, at: now });
+            ledger.put({ id: `${today}|fish|dev`, day: today, engine: 'fish', device: 'dev', lines: 34, chars: 890, at: now });
+            ledger.put({ id: `${yesterday}|fish|dev`, day: yesterday, engine: 'fish', device: 'dev', lines: 121, chars: 3020, at: now - 86400_000 });
+            tx.oncomplete = () => resolve();
+            tx.onerror = () => resolve();
+          };
+          req.onerror = () => resolve();
+        });
+      }
+
+      // 先挂面板（IDB 是异步的，等它会拖慢首屏），再把示例数据补进去
+      const script = document.createElement('script');
+      script.src = '../dist/st-voice.js';
+      script.onload = () => {
+        setTimeout(() => window.STVoice.open({ tab }), 30);
+        // 缓存是异步读的：数据落库后切一下页签，让音频库重新挂载一次
+        seedDb().then(() => {
+          if (tab !== 'engines') {
+            window.STVoice.open({ tab: 'engines' });
+            setTimeout(() => window.STVoice.open({ tab }), 80);
+          }
+        });
+      };
+      document.body.appendChild(script);
+    </script>
+  </body>
+</html>

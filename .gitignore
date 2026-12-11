@@ -5,3 +5,6 @@ dist/*.css
 .DS_Store
 Thumbs.db
 .vscode/
+
+# 本地截图/调试脚本，不进仓库
+.shots/

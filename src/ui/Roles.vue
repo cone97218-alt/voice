@@ -6,12 +6,15 @@ import { currentCharacterName } from '@/core/env';
 import { updateSettings } from '@/core/settings';
 import { app, playBlob, stopAudio, toast } from '@/state/app';
 import { useSettings } from '@/state/useSettings';
+import Icon from './Icon.vue';
 
 /**
  * 角色页：谁用哪把嗓子。
  *
  * 一条绑定 = { 角色名, 引擎, 模型, 音色, 语言, 音量 }。
  * 相册留声、正文配音、第三方脚本都靠 `synthesize({ role })` 找这里。
+ *
+ * 版式：一个角色一张卡，头像取名字第一个字；状态用徽标说，不写长句。
  */
 
 const settings = useSettings();
@@ -52,6 +55,10 @@ function removeRole(id: string): void {
 function statusOf(name: string): string {
   const status = voiceStatus(name);
   return status.ready ? '' : status.missing;
+}
+
+function initialOf(name: string): string {
+  return String(name || '?').trim().slice(0, 1).toUpperCase();
 }
 
 async function loadVoices(id: string, engineId: string): Promise<void> {
@@ -123,95 +130,183 @@ function fillCurrentCharacter(): void {
 </script>
 
 <template>
+  <!-- 添加与试听 -->
   <div class="vv-card">
     <div class="vv-card-head">
-      <span class="vv-card-title">角色音色绑定</span>
-      <span class="vv-card-sub">{{ settings.roles.length }} 个</span>
+      <span class="vv-card-title">角色音色</span>
+      <span class="vv-badge">{{ settings.roles.length }} 个</span>
       <span class="vv-spacer" />
-      <button class="vv-btn is-tiny is-ghost" @click="fillCurrentCharacter">取当前角色名</button>
+      <button class="vv-btn is-tiny is-ghost" @click="fillCurrentCharacter">
+        <Icon name="user" :size="12" />
+        取当前角色名
+      </button>
     </div>
-    <div class="vv-row">
-      <input v-model="newName" class="vv-input" placeholder="角色名（和正文里说话的名字一致）" @keydown.enter="addRole" />
-      <button class="vv-btn is-primary" @click="addRole">添加</button>
+
+    <div class="vv-set-row">
+      <div class="vv-set-text">
+        <span>加一个角色</span>
+        <small>名字要和正文里说话的那一个完全一致</small>
+      </div>
+      <div class="vv-chips vv-set-control">
+        <input v-model="newName" class="vv-input" style="flex: 1 1 auto; min-width: 0" placeholder="角色名" @keydown.enter="addRole" />
+        <button class="vv-btn is-tiny is-primary" @click="addRole">
+          <Icon name="plus" :size="12" />
+          添加
+        </button>
+      </div>
     </div>
-    <p class="vv-hint">试听台词：<input v-model="testText" class="vv-input" style="margin-top: 6px" /></p>
+
+    <div class="vv-set-row">
+      <div class="vv-set-text">
+        <span>试听台词</span>
+        <small>点角色卡上的试听就念这一句</small>
+      </div>
+      <input v-model="testText" class="vv-input" />
+    </div>
   </div>
 
+  <!-- 空状态 -->
   <div v-if="!settings.roles.length" class="vv-empty">
-    还没有绑定任何角色。<br />先在上面加一个角色，再给它选音色。
+    <span class="vv-empty-icon"><Icon name="users" :size="22" /></span>
+    <h3>还没有绑定任何角色</h3>
+    <p>在上面加一个角色，再给它选音色。相册留声、正文配音都靠这里的绑定找人。</p>
   </div>
 
+  <!-- 角色卡 -->
   <div v-for="role in settings.roles" :key="role.id" class="vv-card">
     <div class="vv-card-head">
-      <span class="vv-card-title">{{ role.name }}</span>
-      <span class="vv-card-sub">{{ role.voice || '未选音色' }}</span>
+      <span class="vv-avatar">{{ initialOf(role.name) }}</span>
+      <div class="vv-card-title-wrap">
+        <span class="vv-card-title">{{ role.name }}</span>
+        <span class="vv-hint vv-mono vv-ellipsis" style="max-width: 260px">{{ role.voice || '还没有选音色' }}</span>
+      </div>
       <span class="vv-spacer" />
-      <button class="vv-btn is-tiny" :disabled="busy[role.id] === 'preview'" @click="preview(role)">
-        {{ busy[role.id] === 'preview' ? '生成中…' : '试听' }}
+      <span v-if="!statusOf(role.name)" class="vv-badge is-ok">
+        <Icon name="check" :size="10" />
+        可以出声
+      </span>
+      <span v-else class="vv-badge is-warn">缺东西</span>
+      <button class="vv-btn is-tiny is-icon" :disabled="busy[role.id] === 'preview'" title="试听" @click="preview(role)">
+        <Icon :name="busy[role.id] === 'preview' ? 'clock' : 'play'" :size="12" />
       </button>
-      <button class="vv-btn is-tiny" :disabled="busy[role.id] === 'gen'" @click="generateOnce(role)">
-        {{ busy[role.id] === 'gen' ? '生成中…' : '生成并缓存' }}
+      <button class="vv-btn is-tiny is-icon" :disabled="busy[role.id] === 'gen'" title="生成并缓存一句" @click="generateOnce(role)">
+        <Icon :name="busy[role.id] === 'gen' ? 'clock' : 'sparkles'" :size="12" />
       </button>
-      <button class="vv-btn is-tiny is-ghost is-danger" @click="removeRole(role.id)">删除</button>
+      <button class="vv-btn is-tiny is-icon is-ghost is-danger" title="删除这个角色" @click="removeRole(role.id)">
+        <Icon name="trash" :size="12" />
+      </button>
     </div>
 
     <p v-if="statusOf(role.name)" class="vv-err">{{ statusOf(role.name) }}</p>
 
-    <div class="vv-field">
-      <label>引擎</label>
+    <div class="vv-set-row">
+      <div class="vv-set-text"><span>引擎</span></div>
       <select class="vv-select" :value="role.engine" @change="patchRole(role.id, { engine: ($event.target as HTMLSelectElement).value, voice: '' })">
         <option v-for="def in engines" :key="def.id" :value="def.id">{{ def.name }}</option>
       </select>
     </div>
 
-    <div class="vv-field">
-      <label>模型</label>
+    <div class="vv-set-row">
+      <div class="vv-set-text"><span>模型</span><small>留空就跟随引擎页的设置</small></div>
       <select class="vv-select" :value="role.model" @change="patchRole(role.id, { model: ($event.target as HTMLSelectElement).value })">
         <option value="">跟随引擎设置</option>
         <option v-for="model in getEngine(role.engine)?.models || []" :key="model" :value="model">{{ model }}</option>
       </select>
     </div>
 
-    <div class="vv-field">
-      <label>音色</label>
-      <div style="display: flex; gap: 8px">
-        <input class="vv-input" :value="role.voice" placeholder="音色 ID" @change="patchRole(role.id, { voice: ($event.target as HTMLInputElement).value.trim() })" />
+    <div class="vv-set-row">
+      <div class="vv-set-text">
+        <span>音色</span>
+        <small>可以直接填 ID，也可以点「选音色」从引擎里挑</small>
+      </div>
+      <div class="vv-chips vv-set-control">
+        <input
+          class="vv-input"
+          style="flex: 1 1 auto; min-width: 0"
+          :value="role.voice"
+          placeholder="音色 ID"
+          @change="patchRole(role.id, { voice: ($event.target as HTMLInputElement).value.trim() })"
+        />
         <button class="vv-btn is-tiny" :disabled="busy[role.id] === 'voices'" @click="loadVoices(role.id, role.engine)">
-          {{ busy[role.id] === 'voices' ? '读取中…' : '选音色' }}
+          {{ busy[role.id] === 'voices' ? '读取中' : '选音色' }}
         </button>
       </div>
     </div>
 
-    <div v-if="picking[role.id]" class="vv-card" style="background: var(--vv-recessed)">
-      <div class="vv-row">
-        <input v-model="query[role.id]" class="vv-input" placeholder="搜索音色" @keydown.enter="loadVoices(role.id, role.engine)" />
-        <button class="vv-btn is-tiny" @click="loadVoices(role.id, role.engine)">搜索</button>
+    <!-- 音色选择面板 -->
+    <div v-if="picking[role.id]" class="vv-picker">
+      <div class="vv-chips">
+        <input
+          v-model="query[role.id]"
+          class="vv-input"
+          style="flex: 1 1 auto; min-width: 0"
+          placeholder="搜索音色名或 ID"
+          @keydown.enter="loadVoices(role.id, role.engine)"
+        />
+        <button class="vv-btn is-tiny" @click="loadVoices(role.id, role.engine)">
+          <Icon name="search" :size="12" />
+          搜索
+        </button>
         <button class="vv-btn is-tiny is-ghost" @click="picking[role.id] = false">收起</button>
       </div>
-      <div v-for="voice in voices[role.id] || []" :key="voice.id" class="vv-row">
-        <span class="vv-row-main vv-ellipsis" :title="voice.info || voice.name">
-          <b style="font-size: 12.5px">{{ voice.name }}</b>
-          <span class="vv-hint" v-if="voice.info"> · {{ voice.info }}</span>
-        </span>
-        <button class="vv-btn is-tiny" @click="pickVoice(role.id, voice.id)">用这个</button>
+      <div v-if="(voices[role.id] || []).length" class="vv-list" style="max-height: 240px; overflow-y: auto">
+        <div
+          v-for="voice in voices[role.id]"
+          :key="voice.id"
+          class="vv-list-row"
+          :class="{ 'is-picked': role.voice === voice.id }"
+          role="button"
+          tabindex="0"
+          @click="pickVoice(role.id, voice.id)"
+          @keydown.enter="pickVoice(role.id, voice.id)"
+        >
+          <span class="vv-row-main vv-ellipsis" :title="voice.info || voice.name">
+            <b style="font-size: 12.5px; font-weight: 600">{{ voice.name }}</b>
+            <span v-if="voice.info" class="vv-hint"> · {{ voice.info }}</span>
+          </span>
+          <Icon v-if="role.voice === voice.id" name="check" :size="13" style="color: var(--vv-accent); flex: none" />
+        </div>
       </div>
-      <p v-if="!(voices[role.id] || []).length" class="vv-hint">还没有读到音色。</p>
+      <p v-else class="vv-hint">还没有读到音色。</p>
     </div>
 
-    <div class="vv-field">
-      <label>语言</label>
-      <input class="vv-input" :value="role.language" placeholder="zh / ja / en，也可以写 yue（粤语）" @change="patchRole(role.id, { language: ($event.target as HTMLInputElement).value.trim() || 'zh' })" />
+    <div class="vv-set-row">
+      <div class="vv-set-text">
+        <span>台词语言</span>
+        <small>zh / ja / en / yue，也可以手打任意语言</small>
+      </div>
+      <input
+        class="vv-input"
+        :value="role.language"
+        placeholder="zh"
+        @change="patchRole(role.id, { language: ($event.target as HTMLInputElement).value.trim() || 'zh' })"
+      />
     </div>
 
-    <div class="vv-field">
-      <label>音量 {{ Math.round(role.volume * 100) }}%</label>
-      <input type="range" min="0.2" max="2" step="0.05" :value="role.volume" @input="patchRole(role.id, { volume: Number(($event.target as HTMLInputElement).value) })" />
+    <div class="vv-set-row">
+      <div class="vv-set-text"><span>音量</span><small>只影响这一个角色</small></div>
+      <div class="vv-range">
+        <input
+          type="range"
+          min="0.2"
+          max="2"
+          step="0.05"
+          :value="role.volume"
+          @input="patchRole(role.id, { volume: Number(($event.target as HTMLInputElement).value) })"
+        />
+        <span>{{ Math.round(role.volume * 100) }}%</span>
+      </div>
     </div>
   </div>
 
-  <div v-if="app.playing" class="vv-row">
-    <span class="vv-busy"><i class="vv-dot" />正在试听</span>
-    <span class="vv-spacer" />
-    <button class="vv-btn is-tiny is-ghost" @click="stopAudio">停止播放</button>
+  <div v-if="app.playing" class="vv-card is-playing">
+    <div class="vv-card-head">
+      <span class="vv-busy"><i class="vv-dot" />正在播放</span>
+      <span class="vv-spacer" />
+      <button class="vv-btn is-tiny is-ghost" @click="stopAudio">
+        <Icon name="stop" :size="11" />
+        停止
+      </button>
+    </div>
   </div>
 </template>
