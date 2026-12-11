@@ -9,7 +9,7 @@
  * - `ledger` 账本    { id, day, engine, lines, chars, at }
  */
 
-const DB_NAME = 'st-baibai-voice';
+const DB_NAME = 'st-voice';
 const DB_VERSION = 1;
 export const STORE_AUDIO = 'audio';
 export const STORE_LEDGER = 'ledger';

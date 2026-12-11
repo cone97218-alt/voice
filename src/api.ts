@@ -7,13 +7,13 @@ import { listEngines, registerEngine, getEngine, type EngineDef } from './engine
 import { playBlob, stopAudio, toast, app, type TabId } from './state/app';
 
 /**
- * 对外接口：`window.STBaiBaiVoice`。
+ * 对外接口：`window.STVoice`。
  *
  * 相册、正文配音、任何第三方脚本都只应该用这里的东西，不要去 import 内部模块 ——
  * 内部文件随时可能重排，这个对象的方法只会加不会改名。
  *
  * 快速用法：
- *   const v = window.STBaiBaiVoice;
+ *   const v = window.STVoice;
  *   const { blob, fromCache } = await v.synthesize({ role: '柏宝', text: '今天也要加油。', emotion: '开心' });
  *   v.play(blob);
  */

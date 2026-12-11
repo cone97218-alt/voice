@@ -73,7 +73,7 @@ export interface Settings {
   roles: RoleRoute[];
 }
 
-const STORE_KEY = 'st-baibai-voice:settings:v1';
+const STORE_KEY = 'st-voice:settings:v1';
 
 export const DEFAULT_FISH_PARAMS: FishParams = {
   speed: 1,

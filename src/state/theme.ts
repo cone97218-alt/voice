@@ -8,12 +8,12 @@ import { reactive } from 'vue';
  * 三层，由里到外优先级递增：
  * 1. styles/main.css 里 `.vv-root` 的默认变量（和相册同一套视觉语言）；
  * 2. 设置里的「皮肤旋钮」：主题色、圆角、密度 —— 由这里写到根节点的 style 上；
- * 3. 用户的 customCss —— 原样注入到 `<style id="st-baibai-voice-custom">`，排在最后，所以能覆盖前面所有。
+ * 3. 用户的 customCss —— 原样注入到 `<style id="st-voice-custom">`，排在最后，所以能覆盖前面所有。
  *
  * 第三方脚本也可以调 applyTheme() 之外的东西：任何 `.vv-*` 类名都是公开钩子，可以随意加样式。
  */
 
-const CUSTOM_STYLE_ID = 'st-baibai-voice-custom';
+const CUSTOM_STYLE_ID = 'st-voice-custom';
 
 export const theme = reactive({
   /** 实际生效的明暗（'system' 已经解析完） */

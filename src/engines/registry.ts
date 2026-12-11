@@ -6,7 +6,7 @@ import { registerConnectionFactory } from '../core/settings';
  * 引擎注册表。
  *
  * 内置引擎在 index.ts 里注册；第三方脚本也可以注册自己的：
- *   window.STBaiBaiVoice.engines.register({ id: 'mine', ... })
+ *   window.STVoice.engines.register({ id: 'mine', ... })
  * 注册后设置界面会自动出现这张卡片，它的默认配置也会进入设置，不需要改任何 UI 代码。
  */
 

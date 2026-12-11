@@ -12,7 +12,7 @@ import { createApi, emitSettings, notifyOpen, notifyReady, type OpenOptions, typ
  * 入口。酒馆助手把整份 bundle 当全局脚本执行，这里做四件事：
  * 1. 注册引擎、读设置；
  * 2. 在宿主页面上挂一个容器，把 Vue 面板挂进去；
- * 3. 把 window.STBaiBaiVoice 交给外面；
+ * 3. 把 window.STVoice 交给外面；
  * 4. 在酒馆的「扩展」菜单里放一个入口。
  *
  * 热更新或切聊天时酒馆助手可能重新执行这份脚本：同一个 build 已经活着就直接复用，
@@ -21,13 +21,13 @@ import { createApi, emitSettings, notifyOpen, notifyReady, type OpenOptions, typ
 
 declare global {
   interface Window {
-    STBaiBaiVoice?: VoiceApi;
+    STVoice?: VoiceApi;
   }
 }
 
-const RT_KEY = '__ST_BAI_BAI_VOICE_DISPOSE__';
-const ROOT_ID = 'st-baibai-voice-root';
-const MENU_ID = 'st-baibai-voice-menu-entry';
+const RT_KEY = '__ST_VOICE_DISPOSE__';
+const ROOT_ID = 'st-voice-root';
+const MENU_ID = 'st-voice-menu-entry';
 
 interface Runtime {
   dispose: () => void;
@@ -45,7 +45,7 @@ function closePanel(): void {
 }
 
 function mount(): Runtime {
-  const existing = (hostWindow as any).STBaiBaiVoice as { build?: string } | undefined;
+  const existing = (hostWindow as any).STVoice as { build?: string } | undefined;
   if (existing && existing.build === BUILD && hostDocument.getElementById(ROOT_ID)) {
     return { dispose: () => {} };
   }
@@ -68,8 +68,8 @@ function mount(): Runtime {
   app_.mount(container);
 
   const api = createApi(openPanel, closePanel);
-  (hostWindow as any).STBaiBaiVoice = api;
-  (hostWindow as any).__ST_BAI_BAI_VOICE_OPEN__ = openPanel;
+  (hostWindow as any).STVoice = api;
+  (hostWindow as any).__ST_VOICE_OPEN__ = openPanel;
 
   const disposers: Array<() => void> = [];
   let disposed = false;
@@ -146,7 +146,7 @@ function mount(): Runtime {
       }
     }
     api.dispose();
-    if ((hostWindow as any).STBaiBaiVoice === api) delete (hostWindow as any).STBaiBaiVoice;
+    if ((hostWindow as any).STVoice === api) delete (hostWindow as any).STVoice;
     if ((hostWindow as any)[RT_KEY] === dispose) delete (hostWindow as any)[RT_KEY];
   }
 
@@ -156,7 +156,7 @@ function mount(): Runtime {
   disposers.push(() => hostWindow.removeEventListener('pagehide', onPageHide));
 
   try {
-    hostWindow.dispatchEvent(new CustomEvent('st-baibai-voice:ready', { detail: { version: VERSION, build: BUILD } }));
+    hostWindow.dispatchEvent(new CustomEvent('st-voice:ready', { detail: { version: VERSION, build: BUILD } }));
   } catch {
     /* ignore */
   }

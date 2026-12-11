@@ -5,8 +5,12 @@
 
 ## 1. 它是什么
 
-柏宝绘系列里独立的**语音端**：一个酒馆助手全局脚本，内置多家 TTS 引擎、角色音色绑定、音频缓存、用量账本、密钥池与并发调度。
-相册的「留声」、以后的正文配音、任何第三方脚本都通过 `window.STBaiBaiVoice` 调它，自己不碰网络和缓存。
+独立的**语音端**：一个酒馆助手全局脚本，内置多家 TTS 引擎、角色音色绑定、音频缓存、用量账本、密钥池与并发调度。
+相册的「留声」、以后的正文配音、任何第三方脚本都通过 `window.STVoice` 调它，自己不碰网络和缓存。
+
+命名约定（2026-12-12 定）：文件夹、仓库、脚本文件、接口、存储名一律只叫 voice，**不带任何产品前缀**——
+仓库 `cone97218-alt/voice`、脚本 `dist/st-voice.js`、接口 `window.STVoice` / `window.STVoiceLoader`、
+设置 `localStorage['st-voice:settings:v1']`、数据库 IndexedDB `st-voice`。以后新增的名字也照这个来。
 
 - 第一家引擎：**Fish Audio**（原生 `/v1/tts` 与 OpenAI 格式中转两种形态）。
 - 并发调度是自己写的（小手机没有并发概念），见 `src/core/queue.ts`。
@@ -16,15 +20,15 @@
 
 ```
 voice/
-├─ package.json            名称 st-baibai-voice；脚本 dev / build / typecheck
-├─ vite.config.ts          IIFE 单文件库构建（name = STBaiBaiVoice）
+├─ package.json            名称 st-voice；脚本 dev / build / typecheck
+├─ vite.config.ts          IIFE 单文件库构建（name = STVoice）
 ├─ tsconfig.json           strict；@/* → src/*
 ├─ scripts/build.mjs       构建：vite → CSS 内联 → 计算 buildHash → 写 dist/version.json 和 loader/voice-loader.json
 ├─ loader/loader.js        酒馆助手里装的「远程加载器」（本地缓存启动 + 多镜像校验热更新）
 ├─ loader/voice-loader.json 构建生成，直接导入酒馆助手即可
 ├─ docs/ARCHITECTURE.md    本文
 └─ src/
-   ├─ main.ts              入口：挂载、暴露 window.STBaiBaiVoice、扩展菜单入口、热更新时的实例清理
+   ├─ main.ts              入口：挂载、暴露 window.STVoice、扩展菜单入口、热更新时的实例清理
    ├─ api.ts               对外接口的唯一来源（VoiceApi）
    ├─ core/                ★ 与界面无关的能力，任何一层都可以 import
    │  ├─ build.ts          构建期常量（版本、build hash）
@@ -63,7 +67,7 @@ voice/
 
 ## 3. 数据长什么样
 
-全部存在 `localStorage['st-baibai-voice:settings:v1']`，音频和账本在 IndexedDB `st-baibai-voice`。
+全部存在 `localStorage['st-voice:settings:v1']`，音频和账本在 IndexedDB `st-voice`。
 
 ```jsonc
 {
@@ -129,7 +133,7 @@ synthesize({ role, text, emotion })
 ```bash
 npm install
 npm run typecheck     # vue-tsc
-npm run build         # → dist/st-baibai-voice.js + dist/version.json + loader/voice-loader.json
+npm run build         # → dist/st-voice.js + dist/version.json + loader/voice-loader.json
 ```
 
 装进酒馆：把 `loader/voice-loader.json` 导入酒馆助手（它会从 GitHub 拉取 bundle 并热更新）。
@@ -138,7 +142,7 @@ npm run build         # → dist/st-baibai-voice.js + dist/version.json + loader
 加载器按 `version.json` 里的版本号和 buildHash 决定要不要更新，所以**只推源码不推 dist 等于没发布**。
 换仓库只需要改加载器里的 `OWNER / REPO / BRANCH` 三行。
 
-本地预览（不需要酒馆）：`npx vite` 后用一个带 `window.SillyTavern.getContext()` 桩的页面加载 `dist/st-baibai-voice.js` 即可。
+本地预览（不需要酒馆）：`npx vite` 后用一个带 `window.SillyTavern.getContext()` 桩的页面加载 `dist/st-voice.js` 即可。
 
 ## 7. 已经踩过的坑（别再踩）
 
@@ -155,5 +159,5 @@ npm run build         # → dist/st-baibai-voice.js + dist/version.json + loader
 
 - 其余引擎：MiniMax / ElevenLabs / MiMo / 豆包 / 自定义接口模板（清单第 3 节有抄哪里）
 - 正文配音层：台词格式、朗读规则提示词、音效库（清单 A–K 组）
-- 相册留声改为调用 `window.STBaiBaiVoice.synthesize()`
+- 相册留声改为调用 `window.STVoice.synthesize()`
 - GitHub Actions 自动构建（现在是在本地构建后手动提交 `dist/`）

@@ -82,7 +82,7 @@ export function uid(prefix = 'v'): string {
   return `${prefix}_${Math.random().toString(36).slice(2, 10)}`;
 }
 
-const DEVICE_KEY = 'st-baibai-voice:device';
+const DEVICE_KEY = 'st-voice:device';
 
 /** 本设备的稳定 id：账本按「天 + 设备」分文档，多设备保存不会互相覆盖。 */
 export function deviceId(): string {

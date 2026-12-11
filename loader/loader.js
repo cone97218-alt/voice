@@ -6,7 +6,7 @@
  * 1. 多个更新源并行读 version.json，按「版本号最高、同版本取 builtAt 最新」选，不被旧镜像降级；
  * 2. 下载 bundle 时所有镜像并行校验 buildHash，谁先给出正确字节就用谁；
  * 3. 本地缓存上一份 bundle，断网 / 源全挂时先用缓存启动；
- * 4. 手动入口：STBaiBaiVoiceLoader.check() / forceUpdate()。
+ * 4. 手动入口：STVoiceLoader.check() / forceUpdate()。
  *
  * 仓库地址在下面三行，换仓库只改这里。
  */
@@ -16,9 +16,9 @@
   var OWNER = 'cone97218-alt';
   var REPO = 'voice';
   var BRANCH = 'main';
-  var BUNDLE_PATH = 'dist/st-baibai-voice.js';
+  var BUNDLE_PATH = 'dist/st-voice.js';
   var VERSION_PATH = 'dist/version.json';
-  var DB_NAME = 'st-baibai-voice-loader';
+  var DB_NAME = 'st-voice-loader';
   var STORE = 'cache';
   var KEY_CODE = 'bundle_code';
   var KEY_HASH = 'bundle_hash';
@@ -105,13 +105,13 @@
   }
 
   function buildHashOf(code) {
-    var match = /ST-BaiBai-Voice Bundle[^|]*\|\s*build\s+([0-9a-f]{6,40})/i.exec(String(code || '').slice(0, 360));
+    var match = /ST-Voice Bundle[^|]*\|\s*build\s+([0-9a-f]{6,40})/i.exec(String(code || '').slice(0, 360));
     return match ? match[1].toLowerCase() : '';
   }
 
   function versionOf(code) {
     var head = String(code || '').slice(0, 360);
-    var match = /ST-BaiBai-Voice Bundle[^|]*\|\s*build\s+[0-9a-f]{6,40}\s*\|\s*v([0-9.]+)/i.exec(head);
+    var match = /ST-Voice Bundle[^|]*\|\s*build\s+[0-9a-f]{6,40}\s*\|\s*v([0-9.]+)/i.exec(head);
     return match ? match[1] : '';
   }
 
@@ -250,16 +250,16 @@
   }
 
   function currentHash() {
-    try { return String((host.STBaiBaiVoice && host.STBaiBaiVoice.build) || '').toLowerCase(); } catch (e) { return ''; }
+    try { return String((host.STVoice && host.STVoice.build) || '').toLowerCase(); } catch (e) { return ''; }
   }
 
   function currentVersion() {
-    try { return String((host.STBaiBaiVoice && host.STBaiBaiVoice.version) || ''); } catch (e) { return ''; }
+    try { return String((host.STVoice && host.STVoice.version) || ''); } catch (e) { return ''; }
   }
 
   function run(code, expectHash) {
     new Function(code)();
-    var api = host.STBaiBaiVoice;
+    var api = host.STVoice;
     if (!api) throw new Error('bundle 执行后没有注册接口');
     if (expectHash && String(api.build || '').toLowerCase() !== expectHash) throw new Error('bundle 执行后 build 不一致');
     return api;
@@ -335,7 +335,7 @@
     }, cached ? 2500 : 400);
   }
 
-  host.STBaiBaiVoiceLoader = {
+  host.STVoiceLoader = {
     version: LOADER_VERSION,
     check: function () { return check(true, false); },
     forceUpdate: function () { return check(true, true); },

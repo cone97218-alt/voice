@@ -18,7 +18,7 @@ function run(cmd, args) {
 await rm(dist, { recursive: true, force: true });
 run(process.platform === 'win32' ? 'npx.cmd' : 'npx', ['vite', 'build', '--logLevel', 'warn']);
 
-const jsPath = path.join(dist, 'st-baibai-voice.js');
+const jsPath = path.join(dist, 'st-voice.js');
 const files = await readdir(dist);
 const cssName = files.find((f) => f.endsWith('.css'));
 const cssPath = cssName ? path.join(dist, cssName) : '';
@@ -33,9 +33,9 @@ if (js.includes('__VOICE_BUILD_HASH__') || js.includes('__VOICE_VERSION__')) {
 }
 
 // 运行期注入样式，避免依赖酒馆助手对脚本 <style> 的处理方式。
-const styleInjection = `;(function(){var id='st-baibai-voice-style';var css=${JSON.stringify(css)};try{var d=(window.parent&&window.parent!==window?window.parent:window).document;var el=d.getElementById(id);if(!el){el=d.createElement('style');el.id=id;(d.head||d.documentElement).appendChild(el);}el.textContent=css;}catch(e){console.warn('[voice] style inject failed',e);}})();\n`;
+const styleInjection = `;(function(){var id='st-voice-style';var css=${JSON.stringify(css)};try{var d=(window.parent&&window.parent!==window?window.parent:window).document;var el=d.getElementById(id);if(!el){el=d.createElement('style');el.id=id;(d.head||d.documentElement).appendChild(el);}el.textContent=css;}catch(e){console.warn('[voice] style inject failed',e);}})();\n`;
 
-const banner = `// ST-BaiBai-Voice Bundle | build ${hash} | v${pkg.version} | ${iso}\n`;
+const banner = `// ST-Voice Bundle | build ${hash} | v${pkg.version} | ${iso}\n`;
 const out = `${banner}${styleInjection}${js}`;
 await writeFile(jsPath, out, 'utf8');
 await writeFile(path.join(dist, 'version.json'), JSON.stringify({ version: pkg.version, buildHash: hash, builtAt: iso }, null, 2));
@@ -48,7 +48,7 @@ const loaderJson = {
   type: 'script',
   enabled: true,
   name: 'voice（远程热更新）',
-  id: 'st-baibai-voice-loader-v1',
+  id: 'st-voice-loader-v1',
   content: loaderSrc,
   info: `voice 远程加载器：本地缓存启动 + GitHub Commit SHA 精确热更新。当前 v${pkg.version} (${hash})`,
   button: { enabled: false, buttons: [] },

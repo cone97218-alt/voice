@@ -19,9 +19,9 @@ export default defineConfig({
   build: {
     lib: {
       entry: fileURLToPath(new URL('./src/main.ts', import.meta.url)),
-      name: 'STBaiBaiVoice',
+      name: 'STVoice',
       formats: ['iife'],
-      fileName: () => 'st-baibai-voice.js',
+      fileName: () => 'st-voice.js',
     },
     cssCodeSplit: false,
     copyPublicDir: false,
