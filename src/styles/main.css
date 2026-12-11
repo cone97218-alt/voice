@@ -327,6 +327,7 @@
   align-items: center;
   gap: 7px;
   flex: none;
+  margin-left: auto;
 }
 
 .vv-round {
@@ -1411,4 +1412,171 @@
   .vv-metrics {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+}
+
+/* ── 切换卡：点顶栏小图标弹出的页面列表（照相册的 ViewMenu） ─────────────── */
+
+.vv-menu {
+  position: fixed;
+  inset: 0;
+  z-index: 100003;
+  display: grid;
+  place-items: start center;
+  padding: 62px 16px 16px;
+  background: rgba(0, 0, 0, 0.18);
+}
+
+.vv-menu-card {
+  width: min(340px, 92%);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px;
+  background: var(--vv-panel-solid);
+  border: 1px solid var(--vv-border);
+  border-radius: var(--vv-radius-card);
+  box-shadow: var(--vv-shadow-panel);
+}
+
+.vv-menu-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 8px 10px;
+  font-size: 13px;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  color: var(--vv-text-strong);
+}
+
+.vv-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  padding: 10px 11px;
+  border: 0;
+  border-radius: var(--vv-radius-btn);
+  background: transparent;
+  color: var(--vv-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.14s ease;
+}
+
+.vv-menu-item:hover:not(:disabled) {
+  background: rgba(var(--vv-ink-rgb), 0.05);
+}
+
+.vv-menu-item.is-on {
+  background: var(--vv-accent-soft);
+}
+
+.vv-menu-item.is-soon {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.vv-menu-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.vv-menu-text strong {
+  font-size: 13.5px;
+  color: var(--vv-text-strong);
+}
+
+.vv-menu-text small {
+  font-size: 11px;
+  color: var(--vv-dim);
+}
+
+.vv-menu-item em {
+  flex: none;
+  font-style: normal;
+  font-size: 10.5px;
+  padding: 2px 7px;
+  border: 1px solid var(--vv-border);
+  border-radius: 999px;
+  color: var(--vv-dim);
+}
+
+.vv-menu-item.is-on em {
+  color: var(--vv-accent);
+  border-color: var(--vv-accent-line);
+}
+
+/* ── 弹层：顶栏右侧的「设置」「用量」 ───────────────────────────────────── */
+
+.vv-sheet-wrap {
+  position: fixed;
+  inset: 0;
+  z-index: 100004;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgba(0, 0, 0, 0.22);
+}
+
+.vv-sheet {
+  width: min(560px, 94%);
+  max-height: min(620px, 86%);
+  display: flex;
+  flex-direction: column;
+  background: var(--vv-panel-solid);
+  border: 1px solid var(--vv-border);
+  border-radius: var(--vv-radius-card);
+  box-shadow: var(--vv-shadow-panel);
+  overflow: hidden;
+}
+
+.vv-sheet-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 10px 10px 16px;
+  font-size: 13.5px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  color: var(--vv-text-strong);
+  border-bottom: 1px solid var(--vv-line);
+}
+
+.vv-sheet-body {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 14px 16px calc(16px + env(safe-area-inset-bottom, 0px));
+  display: flex;
+  flex-direction: column;
+  gap: var(--vv-gap);
+  scrollbar-width: thin;
+  scrollbar-color: rgba(var(--vv-ink-rgb), 0.16) transparent;
+}
+
+.vv-sheet-body::-webkit-scrollbar {
+  width: 8px;
+}
+
+.vv-sheet-body::-webkit-scrollbar-thumb {
+  background: rgba(var(--vv-ink-rgb), 0.14);
+  border-radius: 8px;
+}
+
+/* 手机上弹层从底部起，像 iOS 的底部抽屉 */
+.vv-root[data-layout='phone'] .vv-sheet-wrap {
+  place-items: end stretch;
+  padding: 0;
+}
+
+.vv-root[data-layout='phone'] .vv-sheet {
+  width: 100%;
+  max-height: calc(var(--vv-vh, 100dvh) * 0.82);
+  border-radius: var(--vv-radius-card) var(--vv-radius-card) 0 0;
+  border-bottom: 0;
 }

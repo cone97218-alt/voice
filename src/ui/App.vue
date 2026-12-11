@@ -4,10 +4,12 @@ import Engines from './Engines.vue';
 import Roles from './Roles.vue';
 import Library from './Library.vue';
 import SettingsView from './SettingsView.vue';
+import Usage from './Usage.vue';
+import PageMenu from './PageMenu.vue';
+import Placeholder from './Placeholder.vue';
 import Icon from './Icon.vue';
 import { formatBytes } from './format';
-import { app, type TabId } from '@/state/app';
-import { stopAudio } from '@/state/app';
+import { app, rememberUi, stopAudio } from '@/state/app';
 import { applyTheme, theme } from '@/state/theme';
 import { useSettings } from '@/state/useSettings';
 import { updateSettings } from '@/core/settings';
@@ -16,29 +18,36 @@ import { listEngines } from '@/engines';
 import { voiceStatus } from '@/core/tts';
 import { BUILD, VERSION } from '@/core/build';
 import { hostWindow } from '@/core/env';
+import { PAGES } from './pages';
 
 /**
- * 面板外壳：标题栏 + 页签 + 内容区 + 轻提示。
+ * 面板外壳：顶栏 + 内容区 + 弹层 + 轻提示。
  *
- * 这里不放任何业务：页签只是把 TabId 映射到组件，加一页 = 在 TABS 里加一行、在 views/ 下加一个文件。
+ * 导航是相册式（docs/DESIGN-RULES.md §4）：
+ * - 顶栏左边是小图标（点开切换卡）+ 当前页大标题 + 一句实况副标题；
+ * - 顶栏右边从右往左：关闭、日夜、设置、用量；
+ * - 设置和用量是弹层（app.sheet），不占切换卡里的页面；
+ * - 没有常驻 tab 条；当前页记进 localStorage，下次打开直接进上次那一页。
+ *
+ * 这里不放任何业务：页面只是把 PageId 映射到组件，加一页 = 在 pages.ts 加一行、
+ * 在 VIEWS 里加一行、在 ui/ 下加一个文件。
  * 面板没打开时整个组件不渲染（v-if），所以平时不占任何渲染开销。
- *
- * 外观上和柏宝绘相册是同一套：环境光斑 + 玻璃面板 + 圆形图标按钮 + 分段页签，
- * 标题下面那行小字是「当前这一页在说什么」，不是固定的副标题。
  */
 
 const settings = useSettings();
 const root = ref<HTMLElement | null>(null);
 
-const TABS: Array<{ id: TabId; label: string; icon: string; hint: string }> = [
-  { id: 'engines', label: '引擎', icon: 'plug', hint: 'API 密钥、模型、参数' },
-  { id: 'roles', label: '角色', icon: 'users', hint: '谁用哪把嗓子' },
-  { id: 'library', label: '音频库', icon: 'disc', hint: '缓存与用量' },
-  { id: 'settings', label: '设置', icon: 'sliders', hint: '外观、缓存、自定义样式' },
-];
+const VIEWS = {
+  dub: Roles,
+  voices: Placeholder,
+  sfx: Placeholder,
+  engines: Engines,
+  audio: Library,
+} as const;
 
-const view = computed(() => ({ engines: Engines, roles: Roles, library: Library, settings: SettingsView })[app.tab] || Engines);
-const currentTab = computed(() => TABS.find((tab) => tab.id === app.tab) || TABS[0]);
+const view = computed(() => VIEWS[app.page] || VIEWS.dub);
+const currentPage = computed(() => PAGES.find((page) => page.id === app.page) || PAGES[0]);
+const placeholderProps = computed(() => ({ icon: currentPage.value.icon, label: currentPage.value.label }));
 
 const queueText = computed(() => {
   const { running, waiting } = app.queue;
@@ -46,19 +55,19 @@ const queueText = computed(() => {
   return waiting ? `生成中 ${running} · 排队 ${waiting}` : `生成中 ${running}`;
 });
 
-/** 标题下面那行小字：每一页说一句这一页的实况。 */
+/** 大标题下面那行小字：每一页说一句这一页的实况。 */
 const subtitle = computed(() => {
-  if (app.tab === 'engines') {
+  if (app.page === 'engines') {
     const engines = listEngines();
     const keys = engines.reduce((sum, def) => sum + (settings.value.connections[def.id]?.keys?.length || 0), 0);
     return `${engines.length} 家引擎 · ${keys} 把密钥`;
   }
-  if (app.tab === 'roles') {
+  if (app.page === 'dub') {
     const roles = settings.value.roles;
     const ready = roles.filter((role) => voiceStatus(role.name).ready).length;
-    return roles.length ? `${roles.length} 个角色 · ${ready} 个可以出声` : '还没有绑定角色';
+    return roles.length ? `${roles.length} 个人 · ${ready} 个可以出声` : '还没有绑定的人';
   }
-  if (app.tab === 'library') {
+  if (app.page === 'audio') {
     const { count, bytes } = app.cache;
     return count ? `${count} 条声音 · ${formatBytes(bytes)}` : '还没有生成过声音';
   }
@@ -66,11 +75,23 @@ const subtitle = computed(() => {
 });
 
 function onKey(event: KeyboardEvent): void {
-  if (event.key === 'Escape' && app.open) close();
+  if (event.key !== 'Escape') return;
+  // 一层一层关：先弹层，再切换卡，最后才是整个面板
+  if (app.sheet) {
+    app.sheet = '';
+    return;
+  }
+  if (app.menuOpen) {
+    app.menuOpen = false;
+    return;
+  }
+  if (app.open) close();
 }
 
 function close(): void {
   app.open = false;
+  app.menuOpen = false;
+  app.sheet = '';
   stopAudio();
 }
 
@@ -84,11 +105,6 @@ function toggleMode(): void {
   updateSettings({ general: { ...settings.value.general, theme: next } });
 }
 
-function nextTab(): void {
-  const index = TABS.findIndex((tab) => tab.id === app.tab);
-  app.tab = TABS[(index + 1) % TABS.length].id;
-}
-
 const offQueue = queue.onChange((stats) => {
   app.queue = { ...stats, byEngine: { ...stats.byEngine } };
 });
@@ -97,6 +113,12 @@ watch(
   () => settings.value.general,
   (general) => applyTheme(root.value, general),
   { deep: true, immediate: true },
+);
+
+// 切页时记一笔，下次打开还在这一页
+watch(
+  () => app.page,
+  () => rememberUi(),
 );
 
 /**
@@ -194,35 +216,30 @@ onBeforeUnmount(() => {
 
         <header class="vv-head">
           <div class="vv-brand">
-            <button class="vv-logo" type="button" title="回到引擎页" aria-label="回到引擎页" @click="app.tab = 'engines'">
-              <Icon name="waveform" :size="19" />
+            <button
+              class="vv-logo"
+              type="button"
+              :title="`切换页面（当前：${currentPage.label}）`"
+              aria-label="切换页面"
+              @click="app.menuOpen = !app.menuOpen"
+            >
+              <Icon :name="currentPage.icon" :size="19" />
             </button>
             <div class="vv-brand-text">
-              <strong>{{ currentTab.label }}</strong>
+              <strong>{{ currentPage.label }}</strong>
               <small>{{ subtitle }}</small>
             </div>
           </div>
 
           <span v-if="queueText" class="vv-busy"><i class="vv-dot" />{{ queueText }}</span>
 
-          <nav class="vv-tabs" role="tablist" aria-label="voice 页签">
-            <button
-              v-for="tab in TABS"
-              :key="tab.id"
-              class="vv-tab"
-              type="button"
-              role="tab"
-              :aria-selected="app.tab === tab.id"
-              :class="{ 'is-on': app.tab === tab.id }"
-              :title="tab.hint"
-              @click="app.tab = tab.id"
-            >
-              <Icon :name="tab.icon" :size="14" />
-              {{ tab.label }}
-            </button>
-          </nav>
-
           <div class="vv-head-actions">
+            <button class="vv-round" type="button" title="用量" aria-label="用量" @click="app.sheet = 'usage'">
+              <Icon name="clock" :size="16" />
+            </button>
+            <button class="vv-round" type="button" title="设置" aria-label="设置" @click="app.sheet = 'settings'">
+              <Icon name="sliders" :size="16" />
+            </button>
             <button
               class="vv-round"
               type="button"
@@ -232,9 +249,6 @@ onBeforeUnmount(() => {
             >
               <Icon :name="theme.mode === 'dark' ? 'sun' : 'moon'" :size="16" />
             </button>
-            <button class="vv-round" type="button" title="换到下一页" aria-label="换到下一页" @click="nextTab">
-              <Icon name="chevronRight" :size="16" />
-            </button>
             <button class="vv-round is-close" type="button" title="关闭（Esc）" aria-label="关闭" @click="close">
               <Icon name="close" :size="17" />
             </button>
@@ -242,9 +256,30 @@ onBeforeUnmount(() => {
         </header>
 
         <div class="vv-body">
-          <component :is="view" />
+          <component :is="view" v-bind="currentPage.soon ? placeholderProps : {}" />
         </div>
       </section>
+    </Transition>
+
+    <Transition name="vv-fade">
+      <PageMenu v-if="app.menuOpen" />
+    </Transition>
+
+    <Transition name="vv-fade">
+      <div v-if="app.sheet" class="vv-sheet-wrap" role="dialog" @click.self="app.sheet = ''">
+        <section class="vv-sheet" :data-sheet="app.sheet">
+          <header class="vv-sheet-head">
+            <span>{{ app.sheet === 'settings' ? '设置' : '用量' }}</span>
+            <button class="vv-round" type="button" aria-label="关闭" @click="app.sheet = ''">
+              <Icon name="close" :size="14" />
+            </button>
+          </header>
+          <div class="vv-sheet-body">
+            <SettingsView v-if="app.sheet === 'settings'" />
+            <Usage v-else />
+          </div>
+        </section>
+      </div>
     </Transition>
 
     <Transition name="vv-toast">

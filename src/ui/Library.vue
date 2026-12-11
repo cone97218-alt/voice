@@ -2,27 +2,24 @@
 import { computed, onMounted, ref } from 'vue';
 import { getEngine } from '@/engines';
 import { cacheBlob, cacheClear, cacheList, cacheRemove, cacheStats } from '@/core/cache';
-import { ledgerClear, ledgerDays, ledgerTotal } from '@/core/ledger';
 import { stopAudio, app, playBlob, toast } from '@/state/app';
 import { useSettings } from '@/state/useSettings';
 import { excerpt, formatBytes, formatTime } from './format';
 import Icon from './Icon.vue';
 
 /**
- * 音频库页：缓存了什么 + 用了多少。
+ * 音频页：已经生成出来的声音（历史）。
+ * 用量不在这里，挪到顶栏的「用量」弹层（docs/DESIGN-RULES.md §9 / §10）。
  *
  * 列表只读元数据（不把几百兆音频读进内存），点播放才取那一条的 blob。
  * 这里的每一项操作都直接落在 IndexedDB 上，不经过设置。
- *
- * 版式：顶部四个数字（条数 / 占用 / 累计句数 / 累计字数）→ 搜索与筛选 → 列表 → 用量明细。
+ * 收藏与导出是后面单独一块要做的事，还没有。
  */
 
 type Row = Awaited<ReturnType<typeof cacheList>>[number];
 
 const rows = ref<Row[]>([]);
 const stats = ref({ count: 0, bytes: 0, limitBytes: 0 });
-const days = ref<Awaited<ReturnType<typeof ledgerDays>>>([]);
-const total = ref({ lines: 0, chars: 0 });
 const filter = ref('');
 const search = ref('');
 const loading = ref(false);
@@ -45,17 +42,13 @@ const usedPct = computed(() => (stats.value.limitBytes ? Math.min(100, (stats.va
 async function reload(): Promise<void> {
   loading.value = true;
   try {
-    // 四项各自兜底：本地数据库不可用时，别的数字照常显示
-    const [list, stat, dayList, totals] = await Promise.all([
+    // 两项各自兜底：本地数据库不可用时，别的数字照常显示
+    const [list, stat] = await Promise.all([
       cacheList().catch(() => [] as Row[]),
       cacheStats().catch(() => ({ count: 0, bytes: 0, limitBytes: 0 })),
-      ledgerDays().catch(() => [] as Awaited<ReturnType<typeof ledgerDays>>),
-      ledgerTotal().catch(() => ({ lines: 0, chars: 0 })),
     ]);
     rows.value = list;
     stats.value = stat;
-    days.value = dayList;
-    total.value = totals;
     app.cache = { ...stat };
   } catch (error) {
     toast('error', error instanceof Error ? error.message : String(error));
@@ -115,12 +108,6 @@ async function clearAll(): Promise<void> {
   await reload();
 }
 
-async function clearLedger(): Promise<void> {
-  await ledgerClear();
-  toast('success', '用量记录已清零');
-  await reload();
-}
-
 function nameOf(id: string): string {
   return getEngine(id)?.name || id;
 }
@@ -129,7 +116,7 @@ onMounted(reload);
 </script>
 
 <template>
-  <!-- 四个数字 -->
+  <!-- 两个数字 + 容量条 -->
   <div class="vv-metrics">
     <div class="vv-metric">
       <b>{{ stats.count }}</b>
@@ -138,14 +125,6 @@ onMounted(reload);
     <div class="vv-metric">
       <b>{{ formatBytes(stats.bytes) }}</b>
       <span>占用{{ stats.limitBytes ? ` / ${formatBytes(stats.limitBytes)}` : '' }}</span>
-    </div>
-    <div class="vv-metric">
-      <b>{{ total.lines }}</b>
-      <span>累计句数</span>
-    </div>
-    <div class="vv-metric">
-      <b>{{ total.chars }}</b>
-      <span>累计字数</span>
     </div>
   </div>
 
@@ -176,7 +155,7 @@ onMounted(reload);
   <div v-if="!filtered.length && !loading" class="vv-empty">
     <span class="vv-empty-icon"><Icon :name="rows.length ? 'search' : 'disc'" :size="22" /></span>
     <h3>{{ rows.length ? '没有符合条件的声音' : '还没有生成过声音' }}</h3>
-    <p>{{ rows.length ? '换个关键词，或把筛选切回全部引擎。' : '到「角色」页点一次生成，这里就会出现；同一句话不会重复计费。' }}</p>
+    <p>{{ rows.length ? '换个关键词，或把筛选切回全部引擎。' : '到「配音」页点一次生成，这里就会出现；同一句话不会重复计费。' }}</p>
   </div>
 
   <div v-else class="vv-list">
@@ -187,37 +166,17 @@ onMounted(reload);
       <span class="vv-row-main vv-ellipsis" :title="row.meta.text">
         {{ excerpt(row.meta.text) }}
         <span class="vv-hint">
-          · {{ nameOf(row.meta.engine) }}<template v-if="row.meta.model"> / {{ row.meta.model }}</template
-          ><template v-if="row.meta.emotion"> · {{ row.meta.emotion }}</template>
+          {{ nameOf(row.meta.engine) }} · {{ row.meta.model }}{{ row.meta.emotion ? ` · ${row.meta.emotion}` : '' }}
         </span>
       </span>
       <span class="vv-hint vv-mono" style="white-space: nowrap">{{ formatBytes(row.size) }}</span>
       <span class="vv-hint" style="white-space: nowrap">{{ formatTime(row.at) }}</span>
-      <button class="vv-btn is-tiny is-icon is-ghost" title="保存到本地" @click="download(row)">
+      <button class="vv-btn is-tiny is-icon is-ghost" title="下载" @click="download(row)">
         <Icon name="download" :size="12" />
       </button>
       <button class="vv-btn is-tiny is-icon is-ghost is-danger" title="删除这一条" @click="remove(row)">
         <Icon name="trash" :size="12" />
       </button>
     </div>
-  </div>
-
-  <!-- 用量 -->
-  <div class="vv-card">
-    <div class="vv-card-head">
-      <span class="vv-card-title">用量</span>
-      <span class="vv-card-sub">只统计新生成，缓存命中不算</span>
-      <span class="vv-spacer" />
-      <button class="vv-btn is-tiny is-ghost is-danger" :disabled="!days.length" @click="clearLedger">清零</button>
-    </div>
-    <p v-if="!days.length" class="vv-hint">还没有记录。</p>
-    <div v-for="day in days.slice(0, 30)" :key="day.day" class="vv-row">
-      <span class="vv-row-label vv-mono" style="min-width: 92px">{{ day.day }}</span>
-      <span class="vv-row-main vv-hint">
-        <template v-for="(by, id) in day.byEngine" :key="id">{{ nameOf(String(id)) }} {{ by.lines }} 句 / {{ by.chars }} 字&nbsp;&nbsp;</template>
-      </span>
-      <span class="vv-hint" style="white-space: nowrap">{{ day.total.lines }} 句</span>
-    </div>
-    <p v-if="days.length > 30" class="vv-hint">只显示最近 30 天。</p>
   </div>
 </template>

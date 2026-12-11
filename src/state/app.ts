@@ -3,19 +3,46 @@ import type { CacheStats } from '@/core/cache';
 import type { LedgerDay } from '@/core/ledger';
 import type { QueueStats } from '@/core/queue';
 import type { Settings } from '@/core/settings';
+import { hostWindow } from '@/core/env';
 
 /**
  * 界面状态：**只有界面关心的东西**放这里。
- * 真正的数据（设置 / 缓存 / 账本）在 core 里，这里只放"打开了吗、哪个页签、在忙什么"。
+ * 真正的数据（设置 / 缓存 / 账本）在 core 里，这里只放"打开了吗、哪一页、在忙什么"。
  *
- * 加新页签：`tab` 的联合类型加一项，App.vue 的 TABS 里加一项，views/ 里加一个组件。
+ * 导航是相册式（见 docs/DESIGN-RULES.md §4）：
+ * - 切换卡里的页面：配音 / 音色 / 音效 / 音频 / 引擎；
+ * - 设置和用量是顶栏右侧图标打开的弹层（app.sheet），不占页面。
  */
 
-export type TabId = 'engines' | 'roles' | 'library' | 'settings';
+export type PageId = 'dub' | 'voices' | 'sfx' | 'engines' | 'audio';
+
+/** 对外接口和旧版调用用的页签名 → 现在的页面。 */
+export function normalizePage(tab?: string): PageId {
+  switch (tab) {
+    case 'dub':
+    case 'roles':
+      return 'dub';
+    case 'voices':
+      return 'voices';
+    case 'sfx':
+      return 'sfx';
+    case 'audio':
+    case 'library':
+      return 'audio';
+    case 'engines':
+      return 'engines';
+    default:
+      return 'dub';
+  }
+}
 
 export const app = reactive({
   open: false,
-  tab: 'engines' as TabId,
+  page: 'dub' as PageId,
+  /** 切换卡（点顶栏小图标弹出的页面列表） */
+  menuOpen: false,
+  /** 顶栏右侧的弹层：'' = 没有 */
+  sheet: '' as '' | 'settings' | 'usage',
   /** 明暗由宿主主题决定时用 'system' */
   mode: 'dark' as 'dark' | 'light',
   toast: '',
@@ -28,6 +55,29 @@ export const app = reactive({
   /** 正在试听的 key / 正在播的缓存 key */
   playing: '',
 });
+
+/* ── 记住当前页面：下次打开还在上次那一页（docs/DESIGN-RULES.md §4） ── */
+
+const UI_KEY = 'st-voice:ui:v1';
+
+export function rememberUi(): void {
+  try {
+    hostWindow.localStorage.setItem(UI_KEY, JSON.stringify({ page: app.page }));
+  } catch {
+    /* ignore */
+  }
+}
+
+export function restoreUi(): void {
+  try {
+    const raw = hostWindow.localStorage.getItem(UI_KEY);
+    if (!raw) return;
+    const data = JSON.parse(raw);
+    if (data && typeof data === 'object') app.page = normalizePage((data as { page?: string }).page);
+  } catch {
+    /* ignore */
+  }
+}
 
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
 

@@ -4,7 +4,7 @@ import { getSettings, onSettingsChange, updateSettings, type RoleRoute, type Set
 import { audition, cancel, synthesize, voiceStatus, type SynthOptions, type SynthResult } from './core/tts';
 import { ledgerDays, ledgerTotal } from './core/ledger';
 import { listEngines, registerEngine, getEngine, type EngineDef } from './engines';
-import { playBlob, stopAudio, toast, app, type TabId } from './state/app';
+import { playBlob, stopAudio, toast, app } from './state/app';
 
 /**
  * 对外接口：`window.STVoice`。
@@ -21,7 +21,8 @@ import { playBlob, stopAudio, toast, app, type TabId } from './state/app';
 export type VoiceEvent = 'ready' | 'synthesize' | 'settings' | 'open' | 'close';
 
 export interface OpenOptions {
-  tab?: TabId;
+  /** 新页签名：dub / voices / sfx / audio / engines；也认旧名：roles / library / settings / usage */
+  tab?: string;
 }
 
 export interface VoiceApi {

@@ -52,15 +52,19 @@ voice/
    │  ├─ minimax.ts        MiniMax（hex 解码 / 情绪枚举 / 声音效果器）
    │  └─ index.ts          内置引擎在这里注册
    ├─ state/               界面状态
-   │  ├─ app.ts            打开/页签/轻提示/播放器（单音轨）
+   │  ├─ app.ts            打开 / 当前页 / 切换卡 / 弹层 / 轻提示 / 播放器（单音轨）；记住当前页
    │  ├─ useSettings.ts    设置的响应式镜像
    │  └─ theme.ts          皮肤旋钮 → CSS 变量；customCss 注入
    ├─ ui/                  Vue 组件
-   │  ├─ App.vue           外壳：标题栏 + 页签 + 内容区 + toast
+   │  ├─ App.vue           外壳：顶栏（小图标切换卡 + 大标题 + 右侧图标）+ 内容区 + 弹层 + toast
+   │  ├─ pages.ts          切换卡里的五个页面（顺序、图标、副标题、是否"建设中"）
+   │  ├─ PageMenu.vue      点顶栏小图标弹出的居中切换卡（照相册的 ViewMenu）
+   │  ├─ Placeholder.vue   还没做的页面占位（音色 / 音效）
    │  ├─ Engines.vue       引擎页（卡片由 EngineDef.groups 自动生成）
-   │  ├─ Roles.vue         角色页：谁用哪把嗓子
-   │  ├─ Library.vue       音频库：缓存列表 + 用量
-   │  ├─ SettingsView.vue  通用设置 + 自定义样式 + 数据导入导出
+   │  ├─ Roles.vue         配音页（挂的还是旧"角色页"的形态，见 DESIGN-RULES §5）
+   │  ├─ Library.vue       音频页：缓存历史（收藏 / 批量导出还没做）
+   │  ├─ Usage.vue         用量弹层：累计 + 按天按引擎
+   │  ├─ SettingsView.vue  设置弹层的内容（还是旧的那一套）
    │  ├─ Field.vue         通用字段控件（所有表单一格都是它）
    │  └─ format.ts         字节/时间/摘要格式化
    └─ styles/main.css      设计令牌与全部样式（--vv-*）
@@ -117,9 +121,12 @@ synthesize({ role, text, emotion })
 3. 完了。设置页会出现新卡片，默认配置自动进入设置，密钥池 / 缓存 / 账本 / 并发全部自动生效。
 
 ### 加一个页签
-1. `src/state/app.ts` 的 `TabId` 加一项；
-2. `src/ui/App.vue` 的 `TABS` 加一项，`views` 映射里加组件；
-3. `src/ui/` 下新建组件。
+1. `src/state/app.ts` 的 `PageId` 加一项（旧页签名要在 `normalizePage()` 里给个映射，别让 `open({ tab })` 失效）；
+2. `src/ui/pages.ts` 的 `PAGES` 加一行（顺序就是切换卡里的顺序；没做完的加 `soon: true`）；
+3. `src/ui/App.vue` 的 `VIEWS` 加一行映射；
+4. `src/ui/` 下新建组件。
+
+设置和用量**不是**页面，是顶栏右侧图标打开的弹层（`app.sheet`），别往 `PAGES` 里塞。
 
 ### 加一种表单控件
 `src/engines/types.ts` 的 `FieldType` 加类型，`src/ui/Field.vue` 加一个分支。所有引擎和设置页同时受益。
@@ -160,23 +167,30 @@ npm run build         # → dist/st-voice.js + dist/version.json + loader/voice-
 | 酒馆的全局样式渗进面板 | 字体、行高被宿主改掉 | `.vv-root { all: initial }` 后再设自己的 |
 | MiniMax 把错误藏在 200 里 | `base_resp.status_code = 1004` 时不换密钥，整池只有第一把在挨骂 | `decode()` 把它包成 `HttpError(401/402/429)`，密钥轮换照常生效 |
 | MiniMax 的 `whisper` / `fluent` 只有 2.6 系列认 | 发给 2.8 会报参数不合法 | `gateEmotion()` 里按模型降级成 `calm` |
+| 被拒密钥的状态"要维持整个页面生命周期" | 一次 429 之后这把密钥本会话都不能用，用户手动加回来的也一直被跳过 | **有意偏离清单**：被拒状态 10 分钟过期，且 `useKey()` 会主动解除该密钥的被拒状态 |
 
 ## 8. 还没做的
 
 **引擎**：ElevenLabs / MiMo / 豆包 / 自定义接口模板 —— **只留接口，不做 UI**（用户只用过 Fish）。
 当前引擎页应该按引擎折叠、默认收起；渠道分「官方」和「自定义渠道」两组，不要平铺混在一起。
+**现状与这条不符**：`Engines.vue` 是平铺的、参数分组默认展开第一组，MiniMax 的卡片也露在界面上。
+
+**界面（2026-12-12 对照代码核对）**：导航（顶栏 / 切换卡 / 弹层 / 记住当前页）和用量弹层**已经做完**；
+音色、音效两页是 `Placeholder` 占位；设置弹层挂上了但内容还是旧的（主题色 / 圆角 / 密度 / 自定义 CSS 都还在）。
+逐节状态见 `DESIGN-RULES.md` 每节标题后的标记。
 
 **功能**（2026-12-12 用户逐条核对后确认还没做）：
 
-- 音色库（列引擎下全部音色、试听、收藏）
-- 角色三级作用域（角色 / 聊天档 / 全局）—— 数据模型，见 `DESIGN-RULES.md` §5，**先定再写**
-- 角色字段补齐：语速、别名
+- 音色库（列引擎下全部音色、试听、收藏）—— 整页未开始
+- 角色三级作用域（角色 / 聊天档 / 全局）—— 数据模型，见 `DESIGN-RULES.md` §5，**先定再写**；`RoleRoute` 还没有 `scope / cardId / chatId`
+- 角色字段补齐：语速、别名（音量已有）
 - 试听体系：全局默认台词 + 多语种 + 每角色自定义 + 外语角色中文一键翻译
 - 正文配音层：台词格式、朗读规则提示词
 - 提示词编辑
 - 发音词典 / 参考音频（声音克隆）
-- 音效库（小手机自带 445 条 / 141 个名字，`_refs/ST-iPhonie/sounds/` 32MB）
-- 音频收藏
+- 音效库（小手机自带 445 条 / 141 个名字，`_refs/ST-iPhonie/sounds/` 32MB）—— 整页未开始
+- 音频收藏 / 批量导出
+- 底部选择器（自绘下拉，`DESIGN-RULES.md` §3）、页面滑动手势（§12）、长列表优化（§13）
 
 **工程**：GitHub Actions 自动构建（现在是在本地构建后手动提交 `dist/`）。
 

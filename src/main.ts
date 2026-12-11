@@ -5,7 +5,7 @@ import { BUILD, VERSION } from './core/build';
 import { hostDocument, hostWindow } from './core/env';
 import { getSettings, onSettingsChange } from './core/settings';
 import { bootstrapEngines } from './engines';
-import { app } from './state/app';
+import { app, normalizePage, restoreUi } from './state/app';
 import { createApi, emitSettings, notifyOpen, notifyReady, type OpenOptions, type VoiceApi } from './api';
 
 /**
@@ -34,7 +34,12 @@ interface Runtime {
 }
 
 function openPanel(options?: OpenOptions): void {
-  if (options?.tab) app.tab = options.tab;
+  if (options?.tab) {
+    // 设置和用量是顶栏弹层，不是切换卡里的页面
+    if (options.tab === 'settings') app.sheet = 'settings';
+    else if (options.tab === 'usage') app.sheet = 'usage';
+    else app.page = normalizePage(options.tab);
+  }
   app.open = true;
   notifyOpen(true);
 }
@@ -189,4 +194,5 @@ function mount(): Runtime {
 
 bootstrapEngines();
 getSettings();
+restoreUi();
 mount();
