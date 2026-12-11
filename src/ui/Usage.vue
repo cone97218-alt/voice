@@ -7,7 +7,7 @@ import Icon from './Icon.vue';
 
 /**
  * 用量弹层的内容：累计两个数字 + 按天、按引擎的明细。
- * 原来塞在音频页底部，按准则（docs/DESIGN-RULES.md §10）单独拎出来，从顶栏「用量」图标打开。
+ * 原来塞在音频页底部，按准则（WORK.md §6.12）单独拎出来，从顶栏「用量」图标打开。
  */
 
 type Day = Awaited<ReturnType<typeof ledgerDays>>[number];

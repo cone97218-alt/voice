@@ -1,7 +1,7 @@
 import type { PageId } from '@/state/app';
 
 /**
- * 切换卡里的页面（docs/DESIGN-RULES.md §4 的页面总表）。
+ * 切换卡里的页面（WORK.md §6.4 的页面总表）。
  * 顺序按使用逻辑排：使用 → 声音来源 → 场景声音 → 产出 → 配置。
  * soon = 这块还没做，卡片里显示「建设中」并禁用。
  *

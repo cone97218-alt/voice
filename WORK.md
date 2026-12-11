@@ -1,0 +1,1588 @@
+# voice · 唯一工作文档
+
+> **这份文件是 voice 的唯一权威文档。**
+> 2026-12-12 把散在五份文档里的内容逐点合并到这里，原文件已删除：
+> `docs/DESIGN-RULES.md`、`docs/ARCHITECTURE.md`、`../TTS复刻清单.md`、`../TTS复刻清单-v1-备份.md`、`../01-准备工作.md`。
+>
+> ## ⚠ 以后所有内容都写在这里，并且要及时更新
+>
+> - **改了代码就改这里**，同一件事不要等"下次一起写"。文档和代码脱节过一次（导航做完了文档还写"没动手"），不再来第二次。
+> - 新发现的问题写进 §13，新做的决定写进 §12，做完的条目把 `☐` 改成 `☑`。
+> - 不要另开 `docs/xxx.md`。真的需要长附件（截图、外部协议原文）时放在 `_refs/` 并在本文留一行指针。
+> - 版本号、构建产物、发布动作见 §3.6，别只提交 `src/`。
+
+**目录**
+
+- [0. 三分钟接手](#0-三分钟接手)
+- [1. 工作区（三个仓库的关系）](#1-工作区三个仓库的关系)
+- [2. voice 是什么](#2-voice-是什么)
+- [3. 工程结构](#3-工程结构)
+- [4. 数据长什么样](#4-数据长什么样)
+- [5. 请求是怎么走完的](#5-请求是怎么走完的)
+- [6. 设计准则（约束，不是建议）](#6-设计准则约束不是建议)
+- [7. 复刻清单（A–K 全量）](#7-复刻清单ak-全量)
+- [8. 要抄的数据资产](#8-要抄的数据资产)
+- [9. 小手机独有的细节（v1 才有，别丢）](#9-小手机独有的细节v1-才有别丢)
+- [10. 需求对照表（用户逐轮口述）](#10-需求对照表用户逐轮口述)
+- [11. 分批计划与进度](#11-分批计划与进度)
+- [12. 待确认 / 已定的决定](#12-待确认--已定的决定)
+- [13. 已经踩过的坑](#13-已经踩过的坑)
+- [14. 怎么加东西](#14-怎么加东西)
+- [15. 测试与验证](#15-测试与验证)
+- [16. 改之前先做](#16-改之前先做)
+
+---
+
+## 0. 三分钟接手
+
+**它是什么**：一个酒馆助手（JS-Slash-Runner）全局脚本，把文字变成音频。内置多家 TTS 引擎、角色音色绑定、音频缓存、用量账本、密钥池、并发调度。相册的「留声」通过 `window.STVoice` 调它。
+
+**现在能干什么**（2026-12-12 对照代码核过）：
+
+- ✅ Fish Audio + MiniMax 两家引擎，密钥池、自动轮换、中转、余额、缓存、账本、并发调度、对外接口、加载器热更新，全部能跑
+- ✅ 导航照相册做成相册式切换卡（顶栏小图标 → 居中切换卡），五页顺序：配音 / 音色 / 音效 / 音频 / 引擎；设置和用量是顶栏右侧图标打开的弹层；记住上次停在哪一页
+- ✅ 手机端全屏（量宿主 `visualViewport`，不量 iframe）
+- ◐ 配音页挂的还是旧 `Roles.vue`：字段能填，但没有作用域 / 别名 / 语速 / 折叠卡 / 试听体系
+- ☐ 音色页、音效页是占位（切换卡里标「建设中」，点不进）
+- ◐ 音频页只有缓存历史，没有收藏 / 批量导出
+- ◐ 引擎页两张卡平铺、参数分组默认展开第一组、MiniMax 露在界面上（三处都和准则 §6.5 相反）
+- ◐ 设置弹层还是旧的：该删的主题色 / 圆角 / 密度 / 自定义 CSS 四样全在
+
+**接手顺序**：读 §6 准则 → 读 §7 清单里带 `◐` 的条目 → 读 §3.2 目录 → 动手。
+
+**当前版本**：`package.json` 写的是 `0.2.3`，但上次提交（`485658b`）实际是 v0.2.4 的内容，**版本号没跟上，下次发版先改成 0.2.4+**。
+
+---
+
+## 1. 工作区（三个仓库的关系）
+
+工作区：`D:\自制酒馆助手脚本`。三个仓库都是本人维护（GitHub `cone97218-alt`，同一个 git 身份），没有「第三方不能改」的限制。
+
+```
+D:\自制酒馆助手脚本\
+├── voice\                  ← 本工程：语音端（酒馆助手全局脚本）        ← 你在这里
+├── ST-BaiBai-Image\        ← 柏宝绘：酒馆「拓展」，出图与数据生产方（v0.6.10）
+├── ST-BaiBai-Album\        ← 相册：酒馆助手「全局脚本」，展示与创作层（v0.15.41+）
+├── _refs\                  ← 参考资料本地副本（小手机源码 ST-iPhonie 等）
+├── reference-wipe-glass.js ← 毛玻璃擦拭的参考实现
+├── 分镜版式库-7种.txt / 提示词-*.md / 漫画提示词-*.md / 画卷漫画格式-v1.md
+└── voice-*.png             ← 留声视觉迭代过程的截图留档
+```
+
+### 1.1 两个邻居项目负责什么
+
+**ST-BaiBai-Image（柏宝绘）**
+
+- 形态：SillyTavern **第三方拓展**（`manifest.json` → `dist/index.js`）
+- 版本 **0.6.10**（HEAD `d5b6a0f`），约 2.5 万行 TS + Vue
+- 职责：出图（NAI / ComfyUI 双后端）、角色库与 tag 拼装、图库、漫画楼层、文字预设、留声用的文稿与背景生成
+- 对外：`globalThis.STBaiBaiImage`，`apiVersion` 固定 **1**，接口细节只看 `ST-BaiBai-Image/PUBLIC_API.md`
+- 构建：`pnpm build`；有 vitest（`pnpm test`）
+
+**ST-BaiBai-Album（相册）**
+
+- 形态：酒馆助手**全局脚本**，通过 `loader/album-loader.json` 导入，约 2.1 万行 TS + Vue，单文件产物
+- 版本 **0.15.41** 起（build `10dfca4c4570c4c8`），留声切到 voice 是 **0.15.54**
+- 三个页签：**相册**（按 `柏宝绘_<角色>` 分组浏览，三套版式 × 独立昼夜配色）、**画卷**（系列→作品→话→页，配方=预设+画师串，固定 704×1408）、**留声**（文字预设写稿 → 配音 → 柏宝绘出 2–3 张背景 → 擦拭/雾面水珠/果冻摇）
+- 对外：`window.STBaiBaiAlbum`（`apiVersion` 1）
+- 构建：`node scripts/build.mjs` → `dist/st-baibai-album.js` + `dist/version.json` + 回写 loader；校验 `pnpm typecheck`
+- **voice 的 UI 语言就是照它抄的**（`--vv-*` 令牌、相册式切换卡、自绘控件）
+
+### 1.2 数据契约（相册不复制数据）
+
+| 数据 | 来源 | 时机 |
+|---|---|---|
+| 角色目录 / 文件 | `/api/images/folders`、`/api/images/list` | 打开相册，每角色 1 次 |
+| 当前聊天的提示词/种子/楼层 | `message.extra.bbiImage` | 打开相册，零请求 |
+| 其它图的提示词/种子/时间/配方 | `/user/files/bbi_*.json` 侧写 | 滚到可见 / 打开大图时按需读 |
+| 图片本身 | `/user/images/...` 原图地址 | `<img>` 直接用，共享浏览器缓存 |
+
+相册本地只存两样：**设置** + **收藏**。刻意不建全库索引（原因见 `ST-BaiBai-Album/DESIGN.md`）。
+副作用：没有全局时间轴、搜索只能匹配到「已加载过提示词」的图。
+
+**voice 的契约**：相册/正文配音/第三方**只调 `window.STVoice`**，自己不碰网络和缓存；voice 不读相册的内部状态。
+
+### 1.3 版本门槛（相册对柏宝绘的依赖，留档）
+
+| 能力 | 需要柏宝绘 |
+|---|---|
+| 相册基本浏览 | 任意版本都能看（旧版只是缺画卷/留声） |
+| 画卷（`generateFromRecipe`） | 0.4.0+ |
+| 重画 / 版本（`regeneratePage`） | 0.4.1+ |
+| 画卷固定 704×1408（`width`/`height`） | 0.4.2+ |
+| 逐页生成与续画（`onPlan`/`onPage`/`plan`） | 0.4.3+ |
+| 漫画楼层外部读取（`listComicFloors`） | 0.5.9+ |
+| 留声（`listTextPresets`/`generateText`/文字预设编辑） | **0.6.7+** |
+| 背景按场景分段（文稿 `scene`） | 0.6.10 |
+
+**voice 对相册的门槛**：相册 ≥ 0.15.54 才会优先找 `window.STVoice`（找不到退回小手机）。
+
+### 1.4 环境
+
+- 工具链：node v22.23.4、pnpm 12.21.0；voice 用的是 `npm`（`package-lock.json` 在，`node_modules` 已装）
+- 本机酒馆（TauriTavern）：`C:\Users\dday9\AppData\Roaming\com.tauritavern.client`
+  - 已装扩展：`JS-Slash-Runner`、`ST-BaiBai-Image`、`ST-BaiBai-Book`、`ST-iPhonie`、`ST-Prompt-Template`、`zhiku-tavern-helper` 等
+- 柏宝绘（拓展）改完：`pnpm build` → 覆盖 `...\data\extensions\third-party\ST-BaiBai-Image\` → 酒馆里重载扩展
+- 小手机（ST-iPhonie）：留声原来的配音来源，需要 v0.9.76+（`window.stIphonie` apiVersion 4）。**voice 已经是它的替代品**，小手机只作退路和「抄什么」的来源
+- 小手机补丁 `D:\补丁\stiphonie-patch` 与本工作区**无关**，别混进来
+
+### 1.5 邻居文档地图
+
+| 想知道什么 | 看哪 |
+|---|---|
+| 柏宝绘对外接口（唯一权威） | `ST-BaiBai-Image/PUBLIC_API.md` |
+| 柏宝绘内部实现细节 | `ST-BaiBai-Image/architecture.md` |
+| 相册功能全貌 + 已知限制 | `ST-BaiBai-Album/README.md` |
+| 相册为什么这么设计 | `ST-BaiBai-Album/DESIGN.md` |
+| 留声的计划与未完成项 | `ST-BaiBai-Album/docs/voice-tab-plan.md` |
+| 画卷对白格式契约 | `ST-BaiBai-Album/docs/dialogue-format.md` |
+| TTS 早期调研（历史稿） | `ST-BaiBai-Album/docs/tts-plan.md` |
+| 皮肤扩展 | `ST-BaiBai-Album/SKINS.md` |
+| **voice 的一切** | **本文（`voice/WORK.md`）** |
+
+---
+
+## 2. voice 是什么
+
+独立的**语音端**：一个酒馆助手全局脚本，内置多家 TTS 引擎、角色音色绑定、音频缓存、用量账本、密钥池与并发调度。
+相册的「留声」、以后的正文配音、任何第三方脚本都通过 `window.STVoice` 调它，自己不碰网络和缓存。
+
+### 2.1 为什么单开一个脚本（不并进相册）
+
+1. **消费者不止一个**：留声要用，正文配音也要用（往酒馆正文注入声波按钮、走 `messageFormatter.addHook`、读写楼层 `extra`）。正文配音是「挂在宿主 DOM 上」的活，和相册那种「自己开全屏面板」不是一类。
+2. **引擎层会被反复改**（加渠道、改参数、修某家的 400）。独立脚本能单独热更新，改坏了不连带相册。
+3. **相册已经够重**（`VoiceView.vue` 2729 行），再塞引擎适配器 / 密钥池 / 钱包 / 音效库，维护成本失控。
+4. **对外接口有现成模板**：小手机证明了 `voiceStatus` / `synthesize` 两个方法就够第三方用。
+
+### 2.2 分层（照小手机的分法，它是干净的）
+
+```
+┌ 外壳层（UI）      引擎页 / 配音页 / 音色页 / 音效页 / 试听 / 正文声波
+├ 编排层           谁在什么条件下要一段音频（正文配音、留声、电话、整篇朗读）
+├ 生成层           队列 · 缓存 · 切分重试 · 错误映射 · 预取
+├ 适配层           每家引擎：参数目录 → 请求体 → 解码 → 情绪写法
+└ 基础层           密钥池 · 中转 · 账本 · 余额 · 存储
+```
+
+相册留声**只碰最上面两层**。voice 现在把生成层 / 适配层 / 基础层都做了；编排层（正文配音）还没做。
+
+### 2.3 命名约定（2026-12-12 定，以后照这个来）
+
+文件夹、仓库、脚本文件、接口、存储名一律只叫 **voice**，**不带任何产品前缀**：
+
+| 东西 | 名字 |
+|---|---|
+| 仓库 | `cone97218-alt/voice`（公开——加载器的几个镜像源都要求仓库公开） |
+| 脚本产物 | `dist/st-voice.js` |
+| 对外接口 | `window.STVoice` / `window.STVoiceLoader` |
+| 设置 | `localStorage['st-voice:settings:v1']` |
+| 界面状态 | `localStorage['st-voice:ui:v1']`（记住当前页） |
+| 数据库 | IndexedDB `st-voice`（表 `audio` / `ledger`） |
+
+> 历史包袱：`TTS复刻清单.md` 里写的 `window.STBaiBaiVoice` 是旧名，**已经改成 `window.STVoice`**，别再照旧名写。
+
+---
+
+## 3. 工程结构
+
+### 3.1 顶层
+
+```
+voice/
+├─ package.json            名称 st-voice；脚本 dev / build / typecheck
+├─ vite.config.ts          IIFE 单文件库构建（name = STVoice）
+├─ tsconfig.json           strict；@/* → src/*
+├─ scripts/build.mjs       构建：vite → CSS 内联 → 计算 buildHash → 写 dist/version.json 和 loader/voice-loader.json
+├─ loader/loader.js        酒馆助手里装的「远程加载器」（本地缓存启动 + 多镜像校验热更新）
+├─ loader/voice-loader.json 构建生成，直接导入酒馆助手即可
+├─ dev/loader-test.html    本地跑生产路径（真加载器 + 假酒馆），见 §15
+├─ dist/                   构建产物（**要提交**，见 §3.6）
+└─ src/                    见 §3.2
+```
+
+### 3.2 src 目录
+
+```
+src/
+├─ main.ts              入口：挂载、暴露 window.STVoice、扩展菜单入口、热更新时的实例清理
+├─ api.ts               对外接口的唯一来源（VoiceApi）
+├─ core/                ★ 与界面无关的能力，任何一层都可以 import
+│  ├─ build.ts          构建期常量（版本、build hash）
+│  ├─ env.ts            宿主环境（酒馆跑在 window.parent）；currentChatId() / currentCharacterName() / notify()
+│  ├─ settings.ts       设置的唯一真相（localStorage）；出厂配置登记
+│  ├─ keys.ts           密钥清洗 / 校验 / 打码
+│  ├─ http.ts           请求：超时 + 取消 + 酒馆 /proxy/ 兜底 + 状态码人话
+│  ├─ audio.ts          字节 → 可播 Blob（PCM 封 WAV、G711、hex/base64）
+│  ├─ hash.ts           缓存 key 的计算（什么参与、什么不参与）
+│  ├─ idb.ts            极小 IndexedDB 封装（两张表：audio / ledger）
+│  ├─ cache.ts          音频缓存（LRU，上限来自设置）
+│  ├─ ledger.ts         用量账本（按天 + 引擎 + 设备）
+│  ├─ queue.ts          ★ 并发调度器：按引擎限流、同 key 合并、优先级、取消
+│  └─ tts.ts            ★ 合成流水线：角色 → 引擎 → 缓存 → 排队 → 密钥轮换 → 解码 → 记账
+├─ engines/             ★ 每家语音服务一个文件
+│  ├─ types.ts          EngineDef 契约（groups 声明式控件 / build / decode / voices / balance / validate）
+│  ├─ registry.ts       注册表（注册时顺带登记出厂配置）
+│  ├─ fish.ts           Fish Audio
+│  ├─ minimax.ts        MiniMax（hex 解码 / 情绪枚举 / 声音效果器）
+│  └─ index.ts          内置引擎在这里注册
+├─ state/               界面状态
+│  ├─ app.ts            打开 / 当前页 / 切换卡 / 弹层 / 轻提示 / 播放器（单音轨）；记住当前页
+│  ├─ useSettings.ts    设置的响应式镜像
+│  └─ theme.ts          皮肤旋钮 → CSS 变量；customCss 注入（待删，见 §6.11）
+├─ ui/                  Vue 组件
+│  ├─ App.vue           外壳：顶栏（小图标切换卡 + 大标题 + 右侧图标）+ 内容区 + 弹层 + toast
+│  ├─ pages.ts          切换卡里的五个页面（顺序、图标、副标题、是否「建设中」）
+│  ├─ PageMenu.vue      点顶栏小图标弹出的居中切换卡（照相册的 ViewMenu）
+│  ├─ Placeholder.vue   还没做的页面占位（音色 / 音效）
+│  ├─ Engines.vue       引擎页（卡片由 EngineDef.groups 自动生成）
+│  ├─ Roles.vue         配音页（挂的还是旧「角色页」的形态，见 §6.6）
+│  ├─ Library.vue       音频页：缓存历史（收藏 / 批量导出还没做）
+│  ├─ Usage.vue         用量弹层：累计 + 按天按引擎
+│  ├─ SettingsView.vue  设置弹层的内容（还是旧的那一套）
+│  ├─ Field.vue         通用字段控件（所有表单一格都是它）
+│  ├─ Icon.vue          内联 SVG 图标集
+│  └─ format.ts         字节/时间/摘要格式化
+└─ styles/main.css      设计令牌与全部样式（--vv-*）
+```
+
+**最该先读的五个文件**：`core/tts.ts`、`core/queue.ts`、`engines/types.ts`、`core/settings.ts`、`api.ts`。
+
+### 3.3 各模块一句话
+
+| 文件 | 职责 |
+|---|---|
+| `core/tts.ts` | `synthesize` / `audition` / `voiceStatus` / `cancel`；角色解析、缓存 key、排队、密钥轮换、解码、记账串成一条线 |
+| `core/queue.ts` | 按引擎的并发上限（设置里 1–8）、同 key 合并（inflight 覆盖「排队中 + 运行中」）、优先级、取消 |
+| `core/settings.ts` | `Settings` / `RoleRoute` / `Connection` 类型；`getSettings` / `updateSettings` / `onSettingsChange`；引擎注册时登记出厂连接配置 |
+| `engines/types.ts` | `EngineDef<C>`：`id / name / models / groups / build / decode / voices / balance / validate / defaults` |
+| `engines/registry.ts` | `registerEngine` / `listEngines` / `getEngine`；注册时把 `defaults()` 合进设置的 `connections` |
+| `core/http.ts` | `request()`：超时、`AbortSignal`、直连失败退 `/proxy/`（可关）、401/402/403/429 抛成可识别错误、错误体里给密钥打码 |
+| `core/audio.ts` | `toBlob()`：mp3/wav/opus 原样、裸 PCM 封 44 字节 WAV、hex → bytes |
+| `core/hash.ts` | `cacheKeyOf()`：引擎/模型/音色/情绪/文本/格式/采样率/params 参与；密钥、中转、groupId 不参与 |
+| `core/cache.ts` | IndexedDB 存 Blob + 元数据；上限来自 `general.cacheLimitMB`；按最旧淘汰 |
+| `core/ledger.ts` | 文档 id = `ledger:日期:引擎:设备`，读时相加；只在新生成时记 |
+| `core/env.ts` | `hostWindow()`（酒馆在 `window.parent`）、`currentChatId()`、`currentCharacterName()`、`notify()`（宿主 toastr） |
+| `state/app.ts` | `app.open / page / menuOpen / sheet / toast / player`；`rememberUi()` / `restoreUi()`；`playBlob` / `stopAudio`（单音轨，新的打断旧的） |
+
+### 3.4 对外接口 `window.STVoice`（`src/api.ts`）
+
+**只在 `src/api.ts` 的 `VoiceApi` 里加方法，只增不改名。** 内部模块随时可以重排。
+
+| 方法 | 说明 |
+|---|---|
+| `apiVersion` / `version` / `build` | 现在是 `apiVersion: 1`（**没有版本协商**，见 §7-I1） |
+| `open({tab})` / `close()` / `toggle()` / `isOpen()` | 打开面板；`tab` 认新页签名 `dub / voices / sfx / audio / engines`，也认旧名 `roles / library / settings / usage` |
+| `synthesize({role, text, emotion, engine?, voice?, signal?})` | 走角色绑定、缓存、排队、密钥轮换、记账；返回 `{blob, role, engine, fromCache}` |
+| `audition(opts)` | 试听：不落缓存、不记账、不排队 |
+| `voiceStatus(role)` | 同步、不发请求；`{ready, missing, role, engine}`，`missing` 是 5 种人话原因 |
+| `cancel(key)` | 取消排队中/生成中的一条 |
+| `play(blob, id?)` / `stop()` | 单音轨播放（新的打断旧的） |
+| `roles()` / `setRole(r)` / `removeRole(name)` | **按 name 匹配**（这是 §6.6 要改的地方） |
+| `engines.list() / get(id) / register(def)` | 第三方可以注册自己的引擎，引擎页自动出现卡片 |
+| `settings.get() / update(patch) / onChange(fn) / exportJson() / importJson(text)` | 设置读写与导入导出 |
+| `cache.stats() / list() / clear()` | 音频缓存 |
+| `ledger.days() / total()` | 用量账本 |
+| `on(event, fn)` | `ready / synthesize / settings / open / close` |
+| `diag()` | 版本、引擎、角色数、密钥数、队列、缓存、视口信息（手机开不了控制台时把它发出来） |
+| `dispose()` | 停播 + 清监听（热更新时用） |
+
+### 3.5 引擎契约 `EngineDef<C>`（`engines/types.ts`）
+
+```ts
+interface EngineDef<C = any> {
+  id: string;                       // 'fish' / 'minimax'
+  name: string;                     // 显示名
+  models: { id: string; label: string }[];
+  groups: ParamGroup[];             // 声明式参数控件 → 界面自动生成，不用写 UI
+  defaults?: () => Partial<C>;      // 控件管不到的连接字段（relay 之类）
+  build(conn: C, req: SynthRequest, key: string): HttpRequest;   // 必须
+  decode(res: Response, conn: C): Promise<Blob | ArrayBuffer | string>; // 必须
+  voices?(conn: C, key: string, search?: string): Promise<VoiceInfo[]>;
+  balance?(conn: C, key: string): Promise<BalanceInfo>;
+  validate?(conn: C): string | null;  // 返回 null = 通过，否则是人话原因
+  decorate?(...): ...;
+}
+```
+
+**约定**：连接配置里只有 `keys / current / model`（以及引擎自己的 `relay` 之类）是平级字段，
+**所有「影响声音的参数」都放在 `params` 下**，而且每一个都必须对应 `groups` 里声明的一个控件——
+这样缓存签名统一取 `params` 整块，不会漏字段。
+
+### 3.6 构建与发布
+
+```bash
+npm install
+npm run typecheck     # vue-tsc --noEmit
+npm run build         # → dist/st-voice.js + dist/version.json + loader/voice-loader.json
+```
+
+装进酒馆：把 `loader/voice-loader.json` 导入酒馆助手（它会从 GitHub 拉 bundle 并热更新）。
+
+**发布的完整动作**（顺序别乱）：
+
+1. 改 `package.json` 的 `version`（**上次忘了，现在是 0.2.3 但内容已是 0.2.4**）
+2. `npm run build`
+3. 把 `src/` **和** `dist/`、`loader/voice-loader.json` **一起** commit + push
+4. 加载器按 `version.json` 的版本号和 `buildHash` 决定要不要更新——**只推源码不推 dist 等于没发布**
+
+`.gitignore` 里 `dist/*.css` 被忽略（CSS 已经内联进 js），其余 `dist/` 要提交。
+换仓库只需要改 `loader/loader.js` 里的 `OWNER / REPO / BRANCH` 三行。
+
+**注意**：`TTS复刻清单*.md` 和 `01-准备工作.md` 在仓库外（工作区根目录），改了也推不上去。**现在都并进本文了，本文在仓库里**。
+
+---
+
+## 4. 数据长什么样
+
+全部存在 `localStorage['st-voice:settings:v1']`（跟着酒馆账号走），音频和账本在 IndexedDB `st-voice`（体积差三个数量级，不能放一起）。
+
+```jsonc
+{
+  "version": 1,
+  "general": {
+    "theme": "system",          // system | light | dark
+    "accent": "#ff9d7a",        // ⚠ 要删（§6.11）
+    "radius": 26,               // ⚠ 要删
+    "density": "comfy",         // ⚠ 要删
+    "defaultLanguage": "zh",
+    "concurrency": 2,           // 每个引擎同时最多几个请求（1–8）
+    "timeoutMs": 60000,         // 5s–180s
+    "proxyFallback": true,      // 直连被 CORS 挡时退回酒馆 /proxy/
+    "cacheEnabled": true,
+    "cacheLimitMB": 200,        // 0–4096
+    "customCss": ""             // ⚠ 要删，改成导入主题包
+  },
+  "connections": {
+    "fish": {
+      "keys": ["…"], "current": 0, "model": "s2.1-pro",
+      "relay": "", "relayApi": "fish",     // relayApi: fish | openai
+      "params": { "speed": 1, "volume": 0, "format": "mp3", "sampleRate": 44100, "…": "…" }
+    }
+  },
+  "roles": [
+    { "id": "role_x", "name": "柏宝", "engine": "fish", "model": "", "voice": "<音色 id>",
+      "language": "zh", "volume": 1 }
+  ]
+}
+```
+
+`roles` 就是 `RoleRoute`：`id / name / engine / model / voice / language / volume`。
+**没有 `scope / cardId / chatId / alias / speed`**——这些是 §6.6 要加的三级作用域与字段。
+
+**归一是宽容的**（`normalize()`）：缺字段补默认、多余字段保留（第三方写进来的不能被吃掉）；
+新引擎注册后设置会标「过期」，下次 `getSettings()` 重新归一，把新引擎的默认 `params` 补上
+（不做这步的后果很具体：老用户进去看到空 params，校验直接报「语速要在 0.5–2 之间」）。
+
+---
+
+## 5. 请求是怎么走完的
+
+```
+synthesize({ role, text, emotion })
+  → findRole()                      没有角色就直接给 engine + voice
+  → engine.build(conn, req, key)    引擎只负责「拼出要发的请求」
+  → cacheKeyOf()                    引擎/模型/音色/情绪/文本/格式/采样率/params 参与；密钥、中转、groupId 不参与
+  → cacheGet()                      命中直接返回（不记账）
+  → queue.submit()                  同 key 合并；按引擎限流；优先级高的先走
+      ↳ 逐个密钥发请求               401/402/403/429 换下一个密钥（被拒 10 分钟）；5xx / 网络错误不换
+      ↳ engine.decode()             特殊返回格式在这里解（MiniMax 的 hex、错误藏在 200 里）
+      ↳ toBlob()                    PCM 封 WAV、G711 解码
+  → ledgerVoice() + cachePut()      只在新生成时记账
+```
+
+- 试听 `audition()` 是同一条路的精简版：**不排队、不落缓存、不记账**。
+- `voiceStatus()` 只读设置、不发请求，所以可以同步调用。
+- 单次上限 **20000 字**（`tts.ts` 里直接拒绝，不自动切分——切分见 §7-A14）。
+- 并发在 `queue` 里按引擎算，接口层没有额外的 16 并发上限（§7-I3 的差异）。
+
+---
+
+## 6. 设计准则（约束，不是建议）
+
+> 来源：2026-12-12 用户逐条口述的产品判断。**改 UI、加功能、动数据模型之前先读一遍。**
+> 每条标题后面的标记：`✅ 已落地` = 对照代码确认做完；`◐ 部分` = 做了一半（括号里写差哪）；`☐` = 没做。
+> 带 `⚠ 待确认` 的还没定死，别自己拍（集中列在 §12）。
+
+### 6.0 一句话
+
+**这是给手机用的扩展。** 桌面端是顺带的，手机端才是主场。
+凡是「桌面好看、手机难用」的做法一律不采纳。判断标准不是「信息展示全不全」，
+而是**单手拇指能不能在两次点击内完成最常做的事**。
+
+### 6.1 平台：手机端全屏 ✅ 已落地
+
+| 项 | 规定 |
+|---|---|
+| 形态 | 手机上是**全屏界面**，不是居中浮窗、不是卡片弹层 |
+| 尺寸 | 宽度铺满，高度铺满**宿主页面**的可视区 |
+| 圆角 | 全屏时面板本身不留圆角（贴边） |
+| 遮罩 | 全屏时不需要 scrim，面板本身就是一层 |
+| 桌面端 | 仍是居中浮窗，别把桌面端做坏 |
+
+**量尺寸必须量宿主（`window.parent`），不能量脚本 iframe。** 酒馆助手跑脚本的 iframe 可能只有 0×0，
+拿它算出来的高度会让面板塌成一条缝——2026-12-12 的「点了召不出界面」就是这么来的（v0.2.3 修）。
+`--vv-vh` 取 `hostWindow.visualViewport`，量不到时给下限（640px），宁可铺满也不要塌成 0。
+
+**「是不是手机」也不能用 CSS 媒体查询判断**：媒体查询量的同样是 iframe，iframe 一窄就会在桌面端套上手机规则。
+由宿主宽度算出 `data-layout` 属性，规则挂在属性上。
+
+> **落地位置**：`src/ui/App.vue` 的 `hostViewport()` / `syncViewport()`（量宿主、写 `--vv-vh` / `--vv-vt`、写 `data-layout`）；
+> `src/styles/main.css` 的 `.vv-root[data-layout='phone'] .vv-panel`。
+> **遗留**：`main.css` 里还有几处 `@media (max-width: 720px)`（约 217、1003、1386 行）量的是 iframe 宽度，
+> 该逐步换成 `[data-layout='phone']`，否则桌面端 iframe 一窄会误套手机规则。
+
+### 6.2 交互分级：高频露出来，低频折起来
+
+这是整个信息架构的第一原则。**任何新功能先问一句：一天会用几次？**
+
+- **高频**（每次配音都碰）：露在外面，大热区，一到两次点击内完成。
+- **低频**（配一次管半年）：折进折叠区、抽屉、二级页。默认收起。
+- **极低频**（装完就不动）：塞进设置弹层最深处。
+
+| 要露出来 | 要收起来 |
+|---|---|
+| 选角色、选音色、生成、播放、试听 | API Key、中转地址、引擎高级参数 |
+| 当前聊天的角色列表 | 引擎整体配置（按引擎折叠，默认收起） |
+| | 角色卡片（默认折叠，后期会很多） |
+| | 全局试听台词设置、发音词典 |
+
+### 6.3 控件与视觉：自绘，且和相册一致 ◐ 部分
+
+**禁止**裸用 `<input>` / `<select>` / `<textarea>` / `confirm()` / `alert()` 的原生外观。
+原生控件在手机上是系统样式，和面板完全断裂。
+
+必须自己实现，风格与 `ST-BaiBai-Album`（相册）一致：
+
+- 输入框 → 自绘（内凹底色 + 焦点环用主题色）
+- 下拉选择 → **底部弹出选择器**（action sheet 风格），不是原生 `<select>`
+- 弹窗 → 自绘遮罩 + 居中卡片或底部抽屉，不用 `window.confirm`
+- 开关、滑块、标签、徽章 → 已有 `.vv-*` 类，继续用
+- 颜色不要写死，一律用 `--vv-*` 变量
+
+> **现状**：开关（`.vv-switch`）、滑块（`.vv-range`）、标签徽章、输入框（`.vv-input`）、弹层遮罩都已经是自绘的，
+> 也没有用 `window.confirm`（清空 / 清零 / 恢复默认都是「再点一次确认」）。
+> **没做到**：下拉还是原生 `<select class="vv-select">`（`Field.vue`、`Engines.vue`、`Roles.vue`、`Library.vue` 里都有），
+> 底部选择器还没写。这是手机端最刺眼的一处，优先补。
+
+### 6.4 导航：跟相册一致，不常驻 tab 条 ✅ 已落地
+
+**相册怎么做的**（`ST-BaiBai-Album` 的 `src/ui/App.vue` + `ViewMenu.vue`）：
+顶栏左边是「logo 按钮 + 品牌文字」——logo 图标跟着当前视图变，文字是当前视图名 + 一行实时副标题（`12 张 · 3 个角色`）。
+**点 logo 弹出居中切换卡**，每行是图标 + 名称 + 副标题 + 「当前」标记。没有常驻 tab 条。
+
+| | 常驻 tab 条 | 相册式切换卡 |
+|---|---|---|
+| 切换成本 | 1 次点击 | 2 次点击 |
+| 可发现性 | 一眼看到有几页 | 要知道标题能点 |
+| 占高度 | 吃掉一整行（手机约 44px） | 0 |
+| 能放几页 | 5 个就挤 | 不限，每行还能写副标题 |
+| 和相册一致 | 否，要学两套 | 是，肌肉记忆复用 |
+
+用户明确要求和相册一致，手机上那一行高度也很值钱，**所以采用相册式**。
+
+**顶栏的样子**
+
+```
+[小图标] 配音                    [用量] [设置] [日夜] [关闭]
+```
+
+- **左边的「小图标」**：点击弹出切换卡，用来换页面。图标跟着当前页面变。
+- **小图标旁边是当前页面的大标题**。
+- **最右侧一排小图标，从右往左依次是：关闭、日夜（切换明暗）、设置、用量。**
+  设置和用量**不是切换卡里的页面**，点图标弹出各自的弹层。
+
+**页面顺序（按使用逻辑排）**
+
+| 顺序 | 页 | 一句话 | 详见 |
+|---|---|---|---|
+| 1 | **配音** | 要配的人 | §6.6 |
+| 2 | **音色** | 人的声音从哪来 | §6.7 |
+| 3 | **音效** | 场景的声音 | §6.9 |
+| 4 | **音频** | 已经生成的东西 | §6.10 |
+| 5 | **引擎** | 渠道和密钥，配一次管很久 | §6.5 |
+
+**记住当前页面**：切换到哪一页就存下来，下次打开面板直接进上次那一页。
+
+**补偿「切换要多点一下」**：配音是默认页通常不用切；**左右滑动切换页面**（§6.13 的手势原则），滑动时标题跟着变 ◐ 没做。
+
+> **落地位置**：`src/ui/pages.ts`（五页顺序与副标题，`soon` 标「建设中」）、`src/ui/PageMenu.vue`（居中切换卡）、
+> `src/ui/App.vue`（顶栏 + 弹层 + Esc 逐层关闭：弹层 → 切换卡 → 面板）、`src/state/app.ts`
+> （`PageId` / `normalizePage` / `rememberUi` / `restoreUi`，存 `localStorage` 的 `st-voice:ui:v1`）、`src/ui/Usage.vue`。
+> **现状**：音色、音效两页在切换卡里标「建设中」并禁用，点不进（组件是 `Placeholder.vue`）；
+> 设置 / 用量两个弹层已挂在顶栏右侧；旧 `TabId` 名字（`roles` / `library` / `settings`）仍由 `normalizePage` 兼容。
+
+### 6.5 引擎页：按引擎折叠，只做 Fish ◐ 部分
+
+- **每个引擎一个折叠块，默认全部收起。**
+- **界面上只做 Fish Audio 一家。** 其他渠道（MiniMax / ElevenLabs / MiMo / 豆包 / 自定义接口）
+  **只保留接口和注册位，界面上不露出**——加一家引擎的成本必须是「写一个引擎文件 + 注册一行」。
+  MiniMax 的代码已经写完，但**界面上暂时不露出**。
+- **渠道分两组，不混在一起**：
+  - **官方**：每家引擎自带一条，不可删。密钥池、中转地址、中转接口格式都在这里，再折一层。
+  - **自定义渠道**：用户自己加的中转 / 反代 / 第三方兼容站统一放这组，可增删。
+
+> **现状**（`src/ui/Engines.vue`）：卡片是**平铺**的（`v-for def in listEngines()`），
+> 参数分组**默认展开第一组**（`isCollapsed()` 里 `groupId !== first`），两条都和上面相反。
+> **MiniMax 现在露出在界面上**（`engines/index.ts` 注册了 `minimaxEngine`），违反「暂时不露出」。
+> 还没有「官方 / 自定义」分组、没有测通、没有请求预览。
+
+**发音词典 → 是「渠道 / 引擎」级的参数**
+
+用户看到原版把它放在渠道下是对的。查了 `_refs/ST-iPhonie/core/parameters.js`，
+它就是每家引擎参数目录里的一个 `group('dictionary', '发音词典', …)`，因为**每家的接口格式完全不同**：
+
+| 引擎 | 词典怎么传 |
+|---|---|
+| ElevenLabs | 二选一：平台词典（传词典 ID + 版本 ID，最多 3 份）或直接条目（原词 / 发音 / 是否区分大小写） |
+| Fish | 平台词典 references |
+| MiniMax | 每行一条 `原文/读法`，如 `处理/(chu3)(li3)` |
+
+所以它跟着引擎的折叠块走，**不要做成「一张全局词表喂给所有引擎」**
+（除非以后专门写一层格式翻译，那是额外功能）。
+
+### 6.6 配音页：点人 → 单个人设置 ◐ 部分（页面挂的还是旧的 `Roles.vue`）
+
+**6.6.1 列表**
+
+- 显示**当前聊天里生效的人**（按 §6.6.3 解析出来的结果），每人一张卡，**默认折叠**
+- 卡片上露出：名字、作用域徽章、能不能出声
+- 同名在多个档都有的，卡片上标一句「这条覆盖了角色档 / 全局档的『user』」
+- 支持**下拉框**在列表里快速跳到某个人
+
+> **现状（全部未达标）**：列表来自 `settings.roles`，是**全局一份**，不按聊天解析；卡片**全部展开**、字段平铺；
+> 只有「可以出声 / 缺东西」徽标，没有作用域徽章；没有跳转下拉框。
+> 这些要等 §6.6.3 的数据模型先落地（`RoleRoute` 现在没有 `scope / cardId / chatId`）。
+
+**6.6.2 单个人设置**
+
+**形态**：点开后出**风格一致的弹窗**；字段多就进该人的**全屏页**。
+**支持左右滑动切换到上一个人 / 下一个人。**
+
+字段顺序（从上到下，照这个来）：
+
+1. **名字** / **别名** / **台词语言**（别名用于正文里指代这个人）。
+   台词语言用**胶囊标签一键选，同时允许手动输入**（和设置里的默认语言一样）
+2. **作用域** —— 小胶囊，点一下改（见 §6.6.3）
+3. **引擎**（下拉）→ **模型**（跟随引擎）
+4. **声音** —— 允许「从渠道搜」或「从音色库挑」，挑的时候能**顺手收藏**
+5. **语速** / **音量**
+6. **自定义试听台词** —— 勾选后才出现独立输入框，**输入框里可以写情绪**
+7. 底部固定：**试听** / **保存**
+
+> **现状逐条对**（`src/ui/Roles.vue`）：
+> 1 名字有、**别名没有**、台词语言是裸输入框（不是胶囊）；
+> 2 作用域没有；
+> 3 引擎 / 模型有（原生下拉）；
+> 4 声音有「手填 ID + 从引擎搜」，**没有「从音色库挑」，也没有顺手收藏**；
+> 5 **语速没有**（只有音量）；
+> 6 没有；
+> 7 没有底部固定条 —— 而且**没有保存动作**：改一个字段立刻写进设置（`patchRole` → `updateSettings`）。
+> 「立即生效」本身不算错，但和准则写的「试听 / 保存」不一致，改的时候要么加保存，要么把准则这句话改掉。
+
+**6.6.3 作用域：只有一种记录，scope 决定它属于谁 ☐ 未做**
+
+**不存在「三种记录」，只有一种——角色绑定。** `scope` 是这条记录的一个属性，
+决定**这个人属于谁、在哪些聊天里出现**。（用户原话：「只有角色档，但支持范围更窄的聊天和范围更广的全局，这个是针对 ui 显示来说的」）
+
+| 档 | 属于谁 | 什么时候出现 | 典型例子 |
+|---|---|---|---|
+| **角色档**（默认） | 角色卡 | 这张卡的**每一份**聊天都自动有，新建聊天不用重设 | 角色卡内置的固定人物 A B C |
+| **聊天档** | 这一份聊天 | **只在这份聊天**里出现 | 每个聊天随机冒出来的路人 |
+| **全局档** | 所有 | 任何聊天、任何人物都有 | 我的 user，和每个角色都聊天 |
+
+范围：聊天 ⊂ 角色 ⊂ 全局（聊天最窄，全局最广）。
+
+**同名时谁说了算——越窄的越优先：**
+
+> **聊天 > 角色 > 全局**
+
+用户的两个例子：
+
+- 全局设了 user，但我在某张角色卡里单独给 user 换了音频 → 用角色卡里的那份。
+- 同一个名字在聊天和角色卡里都有 → 用聊天里的那份。
+
+**数据模型**
+
+```ts
+interface RoleBinding {
+  id: string;
+  name: string;          // 人物名
+  alias?: string;        // 正文里的别名
+  scope: 'role' | 'chat' | 'global';
+  cardId?: string;       // scope='role' 时必填
+  chatId?: string;       // scope='chat' 时必填
+  // …引擎 / 模型 / 音色 / 语速 / 音量 / 台词语言 / 自定义试听台词
+}
+```
+
+**解析（给定 cardId + chatId + name）**：按 `chat → role → global` 依次找，
+第一个命中的就是生效的那条。多条都保留，互不覆盖。
+
+**作用域胶囊点开后的动作** ⚠ 待确认（用户说的是「降为聊天 / 升为全局」，下面是建议做法，见 §12）：
+
+| 动作 | 效果 |
+|---|---|
+| 只在这份聊天里改 | 在当前 chatId 下建一条**聊天档副本**，之后这份聊天以它为准；角色档 / 全局档的原条**保留**给其他聊天 |
+| 对所有地方生效 | 把这条的归属改成**全局档** |
+| 改回跟随角色卡 | 如果这条是聊天档副本，删掉它，回到角色档 / 全局档 |
+
+不建议把「降为聊天」做成「把原条挪走」——那样同一张卡的其他聊天会突然丢掉这个人的设置。
+
+**防呆（同名绝不能串）**
+
+- 索引键必须是 `scope + cardId + chatId + name`，**不能只按名字索引**。
+- 卡片永远显示作用域徽章；聊天档要额外显示**是哪份聊天**。
+- 删除只删当前这条，并给一个「同时删掉同名其他档」的勾选项。
+- 切换聊天后，列表必须按新的 chatId 重算，不能沿用上一份。
+
+> **现状**：`src/core/settings.ts` 的 `RoleRoute` 只有 `id / name / engine / model / voice / language / volume`，
+> `findRole()`（`src/core/tts.ts`）就是 `roles.find(r => r.name === name)` —— 正是本节明令禁止的「只按名字索引」。
+> 重名目前用「加的时候直接拦住」绕过（`Roles.vue` 的 `addRole`），等于承认现在做不到同名共存。
+> `env.ts` 里已经有 `currentChatId()` / `currentCharacterName()`，做作用域时直接用。
+
+**6.6.4 试听台词 ◐ 部分（只有一个全局输入框）**
+
+- **默认用全局试听台词**，所有人共用一句，不用逐个设置。
+- 全局台词**按语种各备一句**（中文 / English / 日本語 …），按这个人的台词语言自动选。
+- 每个人可以勾选「自定义试听台词」覆盖全局那句。
+- **外语人物可以打中文**，一键**把文字翻译**成该人物的语言，再把译文发给语音引擎朗读。
+  例如：用户输入「我爱你」→ 翻译成 `I love you` → 语音引擎按英文读出来。
+  翻译的是**文字**，不是音频。⚠ 待确认：翻译用哪个模型——建议走当前聊天的模型，不另接翻译接口。
+
+全局试听台词是低频设置，放在设置弹层里（§6.11）。
+
+> **现状**：`Roles.vue` 里有一个 `testText`，写死 `'雨还没停。再坐一会儿吧。'`，**只在内存里**（切页就回到默认值），
+> 情绪写死 `'平静'`。所以「按语种各备一句 / 每人可覆盖 / 一键翻译」三件都没做，
+> 而且连「全局那句存下来」都还没有。`audition()` 本身已经支持传任意台词和情绪，补界面就行。
+
+### 6.7 音色页 ☐ 未做（切换卡里是占位页）
+
+顶部二级胶囊切换两个分段（iOS 分段控件的样式）。
+
+**6.7.1 全部音色**
+
+- 顶部选引擎，一个搜索框，列出该引擎下**全部**可用音色
+- 每行：试听 / 收藏 / 绑定到某个人
+- 收藏即进「音色库」
+
+**6.7.2 音色库（用户自己收藏的）**
+
+- 同样支持试听、绑定
+- 可以**自己取名字**、**写备注**、**打标签**（性别、年龄段等）
+- 可以**分配语种**
+- **默认按语种分组，并支持按语种筛选**（先按语种分堆，不是一长条列表）
+- 标签要能筛选
+
+**6.7.3 独占绑定：某个音色只给某个人用**
+
+- 音色可以**绑定到特定的人**，绑定后**只允许这个人使用**
+- **被独占绑定的音色不进入随机库**，AI 随机挑音色时不会挑到它
+
+这是为后期的「AI 随机挑音色」准备的：用户精心调给某个人物的音色，不能被随机分配给路人。
+
+**6.7.4 参考音频 → 绑「音色」**
+
+声音克隆的产物本身就是一个音色（引擎 + 音色 ID + 参考音频），所以它是音色的属性，不是人物属性。
+放在音色库里，作为「新建音色」的一种来源。
+
+### 6.8 引擎页之外的两件事：测通与请求预览（当前都缺）
+
+- **测通**：发一个空合成请求探连通 / 鉴权（400/422 = 通；status 0 = 网络或 CORS），不扣费。现在只有「查余额」。
+- **请求预览**：把要发的请求体给用户看，参考音频 / 克隆样本 / 密钥打码。
+
+### 6.9 音效页（单独一页）☐ 未做（切换卡里是占位页）
+
+- **导入音效**、**音效分组**
+- 支持让 **ElevenLabs 生成缺失的音效**
+- 每条音效支持：名字、备注、**多版本随机**（同一个名字下挂多个文件，随机播一个）、分组
+
+分类**照抄原小手机**（`_refs/ST-iPhonie/core/sounds.js`），不自己发明：
+
+| 维度 | 取值 | 含义 |
+|---|---|---|
+| 类型 | `sfx` 音效 | 响一下就完 |
+| | `ambience` 氛围音 | 场景的底色，循环播放 |
+| 层（仅氛围音） | `bed` 底子 | 一直循环 |
+| | `dot` 点缀 | 偶尔随机出现一下，可左可右 |
+| 轻重 | `strength` | 音量强弱 |
+
+### 6.10 音频页 ◐ 部分（只有历史，没有收藏 / 批量导出）
+
+- **收藏** + **历史**两个分段
+- 提供**导出**（单条 / 批量 / 全部）
+- 长列表走 §6.14 的性能铁律
+- 用量不在这里
+
+> **现状**（`src/ui/Library.vue`）：就是缓存列表——搜索、按引擎筛、单条播放 / 下载 / 删除、清空、占用条。
+> **没有「收藏」分段**（文件头注释也写了「收藏与导出是后面单独一块要做的事」），**没有批量 / 全部导出**。
+> 长列表直接 `v-for` 渲染、没有虚拟化、没有防抖，条数上千会卡（见 §6.14）。
+
+### 6.11 设置弹层：只留有意义的 ☐ 未做（弹层已挂上，内容是旧的）
+
+从顶栏右侧的「设置」图标打开，不占切换卡里的页面。
+
+**删掉**：主题色、圆角、密度、自定义 CSS 输入框。
+
+**保留**：
+
+- 主题（跟随酒馆 / 浅色 / 深色）
+- 默认语言 —— **胶囊标签一键选，同时允许手动输入**。胶囊是为了省事，不是限制；小众语种要能直接打进去。
+- 并发数、超时、直连失败时走酒馆转发
+- 缓存开关、缓存上限
+- 全局试听台词（按语种各一句，见 §6.6.4）
+- 导出 / 导入设置
+
+**新增**：
+
+- **导入主题包**（css + 可选 js）来换界面。**不提供在线编辑**，只提供文件导入。
+
+> **现状**（`src/ui/SettingsView.vue`，现在从顶栏「设置」图标打开）：
+> 该删的**四样全在**（主题色 / 圆角 / 密度 / 自定义 CSS 输入框）；该留的都有（主题、默认语言、并发、超时、转发、缓存开关与上限、导出导入）；
+> **没做**：全局试听台词、语言胶囊、导入主题包。
+> 删 `accent / radius / density / customCss` 时记得一起改：`core/settings.ts` 的类型与默认值、`state/theme.ts` 的注入、`main.css` 里对应的令牌。
+
+### 6.12 用量弹层 ✅ 已落地
+
+从顶栏右侧的「用量」图标打开，不占切换卡里的页面。
+
+- 按天、按引擎的用量明细
+- 不塞在音频页里
+
+> 落地位置：`src/ui/Usage.vue`（累计句数 / 字数 + 最近 30 天按天按引擎 + 清零）；`App.vue` 里挂在 `app.sheet === 'usage'`。
+
+### 6.13 交互手感：学 iOS 和原小手机 ☐ 未做
+
+原小手机（`_refs/ST-iPhonie`）的**视觉风格不要**，但它的**操作交互非常顺滑，重点学**。
+
+要学的手法：
+
+- 页面左右滑动切换
+- 长按出上下文菜单
+- 列表项左滑出次要操作（删除、收藏…）
+- 下拉菜单、侧边栏抽屉
+- 底部弹层做选择器和确认
+- 惯性滚动 + 滚到头的回弹
+
+原则：**能用一次手势解决的，不要加一个按钮。** 但每个手势都要有看得见的替代入口，不能只靠隐藏手势。
+
+> **现状**：`src/` 里没有任何 `touchstart` / `pointerdown` / 滑动判定，六个手法**一个都没做**。
+> 唯一算「手势」的是 Esc 逐层关闭（`App.vue` 的 `onKey`），那是键盘不是手势。惯性滚动靠浏览器默认，回弹没做。
+
+### 6.14 长列表性能铁律（可能上千条）☐ 未做
+
+原小手机 445 条音效很流畅，它的做法是：
+
+1. **一次拼完整段 HTML 再写入**，不要循环创建元素再逐个插入
+2. **事件委托**：一个监听挂在容器上，靠 `data-action` 分发，**绝不逐项绑定监听**
+3. **不预先创建播放器**：点了才创建，播完就释放
+4. **分组折叠**，默认只展开第一组
+5. 搜索防抖，索引预先建好
+
+适用于**所有长列表**：音效、音色、音频库。
+
+> **现状**：音频库（`Library.vue`）是 `v-for` 直接渲染、搜索框 `v-model` 实时过滤（没防抖）、
+> 没有事件委托、没有分组折叠、没有虚拟化。**第 3 条是做到的**（点播放才 `cacheBlob()` 取 blob、`<audio>` 播完即释放）。
+> 条数上千之前必须补 1 / 2 / 5，否则手机上会明显掉帧。
+
+### 6.15 还没做的（用户点名，汇总）
+
+> 2026-12-12 对照代码核过一遍。**已划掉的是真做完了的**，后面括号写落地在哪；`◐` 是只做了一半。
+
+- ~~用量页（§6.12）~~ ✅ `ui/Usage.vue` + 顶栏图标弹层
+- ~~导航改成相册式切换卡（§6.4）~~ ✅ `ui/pages.ts` + `PageMenu.vue` + `state/app.ts` 的 `rememberUi`
+- ~~手机端全屏（§6.1）~~ ✅ `App.vue` 的 `syncViewport` + `--vv-vh` + `data-layout`
+- ◐ 音频页（§6.10）：历史有了，**收藏、批量 / 全部导出没有**
+- ◐ 引擎页（§6.5）：Fish / MiniMax 两张卡有了，**官方 / 自定义分组、默认全收起、只露 Fish 没有**
+- ◐ 设置弹层（§6.11）：弹层挂上了，**该删的四样还在，全局试听台词 / 语言胶囊 / 导入主题包没有**
+- ◐ 配音页（§6.6）：字段填得进去，**作用域 / 别名 / 语速 / 折叠卡片 / 试听体系没有**
+- 音色库（§6.7.2）、独占绑定（§6.7.3）、参考音频（§6.7.4）—— 整页都没开始
+- 发音词典（§6.5）
+- 音效库（§6.9）—— 整页都没开始
+- 音频收藏与导出（§6.10）
+- 作用域（§6.6.3）
+- 试听体系（§6.6.4）
+- 自定义渠道（§6.5）
+- 测通与请求预览（§6.8）
+- 正文配音层（台词格式 + 朗读规则提示词）、提示词编辑
+- AI 随机挑音色（前提是独占绑定先做好）
+- 其余引擎：只留接口，不做界面（**MiniMax 的卡片现在还露着**）
+- 手势（§6.13）、长列表性能（§6.14）、底部选择器（§6.3）
+
+---
+
+## 7. 复刻清单（A–K 全量）
+
+> 来源：`_refs/ST-iPhonie`（小手机 1.0.75）。核对方法换了三次：v1 是「读代码想到什么记什么」，会漏；
+> v2 用三份互相对照——① `core/state.js` 的 `freshState()`（全部设置字段 = 全部功能开关）
+> ② 每个模块的 `export` 列表（= 全部能力）③ `ui/*.js` 里的文案（= 用户实际能看到的每一项）。
+>
+> 格式：**功能 → 抄哪里 → 难点**。`☑` = 对照代码确认已完成；`◐` = 做了一半（后半句写做到哪）；`☐` = 没做。
+> **不要凭印象改勾**，改完代码顺手改标记。
+
+### 7.0 核对覆盖范围（小手机源码）
+
+| 文件 | 大小 | 读法 | 用途 |
+|---|---|---|---|
+| `core/state.js` | 11KB | 全文 | 设置 schema（功能全集） |
+| `core/parameters.js` | 43KB | 全文 | 6 家引擎参数目录 + 情绪词表 |
+| `core/providers.js` | 54KB | 关键段 | 请求/解码/密钥池/余额/探测 |
+| `core/player.js` | 31KB | 关键段 | 队列/缓存/切分/播放 |
+| `core/protocol.js` | 27KB | 导出 + 模板 | 台词格式与提示词 |
+| `core/prompt-rules.js` | 4.7KB | 全文 | 提示词模板引擎 |
+| `core/prompt-rule-defaults.js` | 102KB | 抽块 | 全部提示词文本（含 8 段朗读规则） |
+| `core/sounds.js` | 25KB | 全文 | 音效模型（纯函数） |
+| `core/routes.js` / `auto-voice.js` / `voice-fx.js` / `narration.js` / `voice-plan.js` | 12/8/8.5/6/15KB | 导出 + 头注 | 绑定/挑音色/效果/朗读/后配音 |
+| `core/ledger.js` / `keys.js` / `secrets.js` / `cache.js` / `outgoing.js` / `story-scope.js` | 5/2/1.5/10/3/—KB | 全文 | 计量/密钥/打码/缓存/清理/正文范围 |
+| `core/custom-voice.js` / `custom-detect.js` | 48/35KB | 头注 + 模板表 | 自定义接口 + 自动识别 |
+| `core/backend.js` | 344KB | 方法表 + 关键段 | 总装（不能抄，只能参考设计） |
+| `ui/engines.js` / `roles.js` / `settings.js` / `sounds.js` / `sounds-make.js` | 1505/1001/740/522/168 行 | 文案 | UI 功能项 |
+| `sounds/pack.json` + `sounds/*.mp3` | 32MB | 统计 | 自带音效包（445 条 / 141 个名字） |
+
+### 7.1 「能抄」和「不能抄」的分界线
+
+**小手机里大约 60% 的 TTS 代码可以近乎原样搬走的纯函数**，剩下的必须重写。
+
+**可以直接搬（纯函数，无 DOM / 无网络 / 无酒馆 API）**
+
+| 模块 | 大小 | 为什么能直接抄 | 搬的时候要注意 |
+|---|---|---|---|
+| `core/protocol.js` | 27KB | 纯字符串处理：格式编译、标签解析、坏标签修复、提示词常量 | 只依赖自身常量；`renderDialogue` 那段生成 HTML 的要按你的类名改 |
+| `core/prompt-rules.js` | 4.7KB | 80 行的 `{{#x}}` 模板引擎 | 完全独立，建议原样搬 |
+| `core/prompt-rule-defaults.js` | 102KB | 纯数据（提示词文本） | **最有价值的资产**，见 §8.1 |
+| `core/parameters.js` | 43KB | 纯数据表 + 校验函数 | `catalogs` 整块可搬 |
+| `core/keys.js` | 2KB | `cleanKey` / `validateKey` / `keyTail` | `LocalKeyStore` 用 localStorage，可换成你的存储 |
+| `core/secrets.js` | 1.5KB | 打码函数 | 原样搬 |
+| `core/ledger.js` | 5KB | 纯计数 + 一个 store 抽象 | 把 `#store.get/put/listFrom` 接到你的 IndexedDB |
+| `core/sounds.js` | 25KB | 头注明写 "Pure: no DOM, audio or network" | 整份搬，只有 `packSounds` 要给你自己的路径 |
+| `core/voice-fx.js` | 8.5KB | 词表 + 识别是纯的；`effectChain` 要 AudioContext | 拆成两半搬 |
+| `core/narration.js` | 6KB | 切分/计划是纯的 | `browserSpeech` 依赖 window，改一下 |
+| `core/story-scope.js` | — | 正文范围提取（排除小剧场/状态栏/代码） | 原样搬 |
+| `core/audio-bytes.js` / `audio-join.js` | — | 字节处理：PCM 封 WAV、G711、MP3 帧、拼接 | 原样搬 |
+| `core/routes.js` | 12KB | 角色绑定归一化、同名角色、分组 | 原样搬 |
+| `core/auto-voice.js` | 8KB | 候选池归一化 + 提示词构造 + 解析 | 原样搬 |
+| `core/voice-plan.js` | 15KB | 「回复后单独配音」的提示词与插入逻辑 | 原样搬 |
+| `core/outgoing.js` | 3KB | 发给模型前清理标签 | 依赖 protocol/sounds/draw，搬时剪掉无关的 |
+| `core/custom-voice.js` 的 `CUSTOM_TEMPLATES` | — | 20 套已知服务的请求模板 | 纯数据，直接抄（见 §8.3） |
+
+**必须改写（有网络/DOM/酒馆 API）**
+
+| 模块 | 为什么不能直接抄 | 改写量 |
+|---|---|---|
+| `core/providers.js` | 依赖 `fetch`、酒馆 `/proxy/`、密钥池状态 | 中：请求构造可抄，传输层要重写 |
+| `core/player.js` | `AudioContext`、`AudioBufferSourceNode`、iOS 解锁、口型 | 中：队列逻辑可抄，播放层重写 |
+| `core/cache.js` | 绑 IndexedDB（`idb.js`） | 小：哈希逻辑可抄，存储层换 |
+| `core/custom-detect.js` | 靠 fetch 探测 `/openapi.json`、`/gradio_api/info` | 中：判定规则可抄 |
+| `host-sounds.js` / `voice-island.js` / `index.js` 的 decorate | 直接操作酒馆 `#chat .mes` DOM | 大：要按你的挂载方式重写 |
+| `ui/*.js`（engines/roles/settings/sounds） | 小手机自己的弹层框架（`ctx.dialog`/`sheetClicks`） | 大：但**文案和字段可以直接抄** |
+
+**不能抄**：`core/backend.js`（344KB）。这是总装，里面同时装着绘图、聊天、朋友圈、游戏、视觉小说。
+**只能读它的设计，不能搬代码。** 你要自己写一个薄得多的编排层。
+
+### 7.2 A. 引擎适配（6 家 + 自定义）
+
+| # | 功能 | 抄哪里 | 难点 |
+|---|---|---|---|
+| ☑ A1 | Fish Audio 请求构造 | `providers.js: buildRequest` + `parameters.js: fish.groups` | 参数是嵌套对象（`prosody.speed` / `voice_setting.*`）；`s1` 与 `s2/s3` 的标签语法完全不同；`drama-3`/`s3-pro` 走「说戏式」 |
+| ☐ A2 | Fish 双计费通道 | `parameters.js: fishChannel` + `providers.js: synthesize` 开头 | 订阅走 MCP 工具、API 走 HTTP，**缓存 key 必须带通道**，否则切换通道会播到另一通道的音频。**现在只有 API 通道**，`fish.ts` 里没有通道字段，缓存 key 也没有通道维度 |
+| ☑ A3 | Fish 中转 / OpenAI 格式中转 | `parameters.js: fishBase/fishOpenAI/openaiSpeech` | 中转可能只实现 `/v1/audio/speech`；`/model`、`/wallet` 可能不转发，要允许失败（`relay` + `relayApi: fish\|openai` 都在，音色列表 / 余额遇到 OpenAI 中转会如实报错） |
+| ☑ A4 | MiniMax 请求 | `providers.js: buildRequest`（mini 分支）+ `parameters.js: mini.groups` | `voice_modify`（音效）、`timbre_weights`（混合音色）与 `voice_id` 互斥；`language_boost` 40 个枚举（**`timbre_weights` 混合音色没做**） |
+| ☑ A5 | MiniMax 解码 | `providers.js: decodeMini` + `checkMini` | 返回 hex 音频 + `base_resp.status_code`，错误藏在 200 里（已包成 `HttpError`，密钥轮换照常生效） |
+| ☐ A6 | ElevenLabs 请求 | `providers.js: buildRequest`（eleven 分支） | `voice_settings` 5 项；`previous_text`/`request_ids` 连续合成；`output_format` 28 种 |
+| ☐ A7 | ElevenLabs 字段自愈 | `providers.js: synthesize` 里的 `refused` 集合 | 400「Providing X is not supported」→ 去字段重发 + 记住，**这是它最容易被用户骂的地方** |
+| ☐ A8 | ElevenLabs 实时通道 | `providers.js: elevenTurboSpeech`（WS） | `eleven-dialogue-ws` 单独一条路径 |
+| ☐ A9 | MiMo（OpenAI 风格） | `providers.js: buildRequest/decodeMimo` | 请求体是 chat/completions；返回 base64 WAV 24k；三种模型语义不同（预置/设计/克隆） |
+| ☐ A10 | 豆包（SSE 流） | `core/doubao.js: buildDoubaoRequest/doubaoAudio` | 必须过转发；SSE 分块音频要拼；错误里要打码密钥 |
+| ☐ A11 | 自定义接口 | `custom-voice.js`（模板填值）+ `custom-detect.js`（自动识别） | 模板占位符 12 个；Gradio 两步；裸 PCM 要采样率；表单过不了转发 |
+| ◐ A12 | 统一解码 | `providers.js: audioBlob/limitedBytes/unpacked/hexBytes/wavePCM/g711` | 各家格式差异大；64MB 上限要边读边判。**已做**：mp3/wav/pcm 封 WAV/opus（`core/audio.ts`）+ hex 解码（MiniMax 用）；**没做**：G711、64MB 边读边判上限 |
+| ◐ A13 | 统一错误映射 | `providers.js: REASONS/FALLBACK/httpError` | 200 行文案，**直接抄**，这是「报错能看懂」的关键。**已做**：8 个常见状态码的人话 + 错误体里给密钥打码（`core/http.ts`）；**没做**：各家特有的错误码细文案 |
+| ☐ A14 | 超长自动切分 | `player.js: halves` + `LONG_CODES` | 只在「文本太长」时切，413（请求太大）不切。现在只在 20000 字直接拒绝，不自动切 |
+
+### 7.3 B. 密钥 / 中转 / 连通性
+
+| # | 功能 | 抄哪里 | 难点 |
+|---|---|---|---|
+| ☑ B1 | 密钥清洗 | `keys.js: cleanKey` | NFKC + 去零宽 + 去 `Bearer ` + 去引号 + 去所有空白；`validateKey` 限 ASCII 且 ≤4096 |
+| ☑ B2 | 多密钥池 | `providers.js: pool/keyPool/currentKey/nextKey/useKey` + `keys.js: MULTI_KEY` | 只有 fish/mini/eleven/mimo/doubao 支持（custom 不支持）；分隔符容忍 `, ; ， ； 、`；上限 50 |
+| ◐ B3 | 自动轮换 | `providers.js: synthesize` 的 `while` 循环 | 只对 401/402/403/429 换；500 不换。**已做**：只对 401/402/403/429 换、500 不换、被拒密钥 10 分钟过期；**与清单的差异**：被拒状态会过期（清单要求「整个页面生命周期保持」），这是有意改的，见 §13 |
+| ◐ B4 | 全部失败的提示 | 同上，`error.message +=` | 区分「都试过了」和「这次都被拒过了」。**已做**：把最后一个错误 + 服务原话带出来；**没做**：区分这两种情况 |
+| ☑ B5 | 密钥末尾 4 位 | `keys.js: keyTail` | <8 位不显示 |
+| ◐ B6 | 中转地址归一 | `parameters.js: fishBase/elevenBase` + `proxy-url.js` | 用户可能把完整接口地址粘进来，要自动去掉路径。**已做**：去尾斜杠、去 `/v1` `/v2`、OpenAI 中转拼 `/v1/audio/speech`；**没做**：粘了完整路径（如 `.../v1/tts`）时的完整剥离 |
+| ☐ B7 | 中转自检 | `providers.js: probeFish` | 发空请求，400/422 = 通；status 0 = 网络/CORS 问题。引擎页现在只有「查余额」，没有「测一下通不通」 |
+| ☑ B8 | 酒馆代理 | `proxy-url.js: proxyAddress` + `parameters.js` 的 `DOUBAO_*_NOTE` | `/proxy/` + 目标；TauriTavern 没有这个功能（`core/http.ts`：直连失败才退转发，可在设置里关掉） |
+| ◐ B9 | 余额 | `providers.js: balance` | 只有 eleven（`/v1/user/subscription`）和 fish（`/wallet/self/api-credit`）有。**已做**：Fish；MiniMax 如实说「没有开放余额接口」；ElevenLabs 等引擎没做 |
+| ☐ B10 | Fish 订阅 MCP | `providers.js: fishMcp`（connect/resume/balance/credits/speechModels/trace） | 一整套 OAuth 流程，**最重的一块**，建议第一版先只做 API 通道（现在就是只做了 API 通道） |
+| ☐ B11 | 手动指定密钥 | `keys.js` + `providers.js: useKey` | 「用这个」→ 立刻切过去并排到第一位（持久化）。现在只能在密钥池里点选切换，「排到第一位」没做 |
+
+### 7.4 C. 计量
+
+| # | 功能 | 抄哪里 | 难点 |
+|---|---|---|---|
+| ☑ C1 | 账本 | `ledger.js` 整份 | 按天+按设备+按用途；`voice(engine, text)` 记句数+字数；只有「新生成」才记，缓存命中不记（`player.js: make` 里 `if (!fromCache)`）。（**已做**：按天 + 按设备 + 按引擎，只在新生成时记；**没做**：按「用途」分类） |
+| ☐ C2 | token 粗算 | `ledger.js: roughTokens` | CJK×1.3 + 其他/4，故意不调真 tokenizer（**跳过**：voice 只记语音，文字 token 不归它管） |
+| ☑ C3 | 多设备合并 | `ledger.js: days/totalOf` | 文档 id = `ledger:日期:引擎:设备`，读时相加（多设备同时写不会互相覆盖） |
+| ☐ C4 | 保留 800 天 | `ledger.js: KEEP_DAYS` + `flush` 里 prune | 现在不清理，只有界面上「清零」 |
+| ☐ C5 | 全渠道余额 | **小手机没有** | 只有两家能查；其余只能显示「上次失败原因」 |
+
+### 7.5 D. 文本侧（最容易被低估）
+
+| # | 功能 | 抄哪里 | 难点 |
+|---|---|---|---|
+| ☐ D1 | 台词格式编译/校验 | `protocol.js: compileFormat` | 必须含且仅含 4 个字段各一次；字段之间必须有固定文字 |
+| ☐ D2 | 台词解析 | `protocol.js: parseDialogue` | 要返回 offset（原文位置），供原地替换 |
+| ☐ D3 | 坏标签修复 | `protocol.js: dialogueProblems` | 引号错位、少闭合；返回「哪一句不对」 |
+| ☐ D4 | 渲染声波 | `protocol.js: renderDialogue` | 生成带 `data-sttts-*` 的 span+button，**按你的类名重写** |
+| ☐ D5 | 旧格式兼容 | `protocol.js: LEGACY_FORMATS` | `<tts role= emotion=>` 仍要能解析 |
+| ☐ D6 | 自由正文模式 | `protocol.js: FREE_FORMAT/isFreeFormat/FREE_PROMPT/FREE_CONTRACT_PROMPT` | 正文原样不动，只把标签换成声波 |
+| ☐ D7 | 8 段朗读规则 | `prompt-rule-defaults.js` 里 `voice-rules` 块 | **最值钱**：每家引擎怎么写情绪，全在这 8 段里，见 §8.1 |
+| ☐ D8 | 规则模板引擎 | `prompt-rules.js: fillPrompt` | `{{#x}}…{{/x}}` / `{{^x}}…{{/x}}`，80 行，直接抄 |
+| ☐ D9 | 按在场角色发规则 | `state.js: speakingRoutes/modelRules` | 当前卡 + 最近 8 条说过话 + 最近 3 条被提到；同规则合并一次；**未登记角色只写规则不写名字** |
+| ☐ D10 | 提示词组合 | `protocol.js: promptPlan` + `validatePreset` | 预设条目可单独启用/禁用、可注入到指定位置/深度/角色 |
+| ☐ D11 | 回复后单独配音 | `voice-plan.js: voicePlanRule/voicePlanRequest/voicedRows/insertVoiced` | 用 `⇒` 分隔「原文/配音格式」；只替换行首匹配的那句 |
+| ☐ D12 | 与图/音效/BGM 合并请求 | `voice-plan.js: combinedRequest/withAudio/insertAudio` | 一次请求同时标配音+图+音效+BGM，**省一半钱** |
+| ☐ D13 | 重新标注 | 同上 `insertVoiced` 复用 | 对已生成回复再跑一次 |
+| ◐ D14 | 情绪→各家写法 | `state.js: modelRules` + `parameters.js: tags/miniEmotion/emotionTag` | 见 §8.2 词表；MiniMax 还要中文→枚举映射（`MINI_EMOTION_WORDS`）。**已做**：单句合成时的情绪落地（Fish 中文→英文标签、按 s1 / s2 / drama 分三种写法；MiniMax 中文→枚举 + 按模型降级）；**没做**：正文里的情绪标注与规则下发 |
+| ◐ D15 | 台词语言 | `routes.js: route.language` + `parameters.js: miniLanguages` | 可手打任意语言；打过的进「自定义」列表。**已做**：每角色一个自由文本 `language` 字段，MiniMax 有 40 个枚举表并回落到 `auto`；**没做**：「打过的进自定义列表」和胶囊选择 |
+| ☐ D16 | 发给模型前清理 | `outgoing.js: outgoingChat` | 配音+图+音效+衣柜标签全清；可选保留最近一条做示范 |
+| ☐ D17 | 正文范围 | `story-scope.js: storyText/NARRATION_SKIP/NARRATION_BODY` | 小剧场/状态栏/details 默认不读；`<content>`/`<正文>` 包裹时只读里面 |
+| ☐ D18 | 心声/电话标记 | `voice-fx.js: voiceEffect/speakable/MARK_CHOICES/normalizeMarks` | 情绪字段前缀识别 + 用户自定义标记（`*…*`/`~…~`…） |
+
+### 7.6 E. 音色与绑定
+
+| # | 功能 | 抄哪里 | 难点 |
+|---|---|---|---|
+| ◐ E1 | 角色路由 | `routes.js: normalizeRoute/findRoute/withRoles` | 别名、归属卡、音量 0.2–2、自动挑标记。**已做**：按名字找、音量 0.2–2；**没做**：别名、归属卡、自动挑标记 |
+| ☐ E2 | 同名角色 | `routes.js: rolesSeen/rolesClash` | 两张卡各有一个「林晚」，按卡区分。现在重名直接拦住不让加，做不到「两张卡各有一个」 |
+| ☐ E3 | 角色分组 | `routes.js` + `layers.js: tidyGroups` | 分组/排序/拖拽 |
+| ☑ E4 | 音色列表 | `providers.js: voices`（fish `/model`、mini `/v1/get_voice`、eleven `/v2/voices`、mimo 本地、doubao 本地） | 各家分页/搜索字段都不一样；Fish 音色列表**不需要密钥**也能读（不能据此判断密钥有效）。（Fish + MiniMax 两家有，带搜索） |
+| ◐ E5 | 模型列表 | `providers.js: voiceModels` | 只有 fish/eleven 有目录接口，其余返回预设列表。**现在两家都是写死的预设列表**，没有拉目录 |
+| ☑ E6 | 音色附加信息 | `providers.js: Providers.voiceInfo` | fish 描述+标签+语言；mini description 数组；eleven labels（读列表时顺手拼成一行 `info`，显示在音色名后面） |
+| ☐ E7 | 音色收藏夹 | `backend.js: favoriteAudio` + `library.js` favorites | 记录 engine+model+voice+requestKey。跨引擎收藏，记录所属接口集合（同 ID 不同集合分开存），满时明确提示 |
+| ☐ E8 | 候选音色池 | `auto-voice.js: normalizePool/poolKey/poolLine/readPoolFile/poolFile` | 性别/年龄/风格三维；可导入导出 JSON |
+| ☐ E9 | 自动挑音色 | `auto-voice.js: voiceProfile/pickRequest/parsePick/searchRequest/parseSearch` | 先从池子挑，池子没有才搜引擎库；标「自动挑的」 |
+| ☑ E10 | 试听 | `backend.js: audition(route, options)` | 1.0.75 起支持自定义台词+情绪；**零文字模型消耗**（`audition()` 不落缓存、不记账、不排队，情绪可传） |
+| ☐ E11 | 克隆样本 | `parameters.js: mimo.clone.samples` + `custom.voices` | ≤10MB、mp3/wav、m4a 自动转；存浏览器 |
+| ☐ E12 | 自定义接口模板库 | `custom-voice.js: CUSTOM_TEMPLATES` | 20 套，见 §8.3 |
+| ☐ E13 | 自定义接口自动识别 | `custom-detect.js` | FastAPI `/openapi.json`、Gradio `/gradio_api/info`、已知路径、curl 命令；区分「没启动/CORS/地址指本机」 |
+| ☐ E14 | 多套接口集合 | `backend.js: customSetList/saveCustomSet/selectCustomSet` | 同一家引擎存多套模板，按需切换 |
+| ☐ E15 | 请求预览 | `backend.js: previewRequest` | 把要发的请求体给用户看，参考音频/克隆样本打码 |
+
+### 7.7 F. 生成与播放
+
+| # | 功能 | 抄哪里 | 难点 |
+|---|---|---|---|
+| ◐ F1 | 逐句队列 | `player.js: DialoguePlayer.start/say/finishedLine` | epoch 机制防「旧任务污染新播放」。**已做**：`core/queue.ts`（并发上限、优先级、取消）；**没做**：逐句播放队列与 epoch |
+| ☑ F2 | 同请求合并 | `player.js: make` 里的 `this.making` | 两个调用方等同一个 job；取消互不影响（`queue` 的 inflight 索引覆盖「排队中 + 运行中」，同一句连点两次只做一次） |
+| ◐ F3 | 缓存 | `cache.js: requestHash/AudioCache` | 哈希要排除中转地址（切中转不失效）但包含计费通道；200MB 上限按最旧淘汰。**已做**：排除密钥 / 中转 / groupId，参数整块进签名，200MB LRU；**没做**：计费通道维度（没有通道功能） |
+| ◐ F4 | 内存热缓存 | `player.js: make` 末尾 | 16MB / 24 条。**已做**：只有 IndexedDB 缓存 + 浏览器自己的 HTTP 缓存；**没做**：进程内热缓存 |
+| ☐ F5 | 提前生成 | `player.js: prepare` | 顺序执行；跳过没音色的；中断即停 |
+| ☐ F6 | 预读下一句 | `player.js: makeAhead` + `lookahead` | 播放中同时做下一句 |
+| ◐ F7 | 播放 | `player.js: AudioOut`（`unlock/warm/play/pause/resume/stop/loudness/levels/mouth`） | iOS 手势解锁；`ctx.resume()` 要 2s 超时；口型用响度。**已做**：单音轨 `<audio>` 播放 / 停止（新的打断旧的）、试听与列表共用；**没做**：Web Audio 解锁、暂停续播、口型 |
+| ☐ F8 | 电话/心声链 | `voice-fx.js: effectChain` | 电话=窄带+高通+低通；心声=高频压低+0.035s 延迟卷积（相册里另有一套，`ST-BaiBai-Album/core/voiceEffect.ts` 已保留，可直接用） |
+| ☐ F9 | 整篇朗读 | `narration.js: narrationPieces/readingPlan/browserSpeech` | 旁白用系统朗读（免费）或指定角色；跳过标签 |
+| ☐ F10 | 流式/字幕 | `parameters.js: mini.stream/subtitle_*` | 流式仅支持 hex；链接 24h 有效 |
+| ☐ F11 | 单句状态 | `player.js: lineState` | ungenerated/ready/played/unbound… |
+| ☑ F12 | 并发 | **小手机只做串行+预读1句** | 你要的「多通道并发/轮询」是新增能力（`queue.ts` + 设置里「每家引擎并发数」1–8） |
+
+### 7.8 G. 音效与氛围
+
+| # | 功能 | 抄哪里 | 难点 |
+|---|---|---|---|
+| ☐ G1 | 标签协议 | `sounds.js: parseSounds/withoutSounds/renderSounds` | `<ambience>雨夜</ambience>` / `<sfx>敲门\|轻</sfx>` |
+| ☐ G2 | 库结构 | `sounds.js: defaultSounds/normalizeSounds/soundRow/findSounds` | 名字→多版本(1–5)；来源 mine/eleven/pack；名字上限 150 |
+| ☐ G3 | 分层 | `sounds.js: SOUND_LAYERS`（bed/dot） | 底子循环 + 点缀随机 8–25s、随机左右声道 |
+| ☐ G4 | 强度/变化 | `sounds.js: STRENGTHS/pickSound/variation` | 轻/重挑不同版本 |
+| ☐ G5 | 分组排序 | `sounds.js: normalizeSoundGroups/groupOf/order` | 分组、组内排序、长按拖拽进组、右滑多选建组；上限 600 |
+| ☐ G6 | 自带包 | `sounds/pack.json` + `sounds/*.mp3` + `sounds.js: packSounds` | **445 条 / 141 个名字 / 32MB**，带 credits 署名（**复刻时要自己解决音源授权**） |
+| ☐ G7 | ElevenLabs 生成 | `sounds.js: SFX_MODELS/SFX_FORMATS/SFX_LIMITS/sfxEstimate/sfxPromptText` + `ui/sounds-make.js` | 4 个改写建议、influence、条数、格式按套餐；估算 40 积分/秒 |
+| ☐ G8 | 缺的声音 | `host-sounds.js` 头注 | 库里没有 → 记清单；开了生成就现做 |
+| ☐ G9 | 与朗读同步 | `sounds.js: readingGaps/soundsBetween` | 按 14 字/秒估时；语音播放时由语音领跑 |
+| ☐ G10 | 音效独立音轨 | `host-sounds.js` 用独立 AudioContext | 不受语音音量/暂停影响 |
+| ☐ G11 | 只点才放 | `sounds.js: tapOnly` | 音效等用户点 ♪ |
+| ☐ G12 | **lab 现场合成** | **小手机没有** | 全新能力，单独排期（参数化合成器：噪声/包络/滤波/共振） |
+| ☐ G13 | BGM | `core/music.js`（31KB）+ `<bgm>` 标签 | 剧情背景音乐，和音效共用「缺了就记下来」的逻辑 |
+
+### 7.9 H. 存储 / 备份
+
+| # | 功能 | 抄哪里 | 难点 |
+|---|---|---|---|
+| ☑ H1 | IndexedDB 封装 | `core/idb.js` + `app-store.js` | 按 kind 分区、按前缀列表、批量删（`core/idb.ts`：`STORE_AUDIO` / `STORE_LEDGER`） |
+| ◐ H2 | 音频缓存存储 | `cache.js` | Blob 存 IDB；配额感知（`storage-budget.js`）。（**配额感知没做**，现在是自定的 200MB 上限 LRU） |
+| ☐ H3 | 语音收藏 | `library.js`（favorites 表） | 存 blob + 元数据；可下载（`audioFile`） |
+| ◐ H4 | 备份分区 | `backend.js: BACKUP_PARTS/exportBackup/inspectBackup/importBackup` | 可选分区导出；可选加密。**已做**：设置整份导出 / 导入 / 恢复默认（含密钥）；**没做**：分区选择、音频库备份、加密 |
+| ☐ H5 | 保存到酒馆 | `sync.js` | 把设置/记录存进酒馆（`extensionSettings` 或 `chat_metadata`），换设备续用 |
+| ◐ H6 | 设置大小上限 | `state.js: validateSettings`（2MB） | 只有 `settingsSize()` 能量体积，没有上限校验 |
+
+### 7.10 I. 对外接口
+
+| # | 功能 | 抄哪里 | 难点 |
+|---|---|---|---|
+| ◐ I1 | `apiVersion` 协商 | `index.js` 里 `host.stIphonie = {apiVersion: 5, …}` | 相册要求 ≥4。**现在 `window.STVoice.apiVersion = 1`**，相册是靠「优先找 `STVoice`、找不到退回小手机」接的，没有版本协商 |
+| ☑ I2 | `voiceStatus(role)` | `public-voice.js: status` | 同步、不发请求；缺什么要说人话（现在 5 种：没绑定 / 没选音色 / 引擎没配 / 校验不过 / 引擎不存在） |
+| ◐ I3 | `synthesize()` | `public-voice.js: synthesize` | 20000 字上限；16 个并发任务上限；相同请求合并；`AbortError`。**已做**：20000 字上限、合并、`AbortSignal` 透传；**没做**：接口层的 16 并发上限（并发在 `queue` 里按引擎算） |
+| ☐ I4 | 首次授权 | `public-voice.js: approvals` | 按 `from` 只问一次「某某想用 voice 配音」；拒绝 `error.cancelled === true` |
+| ☐ I5 | 取消语义 | `public-voice.js` 头注 | `AbortError`；相同请求合并；**一个调用方取消不影响其他等待者**；取消**不保证不计费**（服务端已计费的追不回，缓存是唯一省钱手段） |
+| ☐ I6 | 只生成不播放 | `public-voice.js` 头注 | 不碰正文/聊天记录/播放队列（`synthesize()` 本身不播放，但还缺明确的契约） |
+| ☐ I7 | `getVoicedFloors({from,to})` | 读聊天数据 | 含 `/hide` 楼，排除用户楼和 `extra.type` |
+
+### 7.11 J. UI（文案可直接抄，框架要重写）
+
+| # | 页面 | 抄哪里 | 内容 |
+|---|---|---|---|
+| ◐ J1 | 引擎页 | `ui/engines.js`（1505 行） | 6 张卡 + 参数分组折叠 + 密钥池 + 余额 + 中转 + 测试 + 请求预览。**已做**：Fish/MiniMax 两张卡、参数分组折叠、密钥池（增删切换）、余额、中转 + 接口格式；**没做**：官方/自定义分组、测通、请求预览、其余 4 家 |
+| ◐ J2 | 角色页 | `ui/roles.js`（1001 行） | 音色选择/搜索/收藏、语言、音量、模型覆盖、试听、自动挑标记、分组拖拽。**已做**：音色搜索选择、语言（自由文本）、音量、模型覆盖、试听；**没做**：收藏、自动挑标记、分组拖拽、语速/别名/作用域 |
+| ☐ J3 | 正文语音设置 | `ui/settings.js`（740 行，第 55–90 行） | 7 个开关 + 三种配音方式，见 §9.3 |
+| ☐ J4 | 音效页 | `ui/sounds.js`（522 行） | 库/分组/多版本/上传/生成/缺失 |
+| ☐ J5 | 音效生成面板 | `ui/sounds-make.js`（168 行） | 4 个改写建议 + 参数 + 预估消耗 |
+| ◐ J6 | 模型选择器 | `ui/voice-model-picker.js`（47 行） | 现在是原生 `<select>` 列出预设模型（准则 §6.3 要求自绘底部选择器） |
+| ◐ J7 | 错误浮条 | `index.js` notice | 服务原话 + 代码，20 秒，可复制。**已做**：面板内 toast + 宿主的 toastr（`core/env.ts` 的 `notify`）；**没做**：20 秒驻留、一键复制 |
+| ☐ J8 | 声波五态 | `ui/settings.js: waveformEnabled` 文案 | 未配音（虚线小点）/ 未生成（淡声波）/ 可播放（引号色+小圆点）/ 正在播（加底色）/ 已播放（下划线） |
+
+### 7.12 K. 第一版漏掉的
+
+| # | 功能 | 抄哪里 | 说明 |
+|---|---|---|---|
+| ☐ K1 | 台词小窗 | `voice-island.js` + `settings.js: voiceIsland` | 页面浮窗列出本楼台词，点哪句念哪句 |
+| ☐ K2 | 悬浮入口 | `floating.css` + `settings.js: floatingEnabled` | 电脑小球 / 手机贴边小条 |
+| ☐ K3 | 楼层工具按钮 | `index.js: storyTools` + `settings.js: storyTools` | 每层右侧工具：生图/配音/视觉小说 |
+| ☐ K4 | 隐藏正文点击按钮 | `settings.js: hideStoryWaves` | 与美化卡共存用 |
+| ☐ K5 | 声波动效 | `settings.js: waveformEnabled` + `index.js: animateLines` | 随真实音频跳动；减少动态效果时静止 |
+| ☐ K6 | 提前生成开关 | `settings.js: pregenerate` | 新回复写完后台补 |
+| ☐ K7 | 自动挑音色开关 | `settings.js: autoVoice` | |
+| ☐ K8 | 去掉旧标签开关 | `settings.js: stripVoice` | |
+| ☐ K9 | 保留最近一条示范 | `settings.js: voiceExample` | 模型老忘格式时开 |
+| ☐ K10 | 手动配音合并 BGM/音效 | `settings.js: manualVoiceBundleAudio` | 一次请求标全 |
+| ☐ K11 | 给最新回复配音 | `settings.js: voice-latest` → `planLatestVoice` | separate 模式下的补救按钮 |
+| ☐ K12 | 请求日志 | `request-log.js` | 最近 200 条，可下载 |
+| ☐ K13 | 自检 | `diagnostics.js` | 查密钥/音色/引擎/转发（`api.diag()` 只返回环境信息，不是自检） |
+| ◐ K14 | 音频库 | `backend.js: cacheStats/listAudio/deleteAudio/latestAudio` | 看缓存、删单条。**已做**：列表 + 占用条 + 搜索 + 按引擎筛 + 删单条 + 清空；**没做**：`latestAudio` 那种「最近一条」入口 |
+| ☑ K15 | 单句下载 | `backend.js: audioFile` | 音频页每行一个下载按钮 |
+| ☑ K16 | 音量 | `player.js: setVolume/getVolume` + `routes.js: route.volume` | 全局 + 每角色。（**只有每角色**，全局音量还没做） |
+| ☐ K17 | 提示词预览 | `backend.js: promptPlan/previewPrompt` | 看这次到底发了什么给模型 |
+| ☐ K18 | 自定义接口扫描 | `custom-detect.js: customScan/customReach` | 局域网找服务 |
+| ☐ K19 | 豆包内置音色表 | `doubao.js: DOUBAO_VOICES` | seed-tts-2.0 的预置音色 |
+| ☐ K20 | MiMo 音色设计 | `parameters.js: mimoMode` | 音色栏变「音色描述」 |
+| ☐ K21 | 语音消息与电话共用引擎 | `chat.js` / `call.js` | 手机里的语音气泡也走同一套 |
+| ☐ K22 | 情绪说明卡 | `parameters.js: tagNote` | 引擎卡上显示这个模型怎么写标签（**这是用户能写对情绪的唯一途径**） |
+| ☐ K23 | 设置大小校验 | `state.js: validateSettings` | 2MB 上限、角色名不可重复（**重名有拦**，大小上限没有） |
+
+---
+
+## 8. 要抄的数据资产
+
+**这一节才是「抄」的核心，不是代码。**
+
+### 8.1 8 段朗读规则（`prompt-rule-defaults.js` → `voice-rules` 块）
+
+这是小手机最值钱的资产：每家引擎「情绪字段该怎么写、原文里能不能插标签」，全在这 8 段里。
+
+| part | 内容要点 |
+|---|---|
+| `wrapper` | 开头：「各说话者的朗读规则（只用于台词，不改变人物设定）：{{规则}}」 |
+| `fish` | 情绪写英文主情绪，可加强度或写成短语；插件放原文开头方括号；句中可再插；`[emphasis]` 贴词前；`[break]`/`[long-break]` 停顿；声音标签后跟对应的字；**一句不超过 3 个** |
+| `s1` | 只能从固定英文词表选，写成句首圆括号 |
+| `drama` | 像给配音演员说戏，一整句中英都行；句中可插方括号；成对标签 `<whisper>` 等 |
+| `eleven` | v3/v4 才读标签；只描述声音不描述动作；省略号=停顿；全大写=加重；禁 SSML（用 `{{#标签}}` 分两套写法） |
+| `mini` | 只能写 7 个枚举词（中文也行）；2.6+ 才有语气声 `(laughs)`；停顿写 `<#0.5#>` |
+| `mimo` | 中文一个词，写成句首圆括号；句中可插 `[轻笑]` |
+| `doubao` | 写成一句「语音指令」，**50 字以内**；原文不加任何标签，用标点演 |
+
+另外 `prompt-rule-defaults.js` 一共 **37 个提示词块 / 102KB**，不止这 8 段——v1 只提了「提示词模板」，
+没意识到它是一个**可编辑的分块系统**（见 D10 的 `promptPlan`）。
+
+### 8.2 情绪词表（`parameters.js` 第 178–198 行）
+
+| 常量 | 条数 | 用途 |
+|---|---|---|
+| `FISH_S1_EMOTIONS` | 49 | Fish S1 固定情绪 |
+| `FISH_S1_TONES` | 5 | S1 语气 |
+| `FISH_S1_SOUNDS` | 12 | S1 声音/停顿 |
+| `FISH_S2_TONES` | 6 | S2/S3 语气 |
+| `FISH_S2_SOUNDS` | 12 | S2/S3 声音 |
+| `FISH_DRAMA_PAIRS` | 7 | drama-3 成对标签 |
+| `FISH_DRAMA_SOUNDS` | 6 | drama-3 方括号 |
+| `MINI_SOUNDS` | 19 | MiniMax 语气声 |
+| `ELEVEN_TAGS` | 15 | ElevenLabs v3/v4 标签 |
+| `MIMO_STYLES` | 27 | MiMo 中文情绪 |
+| `MIMO_SOUNDS` | 28 | MiMo 中文细节 |
+| `MIMO_VOICES` | 9 | MiMo 内置音色 |
+| `MINI_EMOTION_WORDS` | 8 组 | 中文→MiniMax 枚举映射（每组 4–16 个同义词） |
+| `miniLanguages` | 41 | MiniMax 语言枚举 |
+
+### 8.3 20 套自定义接口模板（`custom-voice.js: CUSTOM_TEMPLATES`）
+
+GPT-SoVITS(api_v2) / GPT-SoVITS(旧 api.py) / GSVI / OpenAI 格式 / Fish Speech 本地 / Fish 上传参考音频 /
+CosyVoice / CosyVoice 预置音色 / cosyvoice-api / IndexTTS / IndexTTS-vLLM / ChatTTS-ui / Kokoro-FastAPI /
+openai-edge-tts / XTTS / AllTalk / vits-simple-api / Style-Bert-VITS2 / Chatterbox / Gradio 通用。
+
+### 8.4 自带音效包
+
+- `sounds/pack.json`：445 条（273 sfx + 172 ambience，其中 123 bed / 49 dot），141 个不同名字，每名字 3–6 个版本
+- `sounds/*.mp3`：32MB，389 个文件
+- 带 `credits` 字段（来源署名）—— **复刻时要自己解决音源授权**
+
+---
+
+## 9. 小手机独有的细节（v1 才有，别丢）
+
+> v1 清单是按「读代码想到什么记什么」写的，v2 换了核对方法反而丢了这些具体参数。
+> 这里把它们捞回来，写在对应功能旁边。**做那一条的时候照这里来，不要只看 §7 那一行。**
+
+### 9.1 A1 Fish Audio 的完整参数与坑
+
+- 模型：`s3-pro` / `s3-pro-free` / `s2.1-pro` / `s2.1-pro-free` / `s2-pro` / `s1` / `drama-3`
+- 参数组：
+  - **常用**：语速 0.5–2、音量 dB、统一响度、表现变化 temperature、top_p
+  - **音频输出**：mp3/wav/pcm/opus、采样率 8k–48k、MP3 码率、Opus 码率
+  - **更多生成**：延迟模式 normal·balanced·low、**分段长度、最小分段、每段上限**、重复惩罚、**提前结束阈值**、数字规范、沿用前段上下文、**功能标记**
+  - **发音词典**：平台词典 refs 或行内词典，二选一
+  - **参考音频**：**最多 10 条**音频 + 原文，替代音色 ID
+- 〔坑〕`drama-3` 只在 Fish 自己的 `/v1/tts` 上，**网页不能直调**，必须借酒馆 `enableCorsProxy` 或用户自己的中转
+- 〔坑〕Fish 有**两种计费通道**：网页订阅积分（走它自己的 MCP 工具）和 API Key。同一句走哪个通道是**缓存 key 的一部分**，不能混（= §7-A2）
+
+**现在 `fish.ts` 的参数覆盖到哪**：`speed / volume / normalizeLoudness / temperature / topP / format / sampleRate / mp3Bitrate / latency / normalize / conditionOnPrevious / repetitionPenalty`（见 `DEFAULT_FISH_PARAMS`）。
+**缺**：分段长度、最小分段、每段上限、提前结束阈值、功能标记、参考音频（最多 10 条）、发音词典、计费通道。
+
+### 9.2 A2 MiniMax 的完整参数与坑
+
+- 模型：`speech-2.8-hd/turbo`、`2.6-hd/turbo`、`02-hd/turbo`、`01-hd/turbo`
+- 参数：语速/音量/音高、**情绪枚举**（happy·sad·angry·fearful·disgusted·surprised·calm，2.6 起有 fluent·whisper，可「跟随台词」）、
+  音频格式 7 种、采样率、码率、声道、恒定码率、**声音效果**（低沉明亮/强劲柔和/浑厚清脆 + 空旷回声/礼堂回声/电话音效/机器人）、
+  语言增强 40 种、数字规范、LaTeX 朗读、自定义读音、**流式 + 字幕**（按句/按词/按词流式）、**混合音色**（最多 4 个音色配权重）
+- 〔坑〕`voice_modify`、`timbre_weights` 与 `voice_id` **互斥**
+- 〔坑〕`whisper` / `fluent` 只有 2.6 系列认，发给 2.8 会报参数不合法（已按模型降级成 `calm`，见 §13）
+
+### 9.3 A3 ElevenLabs 的完整参数与坑
+
+- 模型：`eleven_v4` / `v4_turbo` / `v3` / `multilingual_v2` / `flash_v2_5` / `flash_v2` / `turbo_v2_5` / `turbo_v2` / `v3_conversational`
+- 参数：稳定性、语速、相似度、风格强度、增强原声特征、28 种输出格式、语言代码（ISO 639-1）、文字规范化、日语读法、随机种子、
+  **前文/后文/前段请求 ID/后段请求 ID**（连续合成）、平台词典、保留生成记录、延迟优化、即时克隆版本
+- 〔坑〕**字段自愈**：400「Providing X is not supported with model M」→ 去掉该字段重发一次，并记住这个模型以后不再发
+- 〔坑〕**`eleven_v3` 稳定性只接受 0 / 0.5 / 1**，其他值取最近档
+- 〔坑〕有实时对话的 WebSocket 通道（`eleven-dialogue-ws`），代码里单独一条路径
+
+### 9.4 A4 小米 MiMo
+
+- 形态：OpenAI 风格 `/chat/completions`，返回 base64 WAV 24k 单声道
+- 三个模型对应三种「音色」语义：
+  - 预置音色（8 个内置 + default）
+  - **音色设计**（音色栏变成一段文字描述）
+  - **声音克隆**（上传样本 ≤10MB，填名字）
+- 参数：`style`（风格说明，**每句都带**）
+- 〔坑〕**音色名正好命中克隆样本名时，自动切到克隆模型**
+
+### 9.5 A5 豆包语音（火山引擎）
+
+- 模型：`seed-tts-2.0` / `1.0` / `1.0-concurr` / `seed-icl-2.0` / `1.0` / `1.0-concurr`
+- 参数：mp3/PCM（自动封 WAV）、采样率、语速 -50~100、音量、音调、
+  **语音指令**（给配音演员说戏的**一整句，≤50 字**，情绪附在里面）、复刻 2.0 的标准/表现力增强、自己的音色库（名字 + 音色 ID）
+- 〔坑〕**必须过转发**（服务器不让网页直连），默认走 `/proxy/https://openspeech.bytedance.com/...`；酒馆没开 `enableCorsProxy` 就得自建中转
+- 〔坑〕**旧版控制台要 App ID + Access Token，新版只要 API Key**
+- 〔坑〕错误信息里要把密钥打码（`***`）
+
+### 9.6 A6 自定义接口的模板占位符（12 个）
+
+`{{text}}` `{{lang}}` `{{emotion}}` `{{voice}}` `{{ref_text}}` `{{ref_lang}}` `{{ref_audio}}` `{{ref_audio_base64}}` `{{key}}` `{{id}}` `{{model}}`
+
+（第 12 个是 `{{id}}` 用在 `Idempotency-Key` 上。）
+
+- 支持 JSON / 表单 / multipart、Gradio（排队号轮询）、JSON 里取链接或 base64、无文件头的裸 PCM（要填采样率）、语言映射、音色列表地址+路径
+- **换模型**：每个角色是单独训练的模型时（GPT-SoVITS 的 .ckpt/.pth），音色变了先打一组切换地址
+- 〔坑〕表单过不了酒馆转发，必须服务自己开 CORS
+- 〔坑〕`Idempotency-Key: {{id}}` 能让「同一句重发」不重复扣费
+
+### 9.7 B3 手动指定密钥
+
+「用这个」→ 立刻切过去并排到第一位（持久化）。现在只能在密钥池里点选切换，「排到第一位」没做（= §7-B11）。
+
+### 9.8 C1 账本的 16 种文字用途（voice 用不到，留档）
+
+小手机的账本分两类东西，**别混**：
+
+- **账本（用量统计）**：文字模型按用途分 **16 类**（聊天/朋友圈/论坛/查手机/电话/记忆/剧情/手账/助手/配图/绘本/挑音色/衣柜/生成器/音效/其他，各记调用数 + 输入 token + 输出 token）、
+  **语音（引擎 × 句数 × 字数）**、图片（引擎 × 张数）、Anlas、嵌入、音效、写歌。一天一台设备一份文档，保留 800 天。
+- **钱包（虚拟货币）**：手机 App 里的红包/礼物/商城，和 API 额度无关。**复刻 TTS 时可以不做。**
+
+voice 只记语音那一路，16 种文字用途不归它管。但「按用途分类」这一维 voice 也缺（比如留声 / 正文配音 / 试听各记一档）。
+
+### 9.9 D 文本侧：v1 的台词格式原文
+
+- 默认格式：`“{译文}”<tts>{角色}|{情绪}|{文本}</tts>`（短标签 `<i-tts>`）
+- 格式必须含且仅含 `{译文}{角色}{情绪}{文本}` 各一次，字段之间必须有固定分隔文字（编译期校验）
+- **自由正文模式**：`<tts>{角色}|{情绪}|{文本}</tts>` 单独成段，正文原样不动（给美化卡用）
+- **旧格式兼容**：`<tts role="…" emotion="…">` 仍能解析
+- 解析结果：`{role, emotion, text, translation, start, end}`；坏标签（少一半、引号错位）自动修复；`dialogueProblems` 给出「哪一句不对」
+- 提示词一套要单独维护的（每套都要能按预设编辑）：
+  `DEFAULT_PROMPT`（正文配音规则）、`FREE_PROMPT`、`FREE_CONTRACT_PROMPT`、
+  `CONTRACT_PROMPT`（对白输出硬性规则，含「心里核对不写出」）、`KEEP_REPLY`（不改变预设要求的思考过程/状态栏/选项）、
+  `EFFECTS_PROMPT`（心声与电话）、`READING_PROMPT`、`soundRule`（音效/BGM）
+
+**三种配音方式**（v1 D7，v2 只写成 J3 的一行）：
+
+| 方式 | 说明 |
+|---|---|
+| 正文里顺手写（默认） | 一次请求，正文里直接带 `<tts>` |
+| 回复后单独配音 | 正文请求不带规则，回复完再请求一次把台词配上；**可和配图/音效/BGM 合并成一次请求** |
+| 手动给楼层配音 | 完全不自动，用户点「整楼生成语音」 |
+
+**正文怎么读**（影响所有「要模型看正文」的功能，v1 D10）：跟着酒馆 / 照正文原样（用保存的聊天补全提示词）/ 只读最近 N 条 / 不读。
+
+### 9.10 D4 各引擎情绪写法（v1 原文，和 §8.1 互为详略）
+
+- MiniMax：情绪字段填枚举或中文，插件自动对应
+- Fish S2/S2.1：方括号英文，句首主情绪可带强度/短语，句中插语气与声音标签，`[break]` 停顿，一句不超 3 个
+- Fish S1：圆括号固定标签
+- Fish Drama 3：像给演员说戏的整句（中英都行），句中可插方括号，成对标签 `<whisper>` 等
+- MiMo：中文一个词，写成句首圆括号 `(开心)`，句中可插 `[轻笑]`
+- ElevenLabs v3/v4：方括号英文只描述声音，省略号=停顿，全大写=加重，不支持 SSML
+- 豆包 2.0：情绪并进「语音指令」整句，原文里不放标签
+
+### 9.11 D5 台词语言
+
+全局默认语言 + 每个角色单独语言；语言框可**手打任意语言**（粤语/上海话），打过的进「自定义」列表；
+**ElevenLabs 只认代码**（ja / yue）。
+
+### 9.12 D6 只给在场角色发规则
+
+当前卡（群聊=全员）+ 最近 8 条里说过话的 + 最近 3 条里被提到的；一个都对不上才全发。同一套规则的角色合并写一次。
+**未登记角色只写规则不写名字**（`state.js: modelRules` 的 `nameless` 分支）——否则模型会把已登记但没出场的角色当成演员。
+
+### 9.13 E2 音色来源（每家不同）
+
+| 引擎 | 音色从哪来 |
+|---|---|
+| Fish | 音色 ID（可手填，可从列表选），或**参考音频**（最多 10 条） |
+| MiniMax | 音色 ID / **混合音色**（4 个 ID + 权重） |
+| ElevenLabs | 音色 ID（列表来自账号 + 音色库） |
+| MiMo | 8 个内置 / 音色描述文字 / 克隆样本名 |
+| 豆包 | 控制台音色 ID（本地保存常用列表，**不代查账号**） |
+| 自定义 | 自己维护的音色表（名字 + 音色 ID / 参考音频 + 参考文本 + 模型 1/2） |
+
+### 9.14 F5 超长自动切分的具体切法
+
+引擎说「太长」时，从中间按 **句末 → 逗号 → 空格** 的顺序找切点切两半重发。**413（请求太大）不切。**
+现在 voice 只在 20000 字直接拒绝，不自动切（= §7-A14）。
+
+### 9.15 F12 长文本限制
+
+对外接口单次 **20000 字**、最多同时等 **16 个任务**、超时与中止（`AbortSignal` 贯穿到底）。
+
+### 9.16 I5 取消语义（完整版）
+
+- 抛 `AbortError`
+- 相同请求合并：一个调用方取消**不影响其他等待者**
+- 取消**不保证不计费**——服务端已经算了的追不回，**缓存是唯一的省钱手段**
+
+### 9.17 J3 情绪说明卡
+
+每家引擎卡片里有「情绪与语气标签」的写法说明 + **完整标签表**。
+**这是用户能写对情绪的唯一途径**（= §7-K22）。UI 上应该跟着引擎的折叠块走，和发音词典同级。
+
+### 9.18 H 存储：三条 v1 独有的
+
+- **H2 保存到酒馆**：可选把设置/记录存进酒馆（`extensionSettings` 或聊天 `chat_metadata`），换设备可续
+- **H3 备份可选加密**（默认不带密钥）
+- **H4 存储预算**：按浏览器配额分配缓存份额，超了淘汰
+- **H5 音频不落盘为文件**：缓存是 IndexedDB 里的 Blob
+
+---
+
+## 10. 需求对照表（用户逐轮口述）
+
+用户每一轮口述的每一条要求，以及它落在本文哪一节、**做完了没有**。接手的人核对用。
+（`✅` 已做完 · `◐` 做了一半 · `☐` 没做）
+
+### 10.1 第一轮
+
+| 要求 | 落在 | 状态 |
+|---|---|---|
+| 主要在手机上用；手机端全屏；当时面板半截在屏幕外 | §6.1 | ✅ v0.2.3 修（量宿主 + `--vv-vh` + `data-layout`） |
+| 长期常用的做得方便，短期的折叠（例如填 API） | §6.2 | ◐ 引擎参数分组能折；角色卡还不能折，API 仍露在引擎卡上 |
+| 输入框、下拉框、弹窗等用扩展内部自绘的控件，风格和相册一致 | §6.3 | ◐ 输入 / 开关 / 滑块 / 弹层自绘；**下拉还是原生 `<select>`** |
+| 引擎按各引擎折叠；不算高频；目前只做 Fish，其他渠道留接口 | §6.5 | ◐ 分组能折，但**默认展开第一组**；**MiniMax 露在界面上** |
+| 每个角色默认折叠（后期会很多） | §6.6.1 | ☐ 全部展开 |
+| 试听台词是低频，收起来；默认全局试听；提供多语种默认试听；每个角色可自定义；试听可带情绪 | §6.6.2、§6.6.4、§6.11 | ◐ 只有一个写死的全局输入框（不落盘），情绪写死 |
+| 音色库没做，记为待做 | §6.7.2、§6.15 | ☐ |
+| 主题色、圆角、密度没意义，删掉；保留其余现有设置；提供导入新界面的接口 | §6.11 | ☐ 四样都还在，导入主题包没做 |
+| 默认语言用胶囊标签方便一键挑选 | §6.11 | ☐ 裸输入框 |
+| 自定义 CSS 删掉，只保留导入文件（css / js）的接口 | §6.11 | ☐ 自定义 CSS 输入框还在 |
+| 角色缺语速、音量、别名 | §6.6.2 | ◐ 音量有；**语速、别名没有** |
+| 每个渠道默认只有官方，其他自定义渠道统一放到「自定义渠道」 | §6.5 | ☐ 没有分组概念 |
+| 发音词典、参考音频、音效库、提示词编辑、音频收藏都还没做 | §6.15 | ☐ 仍未做 |
+| 交互学 iOS 和原小手机：长按、滑动、下拉菜单、侧边栏等；不要原小手机的视觉风格 | §6.13 | ☐ 六个手法一个没做 |
+
+### 10.2 第二轮
+
+| 要求 | 落在 | 状态 |
+|---|---|---|
+| 点击「语音」召不出界面（手机和电脑都是） | §6.1（v0.2.3 已修） | ✅ |
+| 配音页：点角色出风格一致的弹窗，或进入该角色全屏；左右切换和下拉框切换 | §6.6.2、§6.6.1 | ☐ 现在是整页平铺的展开卡，没有弹窗 / 全屏 / 左右切换 / 跳转下拉 |
+| 字段顺序：名字、别名、台词语言、作用域（低频，小胶囊点一下改）、引擎下拉、模型、声音、语速、音量、自定义试听台词（勾选后出输入框，可写情绪）、底部试听和保存 | §6.6.2 | ◐ 只有 名字 / 引擎 / 模型 / 声音 / 台词语言 / 音量；其余六项没有 |
+| 声音允许从渠道搜或从音色库挑，挑的时候能顺手收藏 | §6.6.2 | ◐ 能从渠道搜；音色库和收藏都没有 |
+| 同名角色在不同档不能重合，多做防呆 | §6.6.3 | ☐ 现在靠「重名直接不让加」绕过 |
+| 音色页：一个搜索列出全部，可快捷试听、收藏、绑定到某角色 | §6.7.1 | ☐ 占位页 |
+| 音色库：可试听、绑定；可自己取名、写备注、打标签（性别、年龄段等）；可分配语种 | §6.7.2 | ☐ |
+| 参考音频、发音词典分别该归谁 | §6.7.4、§6.5 | ✅ 归属已定（文档层面）；功能未做 |
+| 音效单独一页：导入、分组、支持让 ElevenLabs 做缺失的音效 | §6.9 | ☐ 占位页 |
+| 区分氛围音和音效；底子、点缀、轻重照原小手机 | §6.9 | ☐ 分类已定义，功能未做 |
+| 音效支持名字、备注、不同版本随机、分组 | §6.9 | ☐ |
+| 可能上千个音效，性能要学好原小手机 | §6.14 | ☐ |
+| 音频：收藏 + 历史，注意优化，提供导出 | §6.10、§6.14 | ◐ 历史 + 单条下载有；收藏、批量导出、长列表优化没有 |
+| 用量单独拎出来 | §6.12 | ✅ 顶栏「用量」弹层 |
+| 整体界面是否保留 tab 页 | §6.4 | ✅ 去掉常驻 tab 条，改相册式切换卡 |
+
+### 10.3 第三轮
+
+| 要求 | 落在 | 状态 |
+|---|---|---|
+| 语言胶囊是为了方便，但也允许手动输入 | §6.11 | ☐ |
+| 发音词典和渠道有关吗（原版放在渠道下） | §6.5 | ✅ 已查证并写清（跟着引擎折叠块走） |
+| 导航希望和相册一致，把顶部标题做成可点击切换 | §6.4 | ✅ |
+| 只有一种记录；角色档默认，聊天范围更窄，全局范围更广，这是针对界面显示说的 | §6.6.3 | ☐ 数据模型还没改 |
+| 同名时：角色卡里单独设的 user 优先于全局；聊天和角色卡同名时以聊天为准 | §6.6.3 | ☐ |
+| 音色库默认按语种分组筛选 | §6.7.2 | ☐ |
+| 音色可绑定特定的人、只允许此人使用；绑定的音色不进入随机库（为后期 AI 随机挑音色准备） | §6.7.3、§6.15 | ☐ |
+
+### 10.4 第四轮
+
+| 要求 | 落在 | 状态 |
+|---|---|---|
+| 页面顺序按逻辑排；去掉设置页 | §6.4 | ✅ 配音 / 音色 / 音效 / 音频 / 引擎，设置改成弹层 |
+| 顶栏：左边小图标点击切换页面，旁边是当前页大标题；最右侧图标从右到左是关闭、日夜、设置、用量 | §6.4 | ✅ |
+| 记住当前页面，下次打开还在那一页 | §6.4 | ✅ `localStorage` 的 `st-voice:ui:v1` |
+| 配音页每个人的台词语言也用胶囊，同时允许手动输入 | §6.6.2 | ◐ 能手动输入，但没有胶囊 |
+| 翻译指的是文字翻译：输入「我爱你」→ 机翻成 `I love you` → 语音引擎按英文读 | §6.6.4 | ☐ |
+| MiniMax 暂时不在界面露出 | §6.5 | ☐ 现在还露着 |
+
+---
+
+## 11. 分批计划与进度
+
+### 11.1 第 1 批 · 能出声 ✅ 已完成（2026-12-12）
+
+`A1/A4/A5/A12/A13 + B1/B2/B3 + C1 + D1/D2/D5 + E1/E4 + F1/F2/F3/F7 + I1/I2/I3/I4`
+→ Fish + MiniMax 两家引擎 + 缓存 + 账本 + 对外接口。**相册留声已切到 voice（v0.15.54），能出声。**
+
+**核对后更正**：这一批里实际没做的是 `D1/D2/D5`（台词解析，留声用不到）、`A12/A13` 只做了常用的一半、`I1/I4` 没做。
+`B3` 的做法和清单写的不同（被拒密钥 10 分钟过期，而不是整个页面生命周期），见 §13。
+
+### 11.2 第 2 批 · 正文配音 ☐ 未开始
+
+`D3/D4/D6/D7/D8/D9/D10/D14/D15/D16 + J3 + J8 + K4/K5`
+→ 正文里出声波、点一下念、情绪按各家写法正确。**这一步是小手机最值钱的部分。**
+
+（`D14/D15` 的「单句合成」那半已经在第 1 批顺手做掉了，剩正文标注与胶囊选择。）
+
+### 11.3 第 3 批 · 多引擎与钱包 ☐ 未开始
+
+`A2/A3/A6/A7/A9/A10/A11 + B4–B10 + E5–E15 + K6/K7/K9/K10/K11`
+→ 其余 5 家 + 多密钥 + 余额 + 自动挑音色 + 克隆 + 试听 + 自定义接口模板库。
+
+（`A3` 已做、`B2/B3/B9` 已做一半、`E4/E6/E10` 已做——第 3 批里这些可以跳过。）
+
+### 11.4 第 4 批 · 音效 ☐ 未开始
+
+`G1–G11 + J4/J5 + K1/K2` → 音效库 + 氛围音 + 缺失生成 + 与朗读同步。G12（lab 合成）单独排期。
+
+### 11.5 第 5 批 · 把界面拉回准则 ◐ 进行中
+
+`§6.1 手机全屏`（**已做**）、`§6.3 控件自绘`、`§6.4 导航`（**已做**）、`§6.6 配音页`、`§6.7 音色页`、
+`§6.5 引擎页分组`、`§6.10 音频页`、`§6.12 用量`（**已做**）、`§6.11 设置弹层`、`§6.13 手势`、`§6.14 长列表性能`
+
+→ 导航和用量已经落地；**剩下的按这个顺序补**：
+音色库 → 作用域 → 角色字段 → 试听体系 → 自定义渠道 → 设置弹层瘦身。
+
+### 11.6 建议的下一批（我的判断，2026-12-12）
+
+先做**不依赖数据模型、改起来又最扎眼的三件**，一两天能看到明显变化：
+
+1. **引擎页拉回准则 §6.5**：按引擎折叠 + 默认全收起 + 隐藏 MiniMax + 官方/自定义分组。只动 `Engines.vue` 一个文件。
+2. **设置弹层瘦身 §6.11**：删四样、加语言胶囊。要一起改 `settings.ts` / `theme.ts` / `main.css`。
+3. **底部选择器 §6.3**：写一个 `SheetSelect.vue` 替掉所有原生 `<select>`。
+
+再往后才是**作用域 §6.6.3**——它是唯一会改数据模型的一块，动之前先把 §12 的待确认项定下来。
+
+### 11.7 对接：和现有代码的关系
+
+| 现在有的 | 状态 | 接 voice 后怎么处理 |
+|---|---|---|
+| `ST-BaiBai-Album/core/tts.ts`（82 行） | ✅ 已改 | 变成后端适配层：优先 `window.STVoice`，找不到退回 `window.stIphonie`（v0.15.54） |
+| `ST-BaiBai-Album/state/voicePlayer.ts`（305 行） | **保留** | 拿到 blob 之后怎么播已经解决了 |
+| `ST-BaiBai-Album/core/voiceEffect.ts`（142 行） | **保留** | 电话/心声音频链（比小手机的简单，但够用） |
+| `ST-BaiBai-Album/state/voice.ts`（214 行） | 保留 | 留声作品数据，加 `engine`/`voice`/`model` 字段 |
+| 缓存、账本、密钥池、多引擎、音效库、正文配音 | — | 全部在 voice 里做 |
+
+**一句话**：相册留声已经解决了「拿到 blob 之后怎么播」，voice 解决的是「怎么把字变成 blob」。
+
+---
+
+## 12. 待确认 / 已定的决定
+
+### 12.1 还没定的（别自己拍）
+
+| # | 问题 | 我的建议 |
+|---|---|---|
+| 1 | 作用域胶囊点开后怎么改归属（§6.6.3） | 「只在这份聊天里改」= 建聊天档副本，原条保留 |
+| 2 | 试听台词的文字翻译用哪个模型（§6.6.4） | 走当前聊天的模型，不另接翻译接口 |
+| 3 | 配音页「改一个字段立刻生效」还是「底部保存」（§6.6.2） | 保留「立刻生效」，把准则里那句「试听 / 保存」改成「试听」——**但这条要问用户** |
+
+### 12.2 已经定死的（不用再讨论）
+
+| 决定 | 时间 | 说明 |
+|---|---|---|
+| 单开一个脚本，不并进相册 | 2026-12-11 | 见 §2.1 |
+| 名字只叫 voice，不带产品前缀 | 2026-12-12 | 见 §2.3 |
+| 导航照相册做成相册式切换卡，不做常驻 tab 条 | 2026-12-12 | 见 §6.4 |
+| 设置和用量是弹层，不是页面 | 2026-12-12 | 见 §6.4 |
+| 五页顺序：配音 / 音色 / 音效 / 音频 / 引擎 | 2026-12-12 | 见 §6.4 |
+| 手机端全屏、量宿主 `visualViewport`、用 `data-layout` 不用媒体查询 | 2026-12-12 | 见 §6.1 |
+| 发音词典跟着引擎折叠块走 | 2026-12-12 | 见 §6.5 |
+| 参考音频是「音色」的属性，不是人物的属性 | 2026-12-12 | 见 §6.7.4 |
+| 作用域只有一种记录（角色绑定），`scope` 是它的属性 | 2026-12-12 | 见 §6.6.3 |
+| 同名优先级：聊天 > 角色 > 全局 | 2026-12-12 | 见 §6.6.3 |
+| 被拒密钥 10 分钟过期（**有意偏离小手机**） | 2026-12-12 | 见 §13 |
+| 界面上只露 Fish，MiniMax 只留代码 | 2026-12-12 | 见 §6.5（**代码还没照做**） |
+
+---
+
+## 13. 已经踩过的坑（别再踩）
+
+### 13.1 voice 自己踩过的
+
+| 坑 | 后果 | 现在的做法 |
+|---|---|---|
+| 构建占位符写成裸标识符 `typeof __X__` | 替换后变成 `typeof 0.1.0`，整份 bundle 语法错误 | 占位符放在字符串里、用正则判断格式（`core/build.ts`） |
+| 引擎参数平铺在连接配置里 | 缓存签名要逐个字段枚举，漏一个就会「改了参数还听到旧声音」 | 统一放 `params`，签名取整块 |
+| 同一句话连点两次 | 两次都排队、都计费 | `queue` 的 inflight 索引覆盖「排队中 + 运行中」 |
+| 被拒的密钥永久拉黑 | 一次 429 之后这把密钥整个会话都不再用，用户手动加回来的也一直被跳过 | **有意偏离清单**：被拒状态 10 分钟过期，且 `useKey()` 会主动解除该密钥的被拒状态 |
+| 面板容器 `pointer-events: none` | 面板和遮罩点不动 | 遮罩 / 面板 / toast 显式 `pointer-events: auto` |
+| 酒馆的全局样式渗进面板 | 字体、行高被宿主改掉 | `.vv-root { all: initial }` 后再设自己的 |
+| MiniMax 把错误藏在 200 里 | `base_resp.status_code = 1004` 时不换密钥，整池只有第一把在挨骂 | `decode()` 把它包成 `HttpError(401/402/429)`，密钥轮换照常生效 |
+| MiniMax 的 `whisper` / `fluent` 只有 2.6 系列认 | 发给 2.8 会报参数不合法 | `gateEmotion()` 里按模型降级成 `calm` |
+| 量 iframe 而不是量宿主 | 手机上面板塌成一条缝，「点了召不出界面」 | v0.2.3：`--vv-vh` 取 `hostWindow.visualViewport`，给 640px 下限 |
+| 用 CSS 媒体查询判断「是不是手机」 | 媒体查询量的也是 iframe，桌面端 iframe 一窄就套手机规则 | 由宿主宽度算 `data-layout` 属性 |
+| 新引擎注册后老用户看到空 params | 校验直接报「语速要在 0.5–2 之间」，得手动动一下控件才能用 | `registerConnectionFactory` 标 `stale`，下次 `getSettings()` 重新归一 |
+| 亮色主题从未生效 / 音频库列表被裁 | 见 v0.2.1 修的三处 | `theme.ts` + `main.css` 令牌 |
+| 文档和代码脱节 | 导航做完了文档还写「没动手」，接手的人会白做一遍 | **本文档每改一次代码就更新**（见文件头） |
+
+### 13.2 复刻时一定会撞的（小手机的经验）
+
+1. **缓存 key 的边界**：必须包含 引擎/模型/音色/情绪/格式/计费通道/参考音频，必须**排除**中转地址和密钥。小手机在 `cache.js: requestHash` 里专门处理了 Fish 的这几种情况。
+2. **情绪是缓存 key 的一部分**，所以「电话/心声」必须**先从情绪里取词再进 key**（`voice-fx.js: speakable`），否则同一句会重复计费。
+3. **iOS 自动播放**：点击事件里同步 `resume()`，合成回来再 `start()`。晚一步就静音。
+4. **CORS**：ElevenLabs / MiniMax / Fish 直连可以；**豆包必须过转发**；自定义接口的 multipart 过不了酒馆转发。
+5. **错误藏在 200 里**：MiniMax（`base_resp.status_code`）、Fish（返回 JSON 而非音频）。
+6. **字段自愈**：ElevenLabs 400 要「去字段重发 + 记住」。同一家不同模型支持的字段也不一样。
+7. **同名角色**：真实存在，不能假设名字唯一。
+8. **标签污染**：配音标签会进总结/记忆插件的输入，要提供排除说明（`i-tts` / `i-img` / `iphonie`）。
+9. **规则只发给在场角色**：否则模型会把已登记但没出场的角色当成演员（大世界卡开新聊天时最明显）。
+10. **未登记角色只写规则不写名字**：同上，`state.js: modelRules` 里 `nameless` 分支。
+11. **密钥在前端 = 公开**：小手机就是直连（密钥只存本地）。要做「内置后端」才有机会把密钥收在服务端。
+12. **计费不可撤销**：取消请求不代表服务端不计费；缓存是唯一的省钱手段。
+
+---
+
+## 14. 怎么加东西
+
+### 14.1 加一家引擎
+
+1. 新建 `src/engines/xxx.ts`，实现 `EngineDef`：
+   - `groups`：参数控件声明（界面自动生成，不用写 UI）
+   - `build()` / `decode()` 必须；`voices()` / `balance()` / `validate()` / `decorate()` 按需
+   - 有控件管不到的连接字段（中转之类），写 `defaults: () => ({ relay: '' })`
+2. 在 `src/engines/index.ts` 里 `registerEngine(xxxEngine)`
+3. 完了。引擎页会出现新卡片，默认配置自动进设置，密钥池 / 缓存 / 账本 / 并发全部自动生效。
+
+> 按准则 §6.5，新引擎**先只注册、界面不露出**（`Engines.vue` 里加白名单），等用户点名再做 UI。
+
+### 14.2 加一个页面
+
+1. `src/state/app.ts` 的 `PageId` 加一项（旧页签名要在 `normalizePage()` 里给个映射，别让 `open({ tab })` 失效）
+2. `src/ui/pages.ts` 的 `PAGES` 加一行（顺序就是切换卡里的顺序；没做完的加 `soon: true`）
+3. `src/ui/App.vue` 的 `VIEWS` 加一行映射
+4. `src/ui/` 下新建组件
+
+设置和用量**不是**页面，是顶栏右侧图标打开的弹层（`app.sheet`），别往 `PAGES` 里塞。
+
+### 14.3 加一种表单控件
+
+`src/engines/types.ts` 的 `FieldType` 加类型，`src/ui/Field.vue` 加一个分支。所有引擎和设置页同时受益。
+（准则 §6.3 要求下拉走底部选择器——做这个的时候顺便把 `<select>` 分支换掉。）
+
+### 14.4 加一个对外方法
+
+只在 `src/api.ts` 的 `VoiceApi` 里加。内部模块随时可以重排，这个对象的方法只增不改名。
+加完在 §3.4 的表格里补一行。
+
+### 14.5 让用户能自定义外观
+
+不要在组件里写死颜色，一律用 `--vv-*` 变量；新变量加在 `styles/main.css` 的 `.vv-root`，并在 `[data-mode='light']` 里给亮色值。
+**注意（v0.2.2 起改了）**：设置页的 `customCss` 输入框要删掉，改成**导入主题文件**（css / 可选 js）。
+不提供在线编辑，只提供文件导入；导入的内容仍然注入在所有样式之后，可以覆盖任何 `.vv-*`。
+
+### 14.6 改数据模型（只碰过两次：加字段、加作用域）
+
+1. 先改 `src/core/settings.ts` 的类型 + `normalize()`（**归一必须宽容**：缺字段补默认，多余字段保留）
+2. 再改 `findRole()` / `cacheKeyOf()` 里跟它相关的部分
+3. 最后改界面
+4. 改了 `RoleRoute` 就在 §4 的数据示例里同步
+
+---
+
+## 15. 测试与验证
+
+### 15.1 本地跑生产路径（不需要酒馆）
+
+```
+dev/loader-test.html
+```
+
+真加载器 + 假酒馆。三个开关：
+
+| 参数 | 作用 |
+|---|---|
+| `?frame=zero` | 模拟 0×0 的脚本 iframe（专门验证「面板塌成一条缝」那个 bug） |
+| `?local=1` | 跑本地构建（`dist/`），不走 GitHub |
+| 无参数 | 走远程（等同真实安装） |
+
+另外：`npx vite` 起 dev server，配一个带 `window.SillyTavern.getContext()` 桩的页面加载 `dist/st-voice.js`。
+
+### 15.2 每次改完必做
+
+```bash
+npm run typecheck     # vue-tsc --noEmit，必须 0 error
+npm run build         # 必须成功，看 dist/version.json 的 buildHash 变了
+```
+
+### 15.3 改界面必做
+
+1. **手机（430×900）和桌面（1280×880）各截一次图，浅色深色各一次**（4 张）
+2. 手机尺寸下**必须**验：面板铺满、没有圆角、没有遮罩、顶栏四个图标都点得到
+3. 桌面尺寸下**必须**验：居中浮窗、圆角、遮罩、Esc 逐层关闭（弹层 → 切换卡 → 面板）
+4. 切页后再打开面板，应该还停在刚才那一页（`st-voice:ui:v1`）
+
+### 15.4 改引擎必做
+
+1. 空密钥 → `voiceStatus` 应该说人话（不是崩）
+2. 错密钥 → 401 换下一把，被拒的 10 分钟内不再试
+3. 同一句连点两次 → 只发一次请求（看 Network）
+4. 缓存命中 → 不发请求、不记账（看用量弹层数字不变）
+5. 中转打开 / 关闭 → 命中同一份缓存（缓存 key 不含中转）
+
+### 15.5 手机上开不了控制台时
+
+`window.STVoice.diag()` 里带视口三件套（self / frameElement / parent），能判断到底是 iframe 本身矮还是面板算错。
+把它复制出来发给用户。
+
+---
+
+## 16. 改之前先做
+
+1. 读一遍 §13 的坑
+2. 动到 §6.6.3 的数据模型之前，先看 §12.1 有没有相关的待确认项
+3. 用 `dev/loader-test.html?frame=zero&local=1` 跑一遍生产路径
+4. 手机（430×900）和桌面（1280×880）各截一次图，浅色深色各一次
+5. **改完回来更新本文**：`☐` → `☑`，改过的「现状」块重写，新坑进 §13，新决定进 §12.2
+
+---
+
+_最后核对：2026-12-12，对照代码逐条核过。此后每次改代码都要顺手改这里。_

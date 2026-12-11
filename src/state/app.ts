@@ -9,7 +9,7 @@ import { hostWindow } from '@/core/env';
  * 界面状态：**只有界面关心的东西**放这里。
  * 真正的数据（设置 / 缓存 / 账本）在 core 里，这里只放"打开了吗、哪一页、在忙什么"。
  *
- * 导航是相册式（见 docs/DESIGN-RULES.md §4）：
+ * 导航是相册式（见 WORK.md §6.4）：
  * - 切换卡里的页面：配音 / 音色 / 音效 / 音频 / 引擎；
  * - 设置和用量是顶栏右侧图标打开的弹层（app.sheet），不占页面。
  */
@@ -56,7 +56,7 @@ export const app = reactive({
   playing: '',
 });
 
-/* ── 记住当前页面：下次打开还在上次那一页（docs/DESIGN-RULES.md §4） ── */
+/* ── 记住当前页面：下次打开还在上次那一页（WORK.md §6.4） ── */
 
 const UI_KEY = 'st-voice:ui:v1';
 
