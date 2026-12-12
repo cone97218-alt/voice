@@ -2763,6 +2763,9 @@
   z-index: 100003;
   display: block;
   padding: 0;
+  /* 容器 #st-voice-root 是 pointer-events:none（只有面板自己 auto），
+     挪出来之后这层必须自己"可点"，否则弹窗看得见、点不动 */
+  pointer-events: auto;
   background: transparent;
   backdrop-filter: none;
   -webkit-backdrop-filter: none;

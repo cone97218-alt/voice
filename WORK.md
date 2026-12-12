@@ -51,7 +51,7 @@
 
 **接手顺序**：读 §6 准则 → 读 §7 清单里带 `◐` 的条目 → 读 §3.2 目录 → 动手。
 
-**当前版本**：`0.2.30`（2026-12-12 用量页显示"用过的渠道"余额、角色编辑真的铺满全屏（Teleport）、胶囊不再被截断、角色编辑去掉自动挑音色）。
+**当前版本**：`0.2.31`（2026-12-12 修「角色音色 → 添加」点了没反应：Teleport 目标要从宿主 document 里找）。
 
 ---
 
@@ -83,6 +83,17 @@
 | 16 | 对外接口补两块 | `STVoice.story`（annotate / annotateRecent / cancelBatch / decorate）和 `STVoice.sfx`（reason / generate / names / missing），第三方脚本可以自己做「配音」按钮或批量标。 | `api.ts` |
 
 构建：`npx vue-tsc --noEmit` 0 error；`npm run build` 通过（bundle 307.4 KiB，build `42b695bf69374668`）。
+### 2026-12-12 · 修「角色音色 → 添加」点了没反应（v0.2.31）
+
+> 用户实机：**v0.2.30 之后在角色音色页点「添加」完全没有界面出来**。原因是我上一版加的 `<Teleport to=".vv-root">`。
+
+| # | 做了什么 | 细节 | 落地 |
+|---|---|---|---|
+| 1 | **Teleport 目标找错了 document** | 整个 Vue 应用是挂到**宿主页面**上的（`main.ts` 把容器 append 到 `hostDocument.body`），而脚本本身跑在 iframe 里。`<Teleport to=".vv-root">` 走的字符串选择器解析用的是 **Vue 运行所在的那个 document（iframe 的）**，那儿根本没有 `.vv-root` → Vue 只打一条 warning，然后**整块不渲染**：按钮点了像没反应。改成 `hostDocument.querySelector('.vv-root')` 拿**真实元素**传给 `:to`（拿不到才退回 `hostDocument.body`）。 | `ui/RoleEditor.vue` |
+| 2 | **补 `pointer-events: auto`** | 容器 `#st-voice-root` 是 `pointer-events: none`（只有 `.vv-panel` 自己 auto）。挪出来之后这层必须自己可点，否则弹窗"看得见、点不动"。 | `styles/main.css` |
+
+构建：`npx vue-tsc --noEmit` 0 error；`npm run build` 通过（bundle 376.7 KiB，build `ad1b4aaa86063a35`）。
+
 ### 2026-12-12 · 用量页渠道余额 / 角色编辑真的全屏 / 胶囊不截断（v0.2.30）
 
 > 用户四条零散反馈：①用量界面要显示**各渠道余额**，但**只显示用过的渠道**（Fish 做语音 + ElevenLabs 做音效 → 两家都显示，没用过的不占位）；②音色界面的语种胶囊"太宽、上下被截断"；③角色建立界面**还是只有很短的一小节**（怀疑全屏代码没生效）；④角色编辑里不要「自动调音色」，手动建角色只要三件事：填/搜音色 ID、收藏、从收藏里挑。
@@ -90,7 +101,7 @@
 | # | 做了什么 | 细节 | 落地 |
 |---|---|---|---|
 | 1 | **渠道余额（只列用过的）** | 新模块 `core/used.ts`：成功生成语音 / 试听 / 生成音效时各记一次（`markUsed(engine, 'voice' \| 'sfx')`，写宿主 localStorage 的 `st-voice:used-channels`，**不进设置**、不进备份）。用量页顶部新增「渠道余额」卡：只列 `用过的 ∪ 账本里出现过的`，再滤掉"这家引擎没有 `balance()`"的；每行 = 渠道名 + 做成过什么（语音 / 音效）+ 余额原话 + 档位 / 状态 / 下个周期重置时间；单家失败只影响那一行（Fish 缺 `billing:read` 就只报那一条）。有「刷新」键，打开页面自动查一遍。 | `core/used.ts`（新）、`core/tts.ts`、`core/sfxGen.ts`、`ui/Usage.vue` |
-| 2 | **角色编辑真的铺满全屏** | 根因不是 `height: 100%` 写错，而是**包含块选错了**：页面内容裹在 `.vv-body-inner` 里，它有 `transform: translateY(0)`（下拉回弹用），于是 `position: fixed` 的包含块从"整块面板"变成"这一层滚动内容" → `100%` 只能拿到内容高度，Roles 页内容短，弹窗就只有一小节。修法：`RoleEditor.vue` 用 `<Teleport to=".vv-root">` 挪到面板外层，`.vv-modal-wrap.is-plain` 自己照 `.vv-panel` 那两套尺寸写（桌面 `inset:0; margin:auto; width:min(1120px, 100vw-56px); height:min(90vh,920px)`；手机 `top: var(--vv-vt); height: var(--vv-vh)`），`z-index: 100003` 盖在面板（100002）上面，内部 `.vv-modal` 100%/100%。仍无遮罩、无毛玻璃。 | `ui/RoleEditor.vue`、`styles/main.css` |
+| 2 | **角色编辑真的铺满全屏** | 根因不是 `height: 100%` 写错，而是**包含块选错了**：页面内容裹在 `.vv-body-inner` 里，它有 `transform: translateY(0)`（下拉回弹用），于是 `position: fixed` 的包含块从"整块面板"变成"这一层滚动内容" → `100%` 只能拿到内容高度，Roles 页内容短，弹窗就只有一小节。修法：`RoleEditor.vue` 用 `<Teleport>` 挪到面板外层（**目标元素要从宿主 document 取**，见 v0.2.31 的修正），`.vv-modal-wrap.is-plain` 自己照 `.vv-panel` 那两套尺寸写（桌面 `inset:0; margin:auto; width:min(1120px, 100vw-56px); height:min(90vh,920px)`；手机 `top: var(--vv-vt); height: var(--vv-vh)`），`z-index: 100003` 盖在面板（100002）上面，内部 `.vv-modal` 100%/100%。仍无遮罩、无毛玻璃。 | `ui/RoleEditor.vue`、`styles/main.css` |
 | 3 | **胶囊不再被截断** | `.vv-chip` 不再写死 `height: 26px`（字号被系统放大 / 行高偏大时会上下切字），改 `min-height: 24px` + `padding: 3px 8px` + `line-height: 1.25`；`.vv-scope` 同样补 `line-height: 1.2` + `display: inline-flex`；`.vv-root` 加 `-webkit-text-size-adjust: 100%`（禁掉手机浏览器的自动放大）。左右内边距 10→8，同样一行能多放一个。 | `styles/main.css` |
 | 4 | **角色编辑去掉「自动调音色」** | 删掉 `autoPick()` 与那颗 ✨ 键：自动挑音色是**AI 生成时**给没绑音色的角色用的，手动建角色不该出现。手填区现在只剩四件事：音色 ID 输入、从引擎搜、＋ 收藏进库、◎ 从库里挑（外加试听）。`core/autoVoice.ts` 的 `pickVoice()` 留着，等 AI 侧自动挑音色接上再用。 | `ui/RoleEditor.vue` |
 

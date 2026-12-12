@@ -6,6 +6,7 @@ import { parseAliases, testLineFor, type RoleBinding, type RoleScope } from '@/c
 import { translateText } from '@/core/translate';
 import { addFavorite, listFavorites, type FavoriteVoice } from '@/core/voices';
 import { app, playBlob, toast } from '@/state/app';
+import { hostDocument } from '@/core/env';
 import { useSettings } from '@/state/useSettings';
 import Icon from './Icon.vue';
 import LangChips from './LangChips.vue';
@@ -33,6 +34,15 @@ const emit = defineEmits<{
 
 const settings = useSettings();
 const engines = computed(() => listEngines());
+
+/**
+ * Teleport 的目标：面板根节点 `.vv-root`。
+ *
+ * ⚠️ 必须从**宿主的 document** 里找：整个 Vue 应用是挂到宿主页面上的
+ * （main.ts 把容器 append 到 hostDocument.body），iframe 自己的 document 里没有 `.vv-root`。
+ * 用错 document 的后果是"点了没反应"——Teleport 找不到目标就整块不渲染（控制台只有一条 warning）。
+ */
+const modalLayer = (hostDocument.querySelector('.vv-root') as HTMLElement | null) || hostDocument.body;
 
 /** 草稿：保存前所有改动都在这里 */
 const draft = reactive<RoleBinding>({ ...props.role });
@@ -233,7 +243,7 @@ async function translateLine(): Promise<void> {
     于是 100% 高度只能拿到内容的高度，弹窗永远只有"很短的一小节"（用户两次反馈的就是这个）。
     挪到 .vv-root 下以后，包含块就是宿主视口，尺寸直接照面板那套写（见 main.css .is-plain）。
   -->
-  <Teleport to=".vv-root">
+  <Teleport :to="modalLayer">
     <div class="vv-modal-wrap is-plain" @click.self="emit('close')" @touchstart.passive="onTouchStart" @touchend="onTouchEnd">
       <section class="vv-modal" role="dialog" :aria-label="`角色设置：${draft.name || '新角色'}`">
       <!-- 头：名字 + 作用域下拉 + 关闭，只有一条 -->
