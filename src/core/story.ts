@@ -1,0 +1,266 @@
+import { getSTContext, hostDocument, hostWindow } from './env';
+import { getSettings } from './settings';
+import { parseDialogue, type DialogueLine } from './protocol';
+import { synthesize } from './tts';
+
+/**
+ * 正文配音的注入层（WORK.md §7-D4 / §6.13，照小手机 `index.js` 的 decorate + click + observer 抄的思路）。
+ *
+ * 三层兜底，从稳到不稳：
+ * 1. **DOM 兜底（主力）**：盯着 `#chat` 里每个 `.mes_text`，把文本里的
+ *    `<tts>角色|情绪|台词</tts>`（自由模式）和 `<tts role="…" emotion="…">…</tts>`（旧格式）
+ *    原地换成**声波按钮**；节点上打 `data-vv-done` 指纹，重复渲染不重复处理。
+ * 2. **messageFormatter 钩子**：酒馆支持时，把自定义格式（带 {译文} 那种）在渲染阶段就换掉。
+ * 3. 都不行就什么都不做，不影响原有正文。
+ *
+ * 声波**五态**（§7-J8）：未生成 / 生成中 / 可播放 / 正在播 / 已播放，靠 `data-vv-state` 换样式。
+ * 点一下 → `synthesize()`（走角色绑定、缓存、并发）→ 播 → 状态回写。
+ */
+
+type LineRef = { role: string; emotion: string; text: string };
+
+const FREE = /<tts>([^<|]*)\|([^<|]*)\|([^<]*)<\/tts>/g;
+const LEGACY = /<tts\s+role=["“]?([^"”>]+)["”]?\s+emotion=["“]?([^"”>]*)["”]?\s*>([^<]*)<\/tts>/g;
+
+/** 已经生成过/播过的（内存里记一份，用来点亮"可播放 / 已播放"两态） */
+const ready = new Set<string>();
+const played = new Set<string>();
+const generating = new Set<string>();
+let playingKey = '';
+let audio: HTMLAudioElement | null = null;
+let audioUrl = '';
+
+const keyOf = (line: LineRef): string => `${line.role}|${line.emotion}|${line.text}`;
+
+function enabled(): boolean {
+  return getSettings().general.storyVoice === true;
+}
+
+function waveMarkup(line: LineRef): string {
+  const key = keyOf(line);
+  const state = playingKey === key ? 'playing' : generating.has(key) ? 'generating' : played.has(key) ? 'played' : ready.has(key) ? 'ready' : 'ungenerated';
+  const label = `${line.role}：${line.text}`;
+  return (
+    `<button type="button" class="vv-wave" data-vv-play="1" data-vv-role="${escapeAttr(line.role)}"` +
+    ` data-vv-emotion="${escapeAttr(line.emotion)}" data-vv-text="${escapeAttr(line.text)}"` +
+    ` data-vv-key="${escapeAttr(key)}" data-vv-state="${state}" title="${escapeAttr(label)}">` +
+    `<span class="vv-wave-bars" aria-hidden="true"><i></i><i></i><i></i><i></i></span>` +
+    `<span class="vv-wave-text">${escapeHtml(line.role || '念一句')}</span></button>`
+  );
+}
+
+function escapeHtml(text: string): string {
+  return String(text).replace(/[&<>"]/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[char] || char);
+}
+
+const escapeAttr = escapeHtml;
+
+/** 把一个 .mes_text 里的台词换成声波按钮（文本节点级别，不破坏其它结构） */
+function decorateNode(root: HTMLElement): void {
+  if (!enabled()) return;
+  const fingerprint = `${root.textContent?.length || 0}:${root.innerHTML.length}`;
+  if (root.dataset.vvDone === fingerprint) return;
+
+  const walker = hostDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const targets: Text[] = [];
+  let node = walker.nextNode();
+  while (node) {
+    const text = node.nodeValue || '';
+    if (text.includes('<tts')) targets.push(node as Text);
+    node = walker.nextNode();
+  }
+
+  for (const textNode of targets) {
+    const source = textNode.nodeValue || '';
+    let changed = false;
+    const replaced = source.replace(FREE, (raw, role: string, emotion: string, body: string) => {
+      changed = true;
+      return waveMarkup({ role: role.trim(), emotion: emotion.trim(), text: body.trim() }) || raw;
+    });
+    const finalText = replaced.replace(LEGACY, (raw, role: string, emotion: string, body: string) => {
+      changed = true;
+      return waveMarkup({ role: role.trim(), emotion: emotion.trim(), text: body.trim() }) || raw;
+    });
+    if (!changed) continue;
+    const holder = hostDocument.createElement('span');
+    holder.innerHTML = finalText;
+    textNode.parentNode?.replaceChild(holder, textNode);
+  }
+
+  root.dataset.vvDone = fingerprint;
+}
+
+function decorateAll(): void {
+  if (!enabled()) return;
+  const chat = hostDocument.querySelector('#chat');
+  if (!chat) return;
+  chat.querySelectorAll('.mes_text').forEach((node) => decorateNode(node as HTMLElement));
+}
+
+/* ── 点击 → 合成 → 播放 ─────────────────────────────────────────────── */
+
+function setState(key: string, state: string): void {
+  hostDocument.querySelectorAll(`.vv-wave[data-vv-key="${cssEscape(key)}"]`).forEach((node) => {
+    (node as HTMLElement).dataset.vvState = state;
+  });
+}
+
+function cssEscape(value: string): string {
+  return value.replace(/["\\]/g, '\\$&');
+}
+
+function stopAudio(): void {
+  if (audio) {
+    try {
+      audio.pause();
+    } catch {
+      /* ignore */
+    }
+    audio = null;
+  }
+  if (audioUrl) {
+    URL.revokeObjectURL(audioUrl);
+    audioUrl = '';
+  }
+  if (playingKey) {
+    setState(playingKey, played.has(playingKey) ? 'played' : 'ready');
+    playingKey = '';
+  }
+}
+
+async function playLine(button: HTMLElement): Promise<void> {
+  const line: LineRef = {
+    role: button.dataset.vvRole || '',
+    emotion: button.dataset.vvEmotion || '',
+    text: button.dataset.vvText || '',
+  };
+  const key = keyOf(line);
+  if (playingKey === key) {
+    stopAudio();
+    return;
+  }
+  stopAudio();
+  generating.add(key);
+  setState(key, 'generating');
+  try {
+    const result = await synthesize({ role: line.role, text: line.text, emotion: line.emotion, priority: 10 });
+    ready.add(key);
+    generating.delete(key);
+    audioUrl = URL.createObjectURL(result.blob);
+    audio = new Audio(audioUrl);
+    playingKey = key;
+    setState(key, 'playing');
+    audio.onended = () => {
+      played.add(key);
+      stopAudio();
+    };
+    audio.onerror = () => stopAudio();
+    await audio.play();
+  } catch (error) {
+    generating.delete(key);
+    setState(key, ready.has(key) ? 'ready' : 'ungenerated');
+    const message = error instanceof Error ? error.message : String(error);
+    // 没有绑定就把原因说清楚，别静默
+    console.warn('[voice] 正文配音失败', message);
+    button.title = `配音失败：${message}`;
+  }
+}
+
+function onClick(event: MouseEvent): void {
+  if (!enabled()) return;
+  const target = event.target as HTMLElement | null;
+  const button = target?.closest?.('.vv-wave[data-vv-play]') as HTMLElement | null;
+  if (!button) return;
+  event.preventDefault();
+  event.stopPropagation();
+  void playLine(button);
+}
+
+/* ── 挂载 / 卸载 ───────────────────────────────────────────────────── */
+
+let observer: MutationObserver | null = null;
+let hooked = false;
+let hookOff: (() => void) | null = null;
+
+/** messageFormatter 钩子：支持自定义格式（带 {译文} 的那种） */
+function attachFormatter(): void {
+  const ctx = getSTContext();
+  const formatter = (ctx as any)?.messageFormatter;
+  if (!formatter?.addHook) return;
+  try {
+    const off = formatter.addHook((text: string, meta: any) => {
+      if (!enabled()) return text;
+      if (meta?.isUser || meta?.isReasoning) return text;
+      const format = getSettings().general.dialogueFormat;
+      const lines: DialogueLine[] = parseDialogue(text, format);
+      if (!lines.length) return text;
+      let out = '';
+      let at = 0;
+      for (const line of lines) {
+        out += text.slice(at, line.start);
+        out += waveMarkup({ role: line.role, emotion: line.emotion, text: line.text });
+        at = line.end;
+      }
+      return out + text.slice(at);
+    });
+    hookOff = typeof off === 'function' ? off : null;
+    hooked = true;
+  } catch (error) {
+    console.warn('[voice] messageFormatter 钩子挂不上，只用 DOM 兜底', error);
+  }
+}
+
+export function attachStory(): void {
+  if (observer) return;
+  attachFormatter();
+  hostDocument.addEventListener('click', onClick, true);
+  observer = new MutationObserver(() => decorateAll());
+  observer.observe(hostDocument.body, { childList: true, subtree: true });
+  decorateAll();
+}
+
+export function detachStory(): void {
+  hostDocument.removeEventListener('click', onClick, true);
+  observer?.disconnect();
+  observer = null;
+  if (hookOff) hookOff();
+  hookOff = null;
+  hooked = false;
+  stopAudio();
+}
+
+/** 设置里改了开关 / 格式之后，立刻按新状态重刷一遍正文 */
+export function refreshStory(): void {
+  if (!enabled()) {
+    // 关掉时把已经插进去的按钮换回纯文字，正文看起来和原来一样
+    hostDocument.querySelectorAll('.vv-wave[data-vv-play]').forEach((node) => {
+      const el = node as HTMLElement;
+      const span = hostDocument.createElement('span');
+      span.textContent = el.dataset.vvText || '';
+      el.replaceWith(span);
+    });
+    hostDocument.querySelectorAll('.mes_text').forEach((node) => {
+      delete (node as HTMLElement).dataset.vvDone;
+    });
+    return;
+  }
+  hostDocument.querySelectorAll('.mes_text').forEach((node) => {
+    delete (node as HTMLElement).dataset.vvDone;
+  });
+  decorateAll();
+}
+
+export function storyStatus(): { enabled: boolean; hooked: boolean; observing: boolean } {
+  return { enabled: enabled(), hooked, observing: !!observer };
+}
+
+/** 给手机调试用：手动跑一次注入 */
+export function decorateNow(): number {
+  decorateAll();
+  return hostDocument.querySelectorAll('.vv-wave[data-vv-play]').length;
+}
+
+// 窗口大小变化时不用重算；但聊天切换后 DOM 会整片重建，observer 会兜住。
+if (typeof hostWindow.addEventListener === 'function') {
+  /* noop：保留引用，避免打包器把它摇掉 */
+}

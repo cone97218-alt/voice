@@ -7,6 +7,7 @@ import { getSettings, onSettingsChange } from './core/settings';
 import { bootstrapEngines } from './engines';
 import { app, normalizePage, restoreUi } from './state/app';
 import { createApi, emitSettings, notifyOpen, notifyReady, type OpenOptions, type VoiceApi } from './api';
+import { attachStory, detachStory, refreshStory } from './core/story';
 
 /**
  * 入口。酒馆助手把整份 bundle 当全局脚本执行，这里做四件事：
@@ -83,6 +84,8 @@ function mount(): Runtime {
   disposers.push(
     onSettingsChange((settings) => {
       emitSettings(settings);
+      // 正文配音的开关 / 格式变了：立刻按新状态重刷聊天里的声波
+      refreshStory();
     }),
   );
 
@@ -171,6 +174,7 @@ function mount(): Runtime {
         /* ignore */
       }
     }
+    detachStory();
     api.dispose();
     if ((hostWindow as any).STVoice === api) delete (hostWindow as any).STVoice;
     if ((hostWindow as any)[RT_KEY] === dispose) delete (hostWindow as any)[RT_KEY];
@@ -196,3 +200,5 @@ bootstrapEngines();
 getSettings();
 restoreUi();
 mount();
+// 正文配音：把台词换成声波按钮（开关在 设置 → 正文配音；关着就什么都不做）
+attachStory();

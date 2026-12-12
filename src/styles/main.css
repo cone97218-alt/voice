@@ -2307,3 +2307,71 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* ── 声波五态（正文里的按钮，§7-J8）：未生成 / 生成中 / 可播放 / 正在播 / 已播放 ── */
+
+.vv-wave[data-vv-state='ungenerated'] {
+  border-style: dashed;
+  border-color: rgba(var(--vv-ink-rgb), 0.28);
+  background: transparent;
+  color: var(--vv-dim);
+}
+
+.vv-wave[data-vv-state='ungenerated'] .vv-wave-bars i {
+  background: rgba(var(--vv-ink-rgb), 0.35);
+}
+
+.vv-wave[data-vv-state='generating'] {
+  border-color: var(--vv-accent-line);
+  color: var(--vv-accent);
+}
+
+.vv-wave[data-vv-state='generating'] .vv-wave-bars i {
+  animation: vv-wave-bounce 0.9s ease-in-out infinite;
+}
+
+.vv-wave[data-vv-state='generating'] .vv-wave-bars i:nth-child(2) {
+  animation-delay: 0.12s;
+}
+
+.vv-wave[data-vv-state='generating'] .vv-wave-bars i:nth-child(3) {
+  animation-delay: 0.24s;
+}
+
+.vv-wave[data-vv-state='generating'] .vv-wave-bars i:nth-child(4) {
+  animation-delay: 0.36s;
+}
+
+@keyframes vv-wave-bounce {
+  0%,
+  100% {
+    transform: scaleY(0.6);
+  }
+  50% {
+    transform: scaleY(1.4);
+  }
+}
+
+.vv-wave[data-vv-state='playing'] {
+  border-color: var(--vv-accent);
+  background: var(--vv-accent);
+  color: var(--vv-strong-text);
+}
+
+.vv-wave[data-vv-state='playing'] .vv-wave-bars i {
+  background: currentColor;
+}
+
+.vv-wave[data-vv-state='played'] {
+  border-color: transparent;
+  background: transparent;
+  color: var(--vv-accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* 聊天楼层里的声波小一点，别把正文顶开 */
+.mes_text .vv-wave {
+  padding: 3px 8px;
+  font-size: 11.5px;
+  vertical-align: middle;
+}

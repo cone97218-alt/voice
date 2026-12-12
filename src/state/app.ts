@@ -14,7 +14,7 @@ import { hostWindow } from '@/core/env';
  * - 设置和用量是顶栏右侧图标打开的弹层（app.sheet），不占页面。
  */
 
-export type PageId = 'dub' | 'voices' | 'sfx' | 'engines' | 'audio';
+export type PageId = 'dub' | 'voices' | 'sfx' | 'engines' | 'audio' | 'prompts';
 
 /** 对外接口和旧版调用用的页签名 → 现在的页面。 */
 export function normalizePage(tab?: string): PageId {

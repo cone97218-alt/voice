@@ -7,6 +7,7 @@ import SettingsView from './SettingsView.vue';
 import Usage from './Usage.vue';
 import Voices from './Voices.vue';
 import Sfx from './Sfx.vue';
+import Prompts from './Prompts.vue';
 import PageMenu from './PageMenu.vue';
 import Icon from './Icon.vue';
 import { formatBytes } from './format';
@@ -45,6 +46,7 @@ const VIEWS = {
   sfx: Sfx,
   engines: Engines,
   audio: Library,
+  prompts: Prompts,
 } as const;
 
 const view = computed(() => VIEWS[app.page] || VIEWS.dub);
@@ -108,7 +110,7 @@ function close(): void {
 /* ── 左右滑动切页（准则 §6.13 的手势） ─────────────────────────────────
    在内容区横向滑：往左滑去下一页、往右滑回上一页。
    开关 / 滑块 / 下拉 / 文本域上的横滑不接管（那是它们自己的手势）。 */
-const PAGE_ORDER: PageId[] = ['dub', 'voices', 'sfx', 'audio', 'engines'];
+const PAGE_ORDER: PageId[] = ['dub', 'voices', 'sfx', 'audio', 'engines', 'prompts'];
 let swipeX = 0;
 let swipeY = 0;
 

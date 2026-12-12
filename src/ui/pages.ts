@@ -22,4 +22,5 @@ export const PAGES: PageDef[] = [
   { id: 'sfx', label: '音效', icon: 'volume', hint: '场景的声音' },
   { id: 'audio', label: '音频', icon: 'disc', hint: '已经生成的东西' },
   { id: 'engines', label: '引擎', icon: 'plug', hint: '渠道与密钥' },
+  { id: 'prompts', label: '提示词', icon: 'layers', hint: '正文怎么写、规则怎么发' },
 ];
