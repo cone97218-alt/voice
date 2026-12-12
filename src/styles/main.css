@@ -33,12 +33,19 @@
   --vv-border: rgba(255, 255, 255, 0.08);
   --vv-line: rgba(255, 255, 255, 0.07);
   --vv-scrim: rgba(4, 4, 8, 0.62);
-  /* 面纱：切换卡 / 弹层底下那层「只模糊、不压黑」的遮罩（旧版是纯黑 18%，像盖了块灰布） */
-  --vv-veil: rgba(6, 6, 10, 0.1);
-  --vv-veil-blur: 10px;
-  /* 左上角光晕：深色下用主题橙，浅色下要单独加浓才看得见（同一透明度在奶油底上被吃掉大半） */
-  --vv-glow-rgb: 255, 157, 122;
-  --vv-glow-a: 0.16;
+  /* 面纱：切换卡 / 弹层底下那层遮罩。旧版是纯黑 18%，顶栏被压出一块灰（用户原话「很丑」）。
+     现在是「只糊、不压黑」：底色几乎透明（4%），全靠 16px 模糊把底下的内容糊开，
+     颜色的深浅不再由它决定 —— 所以顶栏不会再多出一层阴影。 */
+  --vv-veil: rgba(6, 6, 10, 0.04);
+  --vv-veil-blur: 16px;
+  /* 触屏没有模糊可依靠，改用这一档稍深的面纱分层（见 @media (pointer: coarse)） */
+  --vv-veil-solid: rgba(6, 6, 10, 0.15);
+  /* 左上角光晕：深浅两套各自给浓度（见 .vv-ambient i:nth-child(1)）。
+     深色底是近黑，一点点功率就够；浅色底是奶油色，同一个值上去会被吃掉大半。 */
+  --vv-glow-rgb: 255, 168, 130;
+  --vv-glow-a: 0.4;
+  /* 光晕的模糊半径单独一个令牌：比环境光斑的 90px 更大，边界才化得开、不露硬圈 */
+  --vv-glow-blur: 130px;
   --vv-bar-bg: rgba(19, 19, 25, 0.94);
   --vv-recessed: rgba(0, 0, 0, 0.22);
   --vv-card: rgba(255, 255, 255, 0.035);
@@ -94,10 +101,12 @@
   --vv-border: rgba(38, 32, 28, 0.1);
   --vv-line: rgba(38, 32, 28, 0.08);
   --vv-scrim: rgba(54, 42, 32, 0.32);
-  --vv-veil: rgba(74, 56, 42, 0.1);
-  /* 浅底上橙光对比度天然更低：同一个光斑要更浓、更暖，才和深色下看起来是「同一层光」 */
-  --vv-glow-rgb: 255, 148, 100;
-  --vv-glow-a: 0.65;
+  --vv-veil: rgba(74, 56, 42, 0.03);
+  --vv-veil-solid: rgba(74, 56, 42, 0.1);
+  /* 浅底上暖光对比度天然更低，但一味加浓度会变成一块脏橙：
+     改用更浅更淡的暖色（少一点红、多一点白），浓度也比深色只高一点，靠面积而不是靠浓度。 */
+  --vv-glow-rgb: 255, 214, 190;
+  --vv-glow-a: 0.85;
   --vv-bar-bg: rgba(252, 249, 244, 0.95);
   --vv-recessed: rgba(38, 32, 28, 0.05);
   --vv-card: rgba(38, 32, 28, 0.035);
@@ -196,35 +205,66 @@
   opacity: 0.45;
 }
 
-/* 左上角那层光：位置和旧版基本一致（深色下原本长这样，别大改），只是把浓度抽成
-   --vv-glow-*，好让浅色单独加浓——同一个透明度在奶油底上会被吃掉大半，浅色下等于没有。 */
+/* 左上角那层光：**从左上角往下淡开的一整片**，不是一个圆斑。
+   两个原因让它以前看着生硬：
+   ① 只有一个「实色 → transparent」两段渐变，alpha 是线性掉到 0 的，边缘会露出一圈硬边；
+   ② 光斑只有 440×480，落在这个尺寸的卡片里就是个圆点。
+   现在改成「核心光 + 长尾」两层叠（同一色相，第二层面积大、浓度低），中间补两级过渡色，
+   再叠一个更大的模糊半径，边界化开，看起来才像"有光"，而不是"贴了个橙色圆"。 */
 .vv-ambient i:nth-child(1) {
-  width: 440px;
-  height: 480px;
-  left: -140px;
-  top: -190px;
+  width: 640px;
+  height: 860px;
+  left: -220px;
+  top: -280px;
   opacity: 1;
-  background: radial-gradient(ellipse 70% 70% at 32% 24%, rgba(var(--vv-glow-rgb), var(--vv-glow-a)), transparent 70%);
+  filter: blur(var(--vv-glow-blur));
+  background:
+    /* 核心：贴着左上角那一小团，浓度最高，负责"有光" */
+    radial-gradient(
+      46% 34% at 30% 20%,
+      rgba(var(--vv-glow-rgb), var(--vv-glow-a)),
+      rgba(var(--vv-glow-rgb), calc(var(--vv-glow-a) * 0.42)) 52%,
+      transparent 78%
+    ),
+    /* 长尾：往下、往右铺开，浓度只有核心的一半，负责"渐变到下面" */
+    radial-gradient(
+      74% 62% at 18% 10%,
+      rgba(var(--vv-glow-rgb), calc(var(--vv-glow-a) * 0.5)),
+      rgba(var(--vv-glow-rgb), calc(var(--vv-glow-a) * 0.16)) 46%,
+      transparent 80%
+    );
 }
 
+/* 右上偏冷的补光、底部偏暖的余晖：和左上角同一套做法（中间补过渡色，不要两段硬切），
+   浓度都比左上角低一档——它们只负责让底色不是一块死平，不该抢戏。 */
 .vv-ambient i:nth-child(2) {
-  width: 380px;
-  height: 380px;
-  right: -110px;
-  top: 110px;
-  background: radial-gradient(circle, rgba(126, 140, 255, 0.2), transparent 70%);
+  width: 420px;
+  height: 420px;
+  right: -130px;
+  top: 90px;
+  background: radial-gradient(
+    circle,
+    rgba(126, 140, 255, 0.2),
+    rgba(126, 140, 255, 0.08) 50%,
+    transparent 78%
+  );
 }
 
 .vv-ambient i:nth-child(3) {
-  width: 460px;
-  height: 460px;
-  left: 32%;
-  bottom: -270px;
-  background: radial-gradient(circle, rgba(255, 190, 120, 0.15), transparent 70%);
+  width: 520px;
+  height: 520px;
+  left: 30%;
+  bottom: -300px;
+  background: radial-gradient(
+    circle,
+    rgba(255, 190, 120, 0.16),
+    rgba(255, 190, 120, 0.06) 50%,
+    transparent 78%
+  );
 }
 
 .vv-root[data-mode='light'] .vv-ambient {
-  /* 浅色下光斑靠 --vv-glow-a 加浓，这里不再整体压暗（压暗之后就彻底看不见了） */
+  /* 浅色的浓度在 --vv-glow-* 里单独给过了，这里不再整体压暗（压暗之后就彻底看不见了） */
   opacity: 1;
 }
 
@@ -1370,11 +1410,15 @@
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
   }
-  /* 触屏不给全屏 backdrop-filter：只留一层极淡的面纱，靠卡片自身阴影分层 */
+  /* 触屏上的面纱：手机是主场，全屏模糊照样给（用户明确要「全屏模糊遮罩」），
+     只是半径收小一档（16 → 12px）、面纱多加一点色，小屏上更好分得清卡片和底。
+     面板本身在触屏关掉了 backdrop-filter（见上一条），那和这一层无关：
+     这里模糊的是面板里的内容，不是面板的底色。 */
   .vv-root .vv-menu,
   .vv-root .vv-sheet-wrap {
-    backdrop-filter: none !important;
-    -webkit-backdrop-filter: none !important;
+    background: var(--vv-veil-solid);
+    backdrop-filter: blur(12px) saturate(1.04);
+    -webkit-backdrop-filter: blur(12px) saturate(1.04);
   }
 }
 
@@ -1441,8 +1485,8 @@
   padding: 62px 16px 16px;
   /* 只模糊、几乎不压黑：以前是 rgba(0,0,0,0.18) 一整块灰，顶栏被压出一层脏阴影 */
   background: var(--vv-veil);
-  backdrop-filter: blur(var(--vv-veil-blur)) saturate(1.04);
-  -webkit-backdrop-filter: blur(var(--vv-veil-blur)) saturate(1.04);
+  backdrop-filter: blur(var(--vv-veil-blur)) saturate(1.08);
+  -webkit-backdrop-filter: blur(var(--vv-veil-blur)) saturate(1.08);
 }
 
 .vv-menu-card {
@@ -1531,8 +1575,8 @@
   padding: 20px;
   /* 和切换卡同一层「面纱」：只模糊不压黑（原来盖的是一整块 rgba(0,0,0,0.22)） */
   background: var(--vv-veil);
-  backdrop-filter: blur(var(--vv-veil-blur)) saturate(1.04);
-  -webkit-backdrop-filter: blur(var(--vv-veil-blur)) saturate(1.04);
+  backdrop-filter: blur(var(--vv-veil-blur)) saturate(1.08);
+  -webkit-backdrop-filter: blur(var(--vv-veil-blur)) saturate(1.08);
 }
 
 .vv-sheet {
