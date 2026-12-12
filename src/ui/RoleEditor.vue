@@ -274,7 +274,7 @@ async function translateLine(): Promise<void> {
 </script>
 
 <template>
-  <div class="vv-modal-wrap" @click.self="emit('close')" @touchstart.passive="onTouchStart" @touchend="onTouchEnd">
+  <div class="vv-modal-wrap is-plain" @click.self="emit('close')" @touchstart.passive="onTouchStart" @touchend="onTouchEnd">
     <section class="vv-modal" role="dialog" :aria-label="`角色设置：${draft.name || '新角色'}`">
       <!-- 头：名字 + 作用域下拉 + 关闭，只有一条 -->
       <header class="vv-modal-head">

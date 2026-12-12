@@ -140,7 +140,7 @@ function remove(): void {
 </script>
 
 <template>
-  <div class="vv-modal-wrap" @click.self="emit('close')">
+  <div class="vv-fav-wrap" @click.self="emit('close')">
     <section class="vv-fav-editor" role="dialog" aria-label="编辑音色">
       <header class="vv-modal-head">
         <span class="vv-card-title">{{ fresh ? '已收藏 · 完善一下' : '编辑音色' }}</span>
