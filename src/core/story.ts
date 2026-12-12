@@ -1,4 +1,4 @@
-﻿import { getSTContext, hostDocument, hostWindow, notify } from './env';
+import { getSTContext, hostDocument, hostWindow, notify } from './env';
 import { activeDialogueFormat, getSettings } from './settings';
 import { knownFormats, dialogueProblems, parseDialogue, plainDialogue, tagRangeOf, type DialogueLine } from './protocol';
 import { findSounds, listSounds, parseSounds, pickSound, variation, type SoundTag } from './sounds';
@@ -1183,8 +1183,8 @@ function openFloorMenu(mesid: number, anchor: HTMLElement): void {
     `</button>`;
   box.innerHTML =
     `<div class="vv-floor-head">第 ${mesid + 1} 楼</div>` +
-    item('annotate', '标注本楼台词', '只让文字模型标格式，不生成语音') +
-    item('annotate-play', '标注并配音', '标完立刻把这楼的台词生成出来') +
+    item('annotate', '标注台词', '只让文字模型标格式，不生成语音') +
+    item('annotate-play', '标注台词并生成配音', '标完立刻把这楼的台词生成出来') +
     item('play', '整楼播放', '从头一句一句往下播（含音效 / 旁白）');
 
   hostDocument.body.appendChild(box);

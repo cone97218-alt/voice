@@ -193,7 +193,7 @@ type Section = {
 const SECTIONS: Section[] = [
   {
     id: 'look',
-    title: '外观',
+    title: '',
     fold: false,
     fields: [
       { key: 'theme', label: '外观', type: 'select', value: 'system', options: [['system', '跟随酒馆'], ['light', '浅色'], ['dark', '深色']] },
@@ -377,6 +377,7 @@ function resetAll(): void {
 <template>
   <div v-for="section in SECTIONS" :key="section.id" class="vv-card">
     <div
+      v-if="section.title"
       class="vv-card-head"
       :class="{ 'is-clickable': section.fold }"
       :role="section.fold ? 'button' : undefined"
@@ -517,6 +518,22 @@ function resetAll(): void {
           <span />
         </button>
       </div>
+      
+      <div class="vv-set-row is-switch is-child">
+        <div class="vv-set-text">
+          <span>声波律动动画</span>
+          <small>关掉后声波柱子不动（省电；手机上滑动更顺）</small>
+        </div>
+        <button
+          type="button"
+          class="vv-switch"
+          :class="{ 'is-on': settings.general.waveMotion }"
+          :aria-pressed="settings.general.waveMotion"
+          @click="patch('waveMotion', !settings.general.waveMotion)"
+        >
+          <span />
+        </button>
+      </div>
 
             <div class="vv-set-row is-switch">
         <div class="vv-set-text">
@@ -591,21 +608,7 @@ function resetAll(): void {
         </div>
       </div>
 
-      <div class="vv-set-row is-switch">
-        <div class="vv-set-text">
-          <span>声波律动动画</span>
-          <small>关掉后声波柱子不动（省电；手机上滑动更顺）</small>
-        </div>
-        <button
-          type="button"
-          class="vv-switch"
-          :class="{ 'is-on': settings.general.waveMotion }"
-          :aria-pressed="settings.general.waveMotion"
-          @click="patch('waveMotion', !settings.general.waveMotion)"
-        >
-          <span />
-        </button>
-      </div>
+      
 
             <div class="vv-set-row is-column">
         <div class="vv-set-text">

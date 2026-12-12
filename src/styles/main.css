@@ -2964,3 +2964,6 @@
   margin-left: 2px;
 }
 
+
+.vv-set-row.is-child{padding-left:14px;border-left:2px solid var(--vv-line);margin-left:2px;}
+
