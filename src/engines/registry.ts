@@ -20,6 +20,11 @@ export function registerEngine(def: EngineDef<any>): void {
   registerConnectionFactory(def.id, () => defaultsOf(def) as Record<string, any>);
 }
 
+/** 删掉一家引擎（自定义渠道被删时用）。设置里的连接配置会留着，但不影响任何逻辑。 */
+export function unregisterEngine(id: string): void {
+  registry.delete(String(id || ''));
+}
+
 export function getEngine(id: string): EngineDef<any> | null {
   return registry.get(String(id || '')) || null;
 }

@@ -113,11 +113,29 @@ export interface GeneralSettings {
   customCss: string;
 }
 
+/**
+ * 自定义渠道（§6.5）：用户自己加的中转 / 反代 / 第三方兼容站。
+ * 和官方引擎并列排在引擎页的渠道下拉里，走「OpenAI 兼容」或「Fish 兼容」两种接口形态。
+ */
+export interface CustomChannel {
+  id: string;
+  name: string;
+  /** 接口根地址，例如 https://api.example.com（不带 /v1/audio/speech） */
+  base: string;
+  api: 'openai' | 'fish';
+  /** 默认模型名（角色里也可以覆盖） */
+  model: string;
+  keys: string[];
+  current: number;
+}
+
 export interface Settings {
   version: 1;
   general: GeneralSettings;
   connections: Record<string, any>;
   roles: RoleRoute[];
+  /** 自定义渠道（官方渠道不在这里，它们由引擎注册表提供） */
+  customChannels: CustomChannel[];
 }
 
 const STORE_KEY = 'st-voice:settings:v1';
@@ -186,6 +204,25 @@ export function defaultSettings(): Settings {
     },
     connections: { fish: defaultFish() },
     roles: [],
+    customChannels: [],
+  };
+}
+
+/** 新的自定义渠道（id 只在这里生成一次，之后不再变） */
+export function newCustomChannel(name = '自定义渠道'): CustomChannel {
+  return { id: `ch_${Date.now().toString(36)}`, name, base: '', api: 'openai', model: '', keys: [], current: 0 };
+}
+
+function normalizeChannel(raw: any): CustomChannel {
+  const keys = Array.isArray(raw?.keys) ? raw.keys.map(String).filter(Boolean) : [];
+  return {
+    id: String(raw?.id || ''),
+    name: String(raw?.name || '自定义渠道').trim() || '自定义渠道',
+    base: String(raw?.base || '').trim(),
+    api: raw?.api === 'fish' ? 'fish' : 'openai',
+    model: String(raw?.model || '').trim(),
+    keys,
+    current: clamp(Math.round(Number(raw?.current) || 0), 0, Math.max(0, keys.length - 1)),
   };
 }
 
@@ -256,7 +293,27 @@ export function normalize(value: Partial<Settings> | null | undefined): Settings
     general,
     connections,
     roles: Array.isArray(value.roles) ? value.roles.map(normalizeRole) : [],
+    customChannels: Array.isArray(value.customChannels)
+      ? value.customChannels.map(normalizeChannel).filter((channel) => !!channel.id)
+      : [],
   };
+}
+
+/** 改一个自定义渠道（保存后要调 `syncCustomEngines()` 让注册表跟上）。 */
+export function updateCustomChannel(id: string, patch: Partial<CustomChannel>): Settings {
+  const current = getSettings();
+  const list = current.customChannels.map((channel) => (channel.id === id ? normalizeChannel({ ...channel, ...patch }) : channel));
+  return updateSettings({ customChannels: list });
+}
+
+export function removeCustomChannel(id: string): Settings {
+  const current = getSettings();
+  return updateSettings({ customChannels: current.customChannels.filter((channel) => channel.id !== id) });
+}
+
+export function addCustomChannel(channel: CustomChannel): Settings {
+  const current = getSettings();
+  return updateSettings({ customChannels: [...current.customChannels, normalizeChannel(channel)] });
 }
 
 function normalizeConnection(base: Record<string, any>, raw: any): Record<string, any> {

@@ -32,7 +32,7 @@ const emit = defineEmits<{
 }>();
 
 const settings = useSettings();
-const engines = listEngines();
+const engines = computed(() => listEngines());
 
 /** 草稿：保存前所有改动都在这里 */
 const draft = reactive<RoleBinding>({ ...props.role });

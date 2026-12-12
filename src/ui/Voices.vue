@@ -12,6 +12,7 @@ import {
   type FavoriteVoice,
 } from '@/core/voices';
 import { app, playBlob, stopAudio, toast } from '@/state/app';
+import { downloadBlob } from '@/core/zip';
 import { useSettings } from '@/state/useSettings';
 import Icon from './Icon.vue';
 import SheetSelect from './SheetSelect.vue';
@@ -27,10 +28,10 @@ import SheetSelect from './SheetSelect.vue';
  */
 
 const settings = useSettings();
-const engines = listEngines().filter((def) => def.voices);
+const engines = computed(() => listEngines().filter((def) => def.voices));
 
 const tab = ref<'all' | 'library'>('all');
-const engineId = ref(engines[0]?.id || 'fish');
+const engineId = ref('fish');
 const query = ref('');
 const loading = ref(false);
 const busy = reactive<Record<string, string>>({});
@@ -40,6 +41,7 @@ const favorites = ref<FavoriteVoice[]>([]);
 const editing = ref('');
 const favQuery = ref('');
 const langFilter = ref('');
+const tagFilter = ref('');
 
 const langOptions = computed(() => {
   const langs = [...new Set(favorites.value.map((row) => row.lang).filter(Boolean))];
@@ -51,10 +53,16 @@ const roleOptions = computed(() => [
   ...settings.value.roles.map((role) => ({ value: role.name, label: `${role.name} 专用` })),
 ]);
 
+const tagOptions = computed(() => {
+  const tags = [...new Set(favorites.value.flatMap((row) => row.tags))];
+  return [{ value: '', label: '全部标签' }, ...tags.map((tag) => ({ value: tag, label: tag }))];
+});
+
 const filteredFavorites = computed(() => {
   const key = favQuery.value.trim().toLowerCase();
   return favorites.value.filter((row) => {
     if (langFilter.value && row.lang !== langFilter.value) return false;
+    if (tagFilter.value && !row.tags.includes(tagFilter.value)) return false;
     if (!key) return true;
     return [row.name, row.voice, row.note, row.tags.join(' '), row.source].some((text) =>
       String(text || '').toLowerCase().includes(key),
@@ -153,6 +161,57 @@ async function drop(id: string): Promise<void> {
   }
 }
 
+/** 参考音频：选一个文件挂到这个音色上（存 IndexedDB，暂不参与请求） */
+async function attachRefAudio(row: FavoriteVoice, event: Event): Promise<void> {
+  const file = (event.target as HTMLInputElement).files?.[0];
+  (event.target as HTMLInputElement).value = '';
+  if (!file) return;
+  if (file.size > 10 * 1024 * 1024) {
+    toast('warning', '参考音频不要超过 10MB');
+    return;
+  }
+  await saveRow(row, { refAudio: file, refAudioName: file.name });
+  toast('success', `已挂上参考音频：${file.name}`);
+}
+
+/** 音色库导出 / 导入（只导文字信息） */
+function exportLibrary(): void {
+  const rows = favorites.value.map(({ refAudio, ...rest }) => rest);
+  const text = JSON.stringify({ kind: 'voice-library', version: 1, rows }, null, 2);
+  downloadBlob(new Blob([text], { type: 'application/json' }), 'voice-library.json');
+  toast('success', `已导出 ${rows.length} 条`);
+}
+
+async function importLibrary(event: Event): Promise<void> {
+  const file = (event.target as HTMLInputElement).files?.[0];
+  (event.target as HTMLInputElement).value = '';
+  if (!file) return;
+  try {
+    const parsed = JSON.parse(await file.text());
+    const rows: any[] = Array.isArray(parsed?.rows) ? parsed.rows : [];
+    if (!rows.length) throw new Error('这个文件里没有音色');
+    for (const raw of rows) {
+      if (!raw?.engine || !raw?.voice) continue;
+      await saveFavorite({
+        id: `${raw.engine}:${raw.voice}`,
+        engine: String(raw.engine),
+        voice: String(raw.voice),
+        source: String(raw.source || ''),
+        name: String(raw.name || raw.voice),
+        note: String(raw.note || ''),
+        tags: Array.isArray(raw.tags) ? raw.tags.map(String) : [],
+        lang: String(raw.lang || ''),
+        exclusiveTo: String(raw.exclusiveTo || ''),
+        at: Number(raw.at) || Date.now(),
+      });
+    }
+    await reload();
+    toast('success', `导入 ${rows.length} 条`);
+  } catch (error) {
+    toast('error', error instanceof Error ? error.message : String(error));
+  }
+}
+
 function toggleEdit(id: string): void {
   editing.value = editing.value === id ? '' : id;
 }
@@ -229,6 +288,18 @@ onMounted(() => {
       <div class="vv-chips">
         <input v-model="favQuery" class="vv-input" style="flex: 1 1 auto; min-width: 0" placeholder="搜索名字、备注、标签" />
         <SheetSelect compact title="按语种筛选" :model-value="langFilter" :options="langOptions" @update="langFilter = $event" />
+        <SheetSelect compact title="按标签筛选" :model-value="tagFilter" :options="tagOptions" @update="tagFilter = $event" />
+      </div>
+      <div class="vv-chips is-right" style="padding-top: 6px">
+        <button class="vv-btn is-tiny" :disabled="!favorites.length" @click="exportLibrary">
+          <Icon name="download" :size="12" />
+          导出音色库
+        </button>
+        <label class="vv-btn is-tiny">
+          <Icon name="upload" :size="12" />
+          导入
+          <input type="file" accept="application/json,.json" style="display: none" @change="importLibrary" />
+        </label>
       </div>
       <p class="vv-hint" style="padding-top: 6px">
         {{ favorites.length ? `${favorites.length} 个收藏 · 默认按语种分组` : '还没有收藏。到「全部音色」里点 + 收藏几个。' }}
@@ -285,6 +356,20 @@ onMounted(() => {
           <div class="vv-set-row">
             <div class="vv-set-text"><span>独占绑定</span><small>绑了只给这个人用，不进随机库</small></div>
             <SheetSelect compact title="独占绑定" :model-value="row.exclusiveTo" :options="roleOptions" @update="saveRow(row, { exclusiveTo: $event })" />
+          </div>
+          <div class="vv-set-row">
+            <div class="vv-set-text"><span>参考音频</span><small>存着备用；接引擎要等参考音频通道</small></div>
+            <div class="vv-chips is-right">
+              <span v-if="row.refAudioName" class="vv-hint vv-ellipsis" style="max-width: 120px">{{ row.refAudioName }}</span>
+              <label class="vv-btn is-tiny">
+                <Icon name="upload" :size="12" />
+                {{ row.refAudio ? '换一个' : '上传' }}
+                <input type="file" accept="audio/*" style="display: none" @change="attachRefAudio(row, $event)" />
+              </label>
+              <button v-if="row.refAudio" class="vv-btn is-tiny is-ghost is-danger" title="去掉参考音频" @click="saveRow(row, { refAudio: undefined, refAudioName: undefined })">
+                <Icon name="close" :size="12" />
+              </button>
+            </div>
           </div>
           <div class="vv-chips is-right">
             <button class="vv-btn is-tiny is-ghost is-danger" @click="drop(row.id)">

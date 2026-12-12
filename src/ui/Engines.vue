@@ -1,8 +1,15 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue';
-import { defaultsOf, getEngine, listEngines } from '@/engines';
+import { computed, onMounted, reactive, ref } from 'vue';
+import { defaultsOf, getEngine, listEngines, syncCustomEngines, unregisterEngine } from '@/engines';
 import { cleanKey, keyTail, parseKeys } from '@/core/keys';
-import { updateConnection } from '@/core/settings';
+import {
+  addCustomChannel,
+  newCustomChannel,
+  removeCustomChannel,
+  updateConnection,
+  updateCustomChannel,
+  type CustomChannel,
+} from '@/core/settings';
 import { httpReason, request } from '@/core/http';
 import { toast } from '@/state/app';
 import { useSettings } from '@/state/useSettings';
@@ -30,35 +37,76 @@ import type { PickOption } from './pick';
 
 const settings = useSettings();
 
-/** 界面上真正给配置的引擎。其余一律当壳子排着，等点名再做。 */
+/** 界面上真正给配置的引擎。其余官方引擎一律当壳子排着，等点名再做。 */
 const VISIBLE = new Set(['fish']);
 
-/** 壳子：没有对应引擎的渠道（自定义中转 / 反代 / 兼容站），后面单独做。 */
-const SHELLS: Array<{ id: string; name: string; note: string }> = [
-  { id: 'custom', name: '自定义渠道', note: '中转 / 反代 / 第三方兼容站，接口定稿后再做' },
-];
+/** 自定义渠道的 id 前缀（`ch_`），和官方引擎区分开 */
+const isCustomChannel = (id: string): boolean => id.startsWith('ch_');
 
 type Channel = { id: string; name: string; scope: string; soon: boolean; note: string; docs?: string };
 
 const channels = computed<Channel[]>(() => {
-  const official: Channel[] = listEngines().map((def) => ({
-    id: def.id,
-    name: def.name,
-    scope: '官方',
-    soon: !VISIBLE.has(def.id),
-    note: VISIBLE.has(def.id)
-      ? `${def.name} 官方接口${def.docs ? '，有文档' : ''}`
-      : '引擎已经就绪，界面上暂时不露出（只留接口和注册位）',
-    docs: def.docs,
-  }));
-  const custom: Channel[] = SHELLS.map((shell) => ({
-    id: shell.id,
-    name: shell.name,
-    scope: '自定义',
-    soon: true,
-    note: shell.note,
-  }));
+  const defs = listEngines();
+  const official: Channel[] = defs
+    .filter((def) => !isCustomChannel(def.id))
+    .map((def) => ({
+      id: def.id,
+      name: def.name,
+      scope: '官方',
+      soon: !VISIBLE.has(def.id),
+      note: VISIBLE.has(def.id)
+        ? `${def.name} 官方接口${def.docs ? '，有文档' : ''}`
+        : '引擎已经就绪，界面上暂时不露出（只留接口和注册位）',
+      docs: def.docs,
+    }));
+  const custom: Channel[] = defs
+    .filter((def) => isCustomChannel(def.id))
+    .map((def) => {
+      const row = channelOf(def.id);
+      return {
+        id: def.id,
+        name: def.name,
+        scope: '自定义',
+        soon: false,
+        note: `${row?.api === 'fish' ? 'Fish' : 'OpenAI'} 兼容${row?.base ? ` · ${row.base}` : ' · 还没填地址'}`,
+      };
+    });
   return [...official, ...custom];
+});
+
+function channelOf(id: string): CustomChannel | undefined {
+  return (settings.value.customChannels || []).find((channel) => channel.id === id);
+}
+
+/* ── 自定义渠道的增 / 改 / 删（§6.5） ─────────────────────────────── */
+
+function addChannel(): void {
+  const channel = newCustomChannel(`自定义渠道 ${(settings.value.customChannels || []).length + 1}`);
+  addCustomChannel(channel);
+  syncCustomEngines();
+  pickId.value = channel.id;
+  toast('info', '新建好了，先填接口地址和密钥');
+}
+
+function patchChannel(id: string, patch: Partial<CustomChannel>): void {
+  updateCustomChannel(id, patch);
+  // 连接配置也跟着改：relay 就是根地址，模型同源
+  if (patch.base !== undefined) updateConnection(id, { relay: patch.base });
+  if (patch.model !== undefined) updateConnection(id, { model: patch.model });
+  syncCustomEngines();
+}
+
+function removeChannel(id: string): void {
+  removeCustomChannel(id);
+  unregisterEngine(id);
+  syncCustomEngines();
+  if (pickId.value === id) pickId.value = 'fish';
+  toast('info', '已删掉这个渠道');
+}
+
+onMounted(() => {
+  // 进来先对齐一次：设置里有几条自定义渠道，注册表里就该有几家
+  syncCustomEngines();
 });
 
 const pickId = ref('fish');
@@ -259,7 +307,13 @@ const relayApiOptions: PickOption[] = [
       <div class="vv-set-text"><span>渠道</span></div>
       <SheetSelect :model-value="pickId" :options="pickOptions" title="选择渠道" @update="(value) => (pickId = value)" />
     </div>
-    <p class="vv-hint" style="padding-top: 6px">{{ pick?.scope }} · {{ pick?.note }}</p>
+    <div class="vv-chips" style="padding-top: 6px">
+      <span class="vv-hint" style="flex: 1 1 auto">{{ pick?.scope }} · {{ pick?.note }}</span>
+      <button class="vv-btn is-tiny is-ghost" title="新建一个自定义渠道（中转 / 反代 / 兼容站）" @click="addChannel">
+        <Icon name="plus" :size="12" />
+        渠道
+      </button>
+    </div>
   </div>
 
   <!-- 壳子：占位置，不给控件 -->
@@ -282,12 +336,12 @@ const relayApiOptions: PickOption[] = [
         </a>
         <button
           v-if="def?.balance"
-          class="vv-btn is-tiny"
+          class="vv-btn is-tiny is-icon"
+          title="查余额"
           :disabled="busy[pickId] === 'balance'"
           @click="checkBalance(pickId)"
         >
-          <Icon name="wallet" :size="13" />
-          {{ busy[pickId] === 'balance' ? '查询中' : '查余额' }}
+          <Icon :name="busy[pickId] === 'balance' ? 'clock' : 'wallet'" :size="13" />
         </button>
         <button class="vv-btn is-tiny is-icon is-ghost" title="测通：发一个最小请求看链路通不通" :disabled="busy[pickId] === 'probe'" @click="probe(pickId)">
           <Icon :name="busy[pickId] === 'probe' ? 'clock' : 'alert'" :size="13" />
@@ -316,6 +370,39 @@ const relayApiOptions: PickOption[] = [
         />
       </div>
 
+      <!-- 自定义渠道自己的身份信息：名字 / 地址 / 接口格式 / 默认模型 -->
+      <template v-if="isCustomChannel(pickId)">
+        <div class="vv-set-row">
+          <div class="vv-set-text"><span>渠道名</span><small>只是显示用，方便你认</small></div>
+          <input class="vv-input" :value="channelOf(pickId)?.name || ''" @change="patchChannel(pickId, { name: ($event.target as HTMLInputElement).value.trim() || '自定义渠道' })" />
+        </div>
+        <div class="vv-set-row">
+          <div class="vv-set-text"><span>接口地址</span><small>根地址，不带 /v1/audio/speech</small></div>
+          <input class="vv-input" :value="channelOf(pickId)?.base || ''" placeholder="https://api.example.com" @change="patchChannel(pickId, { base: ($event.target as HTMLInputElement).value.trim() })" />
+        </div>
+        <div class="vv-set-row is-inline">
+          <div class="vv-set-text"><span>接口格式</span></div>
+          <SheetSelect
+            title="接口格式"
+            :model-value="channelOf(pickId)?.api || 'openai'"
+            :options="[
+              { value: 'openai', label: 'OpenAI 兼容', hint: '/v1/audio/speech' },
+              { value: 'fish', label: 'Fish 兼容', hint: '/v1/tts' },
+            ]"
+            @update="(value) => patchChannel(pickId, { api: value as 'openai' | 'fish' })"
+          />
+        </div>
+        <div class="vv-set-row">
+          <div class="vv-set-text"><span>默认模型</span><small>角色里还能单独覆盖</small></div>
+          <input class="vv-input" :value="channelOf(pickId)?.model || ''" placeholder="tts-1 / s2.1-pro …" @change="patchChannel(pickId, { model: ($event.target as HTMLInputElement).value.trim() })" />
+        </div>
+        <div class="vv-chips is-right" style="padding-top: 6px">
+          <button class="vv-btn is-tiny is-ghost is-danger" title="删掉这个渠道" @click="removeChannel(pickId)">
+            <Icon name="trash" :size="12" />
+            删除渠道
+          </button>
+        </div>
+      </template>
       <!-- 密钥：低频（配一次管半年），默认收起 -->
       <template v-if="def?.needsKey !== false">
         <button class="vv-group-head" type="button" :aria-expanded="isOpen('keys')" @click="toggle('keys')">

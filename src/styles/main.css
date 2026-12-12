@@ -2105,9 +2105,13 @@
 /* 角色设置：**弹窗**（不是全屏）。比设置弹层更高，四周留一点，进出有缩放过渡，
    不再整块糊上去，所以没有"突然全屏"的突兀感。 */
 .vv-modal-wrap {
-  position: absolute;
+  /* 关键修复（v0.2.15）：原来是 position: absolute，
+     而 .vv-body 是 position: relative + overflow-y: auto —— 弹窗的包含块变成滚动区的内容盒：
+     ① 只有内容区那么大，盖不住顶栏，看起来"没变大"；② 往下滚时弹窗会跟着内容跑。
+     改成 fixed 后包含块变成 .vv-panel（它有 backdrop-filter），弹窗才真盖住整个面板。 */
+  position: fixed;
   inset: 0;
-  z-index: 40;
+  z-index: 50;
   display: grid;
   place-items: center;
   padding: 10px;

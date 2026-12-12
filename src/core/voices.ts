@@ -30,6 +30,9 @@ export interface FavoriteVoice {
   lang: string;
   /** 独占绑定到某个角色名；空 = 谁都能用 */
   exclusiveTo: string;
+  /** 参考音频（§6.7.4：它是"音色"的属性，不是人物属性）；只存着，接引擎要等参考音频通道 */
+  refAudioName?: string;
+  refAudio?: Blob;
   at: number;
 }
 
@@ -48,6 +51,8 @@ function normalize(raw: any): FavoriteVoice {
     tags: Array.isArray(raw?.tags) ? raw.tags.map((tag: unknown) => String(tag)).filter(Boolean) : [],
     lang: String(raw?.lang || ''),
     exclusiveTo: String(raw?.exclusiveTo || ''),
+    refAudioName: raw?.refAudioName ? String(raw.refAudioName) : undefined,
+    refAudio: raw?.refAudio instanceof Blob ? raw.refAudio : undefined,
     at: Number(raw?.at) || Date.now(),
   };
 }
