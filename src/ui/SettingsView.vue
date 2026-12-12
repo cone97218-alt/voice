@@ -1,4 +1,4 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 import { computed, reactive, ref } from 'vue';
 import Field from './Field.vue';
 import Icon from './Icon.vue';
@@ -255,7 +255,7 @@ const demoSource = computed(() => {
     .split('{译文}')
     .join('The rain has not stopped.')
     .split('{角色}')
-    .join('柏宝')
+    .join('郁森')
     .split('{情绪}')
     .join('平静')
     .split('{文本}')
@@ -267,7 +267,7 @@ const demoProblems = computed(() => dialogueProblems(demoSource.value, demoLines
 const demoHtml = computed(() => renderDialogue(demoLines.value));
 
 const rulesPreview = computed(() =>
-  rulesFor([{ name: '柏宝', engine: 'fish', model: 's2.1-pro' }], { rules: rules as Record<RuleId, string> }),
+  rulesFor([{ name: '郁森', engine: 'fish', model: 's2.1-pro' }], { rules: rules as Record<RuleId, string> }),
 );
 
 function saveFormat(): void {
@@ -535,8 +535,8 @@ function resetAll(): void {
       </div>
       <div class="vv-set-row is-switch">
         <div class="vv-set-text">
-          <span>自动配音</span>
-          <small>正文回复完成后自动跑一次标注（拓展一）；关掉就只在你点「配音」时跑</small>
+          <span>新回复自动标注</span>
+          <small>每来一条新回复，自动让文字模型标一次台词（不生成语音）；关掉就只在你点楼层按钮时才标</small>
         </div>
         <button
           type="button"

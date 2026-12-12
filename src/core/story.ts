@@ -1,4 +1,4 @@
-import { getSTContext, hostDocument, hostWindow, notify } from './env';
+﻿import { getSTContext, hostDocument, hostWindow, notify } from './env';
 import { activeDialogueFormat, getSettings } from './settings';
 import { knownFormats, dialogueProblems, parseDialogue, plainDialogue, tagRangeOf, type DialogueLine } from './protocol';
 import { findSounds, listSounds, parseSounds, pickSound, variation, type SoundTag } from './sounds';
@@ -190,7 +190,7 @@ function isStoryTextNode(node: Element): boolean {
   const mes = node.closest('.mes') as HTMLElement | null;
   if (!mes) return false;
   if (mes.getAttribute('is_user') === 'true' || mes.classList.contains('is_user')) return false;
-  if (mes.getAttribute('is_system') === 'true') return false;
+  // v0.3.0：隐藏楼（is_system）也要装饰（用户 2026-12-13 要的），不再拦它
   if (node.closest('.mes_reasoning, pre, code, #curEditTextarea, textarea, .vv-json')) return false;
   return true;
 }
@@ -1122,6 +1122,7 @@ function ctxOf(): any {
 /** 这一楼是不是可以配音的 AI 楼 */
 function isAiMessage(mesid: number): boolean {
   const message = ctxOf()?.chat?.[mesid];
+  // 隐藏楼（is_system）也算：只要是正文、不是用户自己说的，就能标 / 播放
   return !!message && message.is_user !== true && String(message.mes || '').trim().length > 0;
 }
 
@@ -1150,17 +1151,13 @@ function messageButton(mesid: number): HTMLButtonElement | null {
 
 const FLOOR_MENU_ID = 'vv-floor-menu';
 
-/** 「更多」里的那颗按钮：声波 + 笔（不用现成图标，避免和酒馆自带按钮撞脸） */
-const FLOOR_BTN_SVG =
-  '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11v2M6.5 8.5v7M10 5v14M13.5 9v6"/><path d="M17.5 15.5l3.2-3.2a1.4 1.4 0 0 0-2-2l-3.2 3.2-.5 2.5 2.5-.5Z"/></svg>';
+/** 「更多」里的那颗按钮：用酒馆自带的 Font Awesome（跟宿主的字号 / 颜色一起变，不会突兀） */
+const FLOOR_BTN_SVG = '<i class="fa-solid fa-closed-captioning" aria-hidden="true"></i>';
 
 const FLOOR_ICONS: Record<string, string> = {
-  annotate:
-    '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19h5"/><path d="M14.5 4.5l5 5L9 20H4v-5L14.5 4.5Z"/></svg>',
-  'annotate-play':
-    '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10v4M6.5 7v10M10 4.5v15"/><path d="M14 9.5l6 3.5-6 3.5v-7Z"/></svg>',
-  play:
-    '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M7 5.5l11 6.5L7 18.5v-13Z"/></svg>',
+  annotate: '<i class="fa-solid fa-closed-captioning" aria-hidden="true"></i>',
+  'annotate-play': '<i class="fa-solid fa-volume-high" aria-hidden="true"></i>',
+  play: '<i class="fa-solid fa-play" aria-hidden="true"></i>',
 };
 
 let closeMenuOutside: ((event: Event) => void) | null = null;

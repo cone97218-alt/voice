@@ -11,11 +11,11 @@
 export type RuleId = 'wrapper' | 'style' | 'fish' | 's1' | 'drama' | 'eleven' | 'mini' | 'mimo' | 'doubao';
 
 export const RULE_TITLES: Record<RuleId, string> = {
-  wrapper: '总则（包在所有规则外面）',
-  style: '朗读风格（全局追加：ASMR / 温柔…）',
-  fish: 'Fish Audio · S2 / S2.1（英文短标签）',
-  s1: 'Fish Audio · S1（固定词表）',
-  drama: 'Fish Audio · S3 / Drama（说戏式）',
+  wrapper: '总则',
+  style: '朗读风格',
+  fish: 'Fish Audio · S2 / S2.1',
+  s1: 'Fish Audio · S1',
+  drama: 'Fish Audio · S3 / Drama',
   eleven: 'ElevenLabs v3 / v4',
   mini: 'MiniMax',
   mimo: '小米 MiMo',
@@ -40,10 +40,12 @@ export const DEFAULT_RULES: Record<RuleId, string> = {
     '- 原文：严格保留原文，不删改、不替换、不翻译、不重排；只调整情绪字段和允许使用的声音标签。',
   ].join('\n'),
   fish: [
-    '情绪写在句首的英文方括号里，全小写，一个词或很短的短语，例如 [sad]、[soft]、[whispering]。',
-    '句中还可以插 1–2 个声音标签，例如 [laughing]、[sighing]；一句里总共不超过 3 个。',
-    '停顿用 [break]（短停）或 [long-break]（长停）；要强调某个词，把 [emphasis] 贴在那个词前面。',
-    '不要写程度修饰词（very / slightly），不要往方括号里塞中文，也不要写动作描写。',
+    '情绪写在句首的英文方括号里，全小写，一个词或很短的短语，例如 [sad]、[soft]、[trying to hold back tears]。',
+    '句中语气变了，就在变化的地方再插一个方括号；语气和声音标签可以放在任意位置。',
+    '常用声音标签：[in a hurry tone]、[shouting]、[screaming]、[whispering]、[soft tone]、[emphasis]、[laughing]、[chuckling]、[sobbing]、[crying loudly]、[sighing]、[groaning]、[panting]、[gasping]、[yawning]、[clear throat]、[break]、[long-break]。',
+    '[emphasis] 紧贴在要加重的那个词前面；[break] 是短停顿、[long-break] 是长停顿；笑、叹气、抽泣这类声音标签后面最好跟上对应的字（[laughing] 哈哈、[sighing] 唉……）。',
+    '一句以一个主情绪为主，最多再叠两个（例如 [sad][whispering]），不要互相矛盾，也不要在很短的句子里堆标签。',
+    '方括号里只写声音怎么出来，用英文，不写动作和场景，不用圆括号。省略号、破折号会读出犹豫和停顿，可以配合着用。',
   ].join('\n'),
   s1: '情绪只能从固定英文词表里选一个，写成句首圆括号，例如 (sad)、(angry)、(happy)。不要自造词，也不要写短语。',
   drama: [

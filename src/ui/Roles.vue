@@ -1,4 +1,4 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 import { computed, reactive, ref } from 'vue';
 import { audition, voiceStatus } from '@/core/tts';
 import { currentCardId, currentCharacterName, currentChatId } from '@/core/env';
@@ -17,7 +17,7 @@ import Icon from './Icon.vue';
  * [角色音色]                            [+ 添加]
  * 3 个人 · 2 个可以出声 · 点一个人改设置
  * ─────────────────────────────────────────
- * 柏宝   female-shaonv · zh         角色  ✓   ▶  ›
+ * 郁森   female-shaonv · zh         角色  ✓   ▶  ›
  * 林晚   7f92f8af… · ja             聊天  !   ▶  ›
  * ```
  * 点一个人（或点「添加」）打开**全屏的角色设置页**（`RoleEditor.vue`）；

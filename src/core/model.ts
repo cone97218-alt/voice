@@ -41,9 +41,9 @@ export function modelReady(): boolean {
  * 标注用的 system 提示词：**由用户在「提示词」页编辑的那几块拼出来**（v0.3.0 起）。
  * 变量（台词格式 / 朗读规则 / 朗读风格 / 音效清单 / 角色表）在 core/prompts.ts 里替换。
  */
-export function annotationRules(): Promise<string> {
-  return import('./prompts').then(({ annotationSystem, loadBlocks, promptVars }) =>
-    promptVars().then((vars) => annotationSystem(loadBlocks(), vars)),
+export function annotationRules(): Promise<{ system: string; afterStory: string }> {
+  return import('./prompts').then(({ annotationParts, loadBlocks, promptVars }) =>
+    promptVars().then((vars) => annotationParts(loadBlocks(), vars)),
   );
 }
 
@@ -126,14 +126,17 @@ export async function annotateReply(
   if (text.length > MAX_BRIEF) throw new Error('这一楼太长（超过 12000 字），建议拆楼再配');
 
   // v0.3.0：提示词不再是写死在代码里的常量，而是「提示词」页里那几块（变量在这里替换）
-  const rules = await annotationRules();
-  if (!rules.trim()) throw new Error('提示词页里一块启用的都没有：先去把「任务与铁律」那块打开');
-  const presetId = ensurePreset(rules);
+  const parts = await annotationRules();
+  if (!parts.system.trim()) throw new Error('提示词页里一块启用的都没有：先去把「任务与铁律」那块打开');
+  const presetId = ensurePreset(parts.system);
   if (!presetId) throw new Error('柏宝绘的文字预设接口不可用（版本太旧？需要 0.6.0+）');
+
+  // 正文后面还有内容（插槽之后那些块）→ 接在正文末尾一起当 user 发，这就是"先正文、再强调"
+  const brief = parts.afterStory ? `${text}\n\n${parts.afterStory}` : text;
 
   const result = await bridge.generateText({
     presetId,
-    brief: text,
+    brief,
     channel: options.channel === 'main' ? 'main' : 'sub',
   });
   const annotated = clean(result?.text || '');

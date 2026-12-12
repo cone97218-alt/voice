@@ -32,10 +32,16 @@ export interface PromptBlock {
 const STORE_KEY = 'st-voice:prompts:v2';
 const LEGACY_KEY = 'st-voice:prompts:v1';
 
+/**
+ * 正文插槽：用户把 `{{正文}}` 写在任意一块里，这一块**前面**的内容进 system，
+ * 后面的内容接在正文之后（user 消息末尾）——"先正文、再强调"（用户 2026-12-13 要的）。
+ */
+export const STORY_SLOT = '{{正文}}';
+
 export const DEFAULT_BLOCKS: PromptBlock[] = [
   {
     id: 'task',
-    title: '任务与铁律（原文不许改）',
+    title: '任务与铁律',
     enabled: true,
     text: [
       '【任务】你是「配音标注器」，不是作者。用户给你一楼已经写好的正文，你的唯一工作是把里面的对白、心声、电话和音效标成指定格式，然后**原样返回整楼正文**。',
@@ -48,7 +54,7 @@ export const DEFAULT_BLOCKS: PromptBlock[] = [
   },
   {
     id: 'cover',
-    title: '哪些话要标（覆盖要全）',
+    title: '哪些话要标',
     enabled: true,
     text: [
       '【必须覆盖】每一次真正说出口的台词都要标：问候、短答、单个语气词（"嗯""啊？"）、被打断的半句、连续几句、一段里的多句，全都一个不落。',
@@ -58,35 +64,36 @@ export const DEFAULT_BLOCKS: PromptBlock[] = [
   },
   {
     id: 'format',
-    title: '台词格式与字段要求',
+    title: '台词格式',
     enabled: true,
     text: [
       '【格式】每一组台词写成：{{台词格式}}',
-      '字段要求：',
-      '- 译文：完整、自然的中文，对应这一组台词的全部内容；不是概括，不许截短、不许用省略号代替后半句。',
-      '- 角色：说话人的名字，和角色表里的写法一致；不要把占位符原样抄下来。',
-      '- 情绪：一个英文情绪词（可带一个英文短语），按下方"情绪写法"的引擎规则来；不写程度修饰词（very / slightly / extremely 等）。',
-      '- 文本：这一组台词的**完整原语言原文**，逐字照抄，只允许追加引擎认可的声音标签（见"情绪写法"）。',
-      '- 中文本就是台词语言时：译文与文本是同一整句，把整句完整写两遍（去掉标签和停顿标记后一字不差），不能把一句话拆成"前半句在译文、后半句在文本"。',
-      '- 字段里出现 `"` `<` `>` `&` 这类字符，用 HTML 实体转义（&quot; &lt; &gt; &amp;）。',
-      '- 标签必须成对闭合；不要把整组标记写进代码块。',
+      '四个字段到底是什么意思（最容易搞混，按这里理解）：',
+      '- `{角色}`：说话人的名字，和角色表里的写法一致，不要原样抄占位符。',
+      '- `{情绪}`：这一句的情绪，按下方"情绪与声音标签写法"的引擎规则来；一个英文情绪词，可带很短的短语，不写 very / slightly 这类程度词。',
+      '- `{文本}`：**要念出来的那句原文**——这一组台词的完整原语言台词，逐字照抄，只允许追加引擎认可的声音标签。',
+      '- `{译文}`：**给人看的那句中文**，不是念出来的。原语言本来就是中文时，译文和文本是同一整句：两边都写完整，去掉标签和停顿时两边一字不差；是外语时，译文是这句原文的完整、自然的中文翻译（不概括、不漏译、不用省略号代替后半句）。',
+      '长台词按句或短意群拆成多组，每组各自完整；换说话者或中间插入旁白时另起一组。',
+      '字段里出现 `"` `<` `>` `&` 这类字符，用 HTML 实体转义（&quot; &lt; &gt; &amp;）；标签必须成对闭合，不要把整组标记写进代码块。',
     ].join('\n'),
   },
   {
     id: 'mind',
-    title: '心声 / 电话 / 引号变体',
+    title: '心声与电话',
     enabled: true,
     text: [
-      '【心声】心里说的话也要念出来。原文里可能用括号包住、可能是引号、可能用斜体、也可能**完全没有标点**（自由间接引语）。只要上下文能看出"这个人在心里说话"、且这段话有可念的内容，就给它标一组，并在情绪里体现"低声 / 克制"这类内心感。找不到括号不是不标的理由；但纯叙述、纯描写仍然不标。',
+      '【心声】正文里被星号 `*…*` 包住的是心里想的话，这些同样要配音，不能漏。照样标一组，情绪字段开头写「心声·」，例如 `心声·不安`。',
+      '有的心声用括号或引号包住，有的干脆没有标点（自由间接引语）：只要上下文能看出"这个人在心里说话"、且这段话有可念的内容，就按心声标。纯叙述、纯描写仍然不标。',
       '',
-      '【电话 / 语音消息 / 广播】这类对白同样要标。它**不一定**是某个固定写法：可能是「」空心直角引号、【】中文黑方括号、""双引号、或者写成"电话那头传来……"；也可能是无引号的转述。只要剧情里是以引号 / 括号包住的对话，或者明确是电话里在说话，就按台词标，并在情绪字段前加 `电话:` 前缀（我们靠这个前缀加电话音效）。',
+      '【电话】隔着电话、听筒、广播传来的话，情绪字段开头写「电话·」，例如 `电话·开心`。',
+      '电话不一定被写成某个固定格式：可能是「」空心直角引号、【】中文黑方括号、""双引号，也可能是"电话那头传来……"这种转述。只要剧情里是以引号 / 括号包住的对话，或明确是电话里在说话，就按台词标。',
       '',
       '【宁缺毋滥】说话人明确才标。上下文根本判断不出是谁在说时，宁可不标，也不要硬派给某个角色——标错人比不标更糟。',
     ].join('\n'),
   },
   {
     id: 'sfx',
-    title: '音效标记（只能从清单里挑）',
+    title: '音效标记',
     enabled: true,
     text: [
       '【音效】在"读到这里应该听见"的地方插标记：`<sfx>名字|轻重</sfx>`（轻重写 轻 或 重，可省略）；氛围 / 环境底噪用 `<ambience>名字</ambience>`。',
@@ -98,24 +105,44 @@ export const DEFAULT_BLOCKS: PromptBlock[] = [
   },
   {
     id: 'engine',
-    title: '情绪 / 声音标签写法（按各角色的引擎）',
+    title: '情绪与声音标签写法',
     enabled: true,
     text: ['各说话者的引擎不一样，标法也不一样，按下面的规则写：', '', '{{朗读规则}}', '', '【在场角色】{{角色表}}'].join('\n'),
   },
   {
     id: 'style',
-    title: '朗读风格（全局，可清空）',
+    title: '朗读风格',
     enabled: true,
     text: '{{朗读风格}}',
   },
   {
+    id: 'slot',
+    title: '正文插槽',
+    enabled: true,
+    text: [
+      '下面是这一楼的正文。请在它上面完成全部标注，然后在它后面按输出要求交付。',
+      '',
+      STORY_SLOT,
+    ].join('\n'),
+  },
+  {
     id: 'output',
-    title: '输出要求（收尾）',
+    title: '输出要求',
     enabled: true,
     text: [
       '【输出】只输出标注后的整楼正文：第一个字就是正文的第一个字，最后一个字就是正文的最后一个字。',
       '不要写"好的""以下是"这类开场白，不要加标题，不要用代码块包起来，不要额外解释你做了什么。',
-      '输出前在心里过一遍：每句台词是否都有标记；每组译文与文本是否逐句对应、没有漏译也没有多写；所有标签是否闭合；音效名字是否都在清单里。核对过程不要写出来。',
+      '输出前在心里过一遍：每句台词是否都有标记；每组译文与文本是否逐句对应、没有漏译也没有多写；所有标签是否闭合；音效名字是否都在清单里；心声和电话有没有漏。核对过程不要写出来。',
+    ].join('\n'),
+  },
+  {
+    id: 'free',
+    title: '自由正文模式',
+    enabled: false,
+    text: [
+      '【自由正文配音】正文显示与配音标签分开：保留正文原来的语言、引号、翻译括号与排版，不为插件强制改成中文，也不强制写中文译文。',
+      '每段发言之后附一个 {{台词格式}}，角色、情绪和朗读原文完整填写，内容与对应的发言一致。长台词可按情绪拆成 1–3 段，换说话者另起标签。',
+      '台词外的叙述继续照常输出，不写进配音标签；不要在朗读原文里重复显示用的那句中文。',
     ].join('\n'),
   },
 ];
@@ -216,21 +243,45 @@ export function renderBlock(block: PromptBlock, vars: PromptVars): string {
 }
 
 /**
- * 最终发给文字模型的那一段 system 文本：**启用的块按顺序拼起来**。
- * 空块（比如朗读风格被清空）直接跳过，不留空行。
+ * 拼出最终的两段：
+ * - `system`：正文**之前**要发给文字模型的所有块
+ * - `afterStory`：插槽那一块（以及它后面所有块）里**正文之后**的内容，接在正文末尾一起当 user 发出去
+ *
+ * 哪一块写了 `{{正文}}`，插槽就落在哪里；没有任何块写插槽时，正文自己独占 user 消息。
  */
-export function annotationSystem(blocks: PromptBlock[], vars: PromptVars): string {
-  return blocks
-    .filter((block) => block.enabled)
-    .map((block) => renderBlock(block, vars).trim())
-    .filter(Boolean)
-    .join('\n\n');
+export function annotationParts(blocks: PromptBlock[], vars: PromptVars): { system: string; afterStory: string } {
+  const before: string[] = [];
+  const after: string[] = [];
+  let suffix = false;
+  for (const block of blocks) {
+    if (!block.enabled) continue;
+    const text = renderBlock(block, vars).trim();
+    if (!text) continue;
+    const at = text.indexOf(STORY_SLOT);
+    if (at < 0) {
+      // 插槽之后的所有块，一律排到正文后面去（"先正文、再强调"）
+      (suffix ? after : before).push(text);
+      continue;
+    }
+    suffix = true;
+    const head = text.slice(0, at).trim();
+    const tail = text.slice(at + STORY_SLOT.length).trim();
+    if (head) before.push(head);
+    if (tail) after.push(tail);
+  }
+  return { system: before.join('\n\n'), afterStory: after.join('\n\n') };
 }
 
-/** 预览：system（我们发的规则）+ user（这一楼正文） */
+/** 兼容旧调用：只要 system 部分 */
+export function annotationSystem(blocks: PromptBlock[], vars: PromptVars): string {
+  return annotationParts(blocks, vars).system;
+}
+
+/** 预览：system（正文前）+ user（正文 + 正文后） */
 export function previewAnnotation(blocks: PromptBlock[], vars: PromptVars): { system: string; user: string } {
+  const { system, afterStory } = annotationParts(blocks, vars);
   return {
-    system: annotationSystem(blocks, vars),
-    user: '（这一楼正文原样放在这里，作为 user 消息发给文字模型）',
+    system,
+    user: `（这一楼正文原样放在这里，作为 user 消息）${afterStory ? `\n\n${afterStory}` : ''}`,
   };
 }

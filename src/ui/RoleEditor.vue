@@ -4,7 +4,7 @@ import { getEngine, listEngines } from '@/engines';
 import { audition } from '@/core/tts';
 import { parseAliases, testLineFor, type RoleBinding, type RoleScope } from '@/core/settings';
 import { translateText } from '@/core/translate';
-import { addFavorite, listFavorites, saveFavorite, AGES, FIXED_TAGS, GENDERS, type FavoriteVoice } from '@/core/voices';
+import { addFavorite, listFavorites, saveFavorite, AGES, GENDERS, type FavoriteVoice } from '@/core/voices';
 import { app, playBlob, toast } from '@/state/app';
 import { hostDocument } from '@/core/env';
 import { useSettings } from '@/state/useSettings';
@@ -160,7 +160,7 @@ async function favoriteCurrent(): Promise<void> {
     // v0.3.0：收藏完**就地展开这张音色卡**（原来要先关角色、再去音色页，太绕）
     favEdit.value = { ...row };
     app.voiceEdit = row.id;
-    toast('success', '已收藏：下面把性别 / 年龄 / 分组 / 标签补一下，改完自动存');
+    toast('success', '已收藏：下面把名字 / 分组 / 性别 / 年龄补一下，改完自动存');
   } catch (error) {
     toast('error', error instanceof Error ? error.message : String(error));
   }
@@ -176,12 +176,6 @@ async function saveFav(patch: Partial<FavoriteVoice>): Promise<void> {
   } catch (error) {
     toast('error', error instanceof Error ? error.message : String(error));
   }
-}
-
-function toggleFavTag(tag: string): void {
-  const row = favEdit.value;
-  if (!row) return;
-  void saveFav({ tags: row.tags.includes(tag) ? row.tags.filter((item) => item !== tag) : [...row.tags, tag] });
 }
 
 const FAV_GENDERS = [{ value: '', label: '不指定' }, ...GENDERS.map(([id, label]) => ({ value: id, label }))];
@@ -302,7 +296,7 @@ async function translateLine(): Promise<void> {
           <input
             class="vv-input"
             :value="draft.alias"
-            placeholder="小柏、阿柏"
+            placeholder="小森、森森"
             @change="draft.alias = ($event.target as HTMLInputElement).value"
           />
         </div>
@@ -390,21 +384,6 @@ async function translateLine(): Promise<void> {
               <div class="vv-fav-field">
                 <label>年龄</label>
                 <SheetSelect compact title="年龄" :model-value="favEdit.age || ''" :options="FAV_AGES" @update="saveFav({ age: $event })" />
-              </div>
-            </div>
-            <div class="vv-fav-field">
-              <label>标签（固定词表）</label>
-              <div class="vv-chips">
-                <button
-                  v-for="tag in FIXED_TAGS"
-                  :key="tag"
-                  type="button"
-                  class="vv-chip"
-                  :class="{ 'is-on': favEdit.tags.includes(tag) }"
-                  @click="toggleFavTag(tag)"
-                >
-                  {{ tag }}
-                </button>
               </div>
             </div>
             <div class="vv-chips is-right">

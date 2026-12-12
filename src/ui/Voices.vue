@@ -5,7 +5,6 @@ import { audition } from '@/core/tts';
 import { testLineFor } from '@/core/settings';
 import {
   AGES,
-  FIXED_TAGS,
   GENDERS,
   addFavorite,
   listFavorites,
@@ -16,7 +15,6 @@ import {
   voiceGenders,
   voiceGroups,
   voiceLangs,
-  voiceTags,
   type FavoriteVoice,
 } from '@/core/voices';
 import { app, playBlob, stopAudio, toast } from '@/state/app';
@@ -53,7 +51,6 @@ const favorites = ref<FavoriteVoice[]>([]);
 const favQuery = ref('');
 const engineFilter = ref('');
 const langFilter = ref('');
-const tagFilter = ref('');
 const groupFilter = ref('');
 const genderFilter = ref('');
 const ageFilter = ref('');
@@ -78,10 +75,6 @@ const engineOptions = computed(() => [
 const langOptions = computed(() => [
   { value: '', label: '语种' },
   ...voiceLangs(favorites.value).map((lang) => ({ value: lang, label: lang.toUpperCase() })),
-]);
-const tagOptions = computed(() => [
-  { value: '', label: '标签' },
-  ...voiceTags(favorites.value).map((tag) => ({ value: tag, label: tag })),
 ]);
 const groupOptions = computed(() => [
   { value: '', label: '分组' },
@@ -114,7 +107,6 @@ const filteredFavorites = computed(() => {
   return favorites.value.filter((row) => {
     if (engineFilter.value && row.engine !== engineFilter.value) return false;
     if (langFilter.value && row.lang !== langFilter.value) return false;
-    if (tagFilter.value && !row.tags.includes(tagFilter.value)) return false;
     if (groupFilter.value && String(row.group || '') !== groupFilter.value) return false;
     if (genderFilter.value && row.gender !== genderFilter.value) return false;
     if (ageFilter.value && row.age !== ageFilter.value) return false;
@@ -128,13 +120,12 @@ const filteredFavorites = computed(() => {
 const headerText = computed(() => {
   if (langFilter.value) return langFilter.value.toUpperCase();
   if (groupFilter.value) return groupFilter.value;
-  if (tagFilter.value) return `# ${tagFilter.value}`;
   if (engineFilter.value) return engineName(engineFilter.value);
   return '';
 });
 
 const filterCount = computed(
-  () => [engineFilter.value, langFilter.value, tagFilter.value, groupFilter.value, genderFilter.value, ageFilter.value].filter(Boolean).length,
+  () => [engineFilter.value, langFilter.value, groupFilter.value, genderFilter.value, ageFilter.value].filter(Boolean).length,
 );
 
 const previewText = computed(() => testLineFor(settings.value.general.defaultLanguage, settings.value.general.testLines));
@@ -234,17 +225,6 @@ async function saveRow(row: FavoriteVoice, patch: Partial<FavoriteVoice>): Promi
   }
 }
 
-
-function dropTag(row: FavoriteVoice, tag: string): void {
-  void saveRow(row, { tags: row.tags.filter((item) => item !== tag) });
-}
-
-/** 固定词表标签：点一下勾上 / 再点去掉 */
-function toggleTag(row: FavoriteVoice, tag: string): void {
-  if (row.tags.includes(tag)) dropTag(row, tag);
-  else void saveRow(row, { tags: [...row.tags, tag] });
-}
-
 function commitGroup(row: FavoriteVoice): void {
   const value = groupDraft.value.trim();
   groupDraft.value = '';
@@ -317,7 +297,6 @@ async function importLibrary(event: Event): Promise<void> {
 function clearFilters(): void {
   engineFilter.value = '';
   langFilter.value = '';
-  tagFilter.value = '';
   groupFilter.value = '';
   genderFilter.value = '';
   ageFilter.value = '';
@@ -419,7 +398,6 @@ onMounted(() => {
       <div class="vv-chips is-nowrap vv-filter-row" style="padding-top: 6px">
         <SheetSelect compact title="按性别筛选" :model-value="genderFilter" :options="genderOptions" @update="((genderFilter = $event), (limit = 60))" />
         <SheetSelect compact title="按年龄筛选" :model-value="ageFilter" :options="ageOptions" @update="((ageFilter = $event), (limit = 60))" />
-        <SheetSelect compact title="按标签筛选" :model-value="tagFilter" :options="tagOptions" @update="((tagFilter = $event), (limit = 60))" />
       </div>
       <div class="vv-chips is-right" style="padding-top: 6px">
         <button v-if="filterCount || favQuery" class="vv-btn is-tiny is-ghost" @click="clearFilters">
@@ -465,7 +443,7 @@ onMounted(() => {
               {{ row.note || row.voice }}
             </span>
           </span>
-          <span v-for="tag in row.tags.slice(0, 2)" :key="tag" class="vv-scope">{{ tag }}</span>
+         
           <button class="vv-btn is-icon is-ghost" :disabled="busy[row.id] === 'play'" title="试听" @click.stop="auditionOne({ engine: row.engine, voice: row.voice, lang: row.lang, id: row.id })">
             <Icon :name="busy[row.id] === 'play' ? 'clock' : 'play'" :size="14" />
           </button>
@@ -476,7 +454,7 @@ onMounted(() => {
 
         <!-- 就地展开的编辑表单：标题在上、控件在下、占满整行 -->
         <div v-if="editing === row.id" class="vv-fav-form">
-          <p v-if="freshId === row.id" class="vv-hint">刚收藏进来：起个名字，顺手分个组、打上标签、选个语种，以后找起来就快了。</p>
+          <p v-if="freshId === row.id" class="vv-hint">刚收藏进来：起个名字，顺手分个组、选个性别年龄和语种，以后找起来就快了。</p>
 
           <div class="vv-fav-field">
             <label>名字</label>
@@ -522,28 +500,6 @@ onMounted(() => {
             <button class="vv-btn is-tiny is-primary" @click="commitGroup(row)">加</button>
           </div>
 
-          <div class="vv-fav-field">
-            <label>标签（固定词表，点一下勾上）</label>
-            <div v-if="row.tags.length" class="vv-chips">
-              <span v-for="tag in row.tags" :key="tag" class="vv-chip is-on">
-                {{ tag }}
-                <span class="vv-chip-x" title="去掉这个标签" @click="dropTag(row, tag)"><Icon name="close" :size="10" /></span>
-              </span>
-            </div>
-            <div class="vv-chips">
-              <button
-                v-for="tag in FIXED_TAGS"
-                :key="tag"
-                type="button"
-                class="vv-chip"
-                :class="{ 'is-on': row.tags.includes(tag) }"
-                @click="toggleTag(row, tag)"
-              >
-                {{ tag }}
-              </button>
-            </div>
-            <p class="vv-hint">性别 / 年龄是内置的固定项（筛选下拉用的就是它们）；标签只能从上面这些里勾，自己起分类请用「分组」。</p>
-          </div>
 
           <div class="vv-fav-field">
             <label>独占绑定</label>

@@ -1,4 +1,4 @@
-import { hostWindow, notify } from './env';
+﻿import { hostWindow, notify } from './env';
 import { DEFAULT_FORMAT, builtinVoiceFormat, compileFormat } from './protocol';
 
 /**
@@ -76,7 +76,7 @@ export interface RoleBinding {
 }
 
 /**
- * 别名可以写多个：用「、」「，」「,」「;」或空格分隔都认（`柏宝、小柏 阿柏` → 三个）。
+ * 别名可以写多个：用「、」「，」「,」「;」或空格分隔都认（`郁森、小森 森森` → 三个）。
  * 正文配音要用别名指代这个人时，拿这个函数拆。
  */
 export function parseAliases(text: string | undefined): string[] {
