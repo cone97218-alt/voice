@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 正文配音的台词格式与解析（WORK.md §7-D1/D2/D3/D4/D5/D6）。
  *
  * 这里是**照小手机 `core/protocol.js` 原样搬过来的纯函数部分**（去掉了 promptPlan / preset 那些耦合），
@@ -6,6 +6,9 @@
  *
  * - **成对格式**：`“{译文}”<tts>{角色}|{情绪}|{文本}</tts>`
  * - **自由正文**：`<tts>郁森|平静|台词</tts>`（也可能只有 `角色|原文` 两段）
+ * - **标签内文的两种写法**（`<tts>` 和 `<i-tts>` 都一样）：
+ *   3 段 `角色|情绪|原文`；4 段 `角色|情绪|译文|原文`。
+ *   模型两种都爱写，**两种都必须读得出来**（用户 2026-12-13 明确要求）。
  * - **旧格式**：`<tts role="郁森" emotion="平静">台词</tts>`
  * - **短标签**：`<i-tts>…</i-tts>` 和 `<tts>` **完全等价**（小手机「使用小手机短标签」开关的产物，
  *   两套必须都能读；`i-tts` 只是标签名短，语义一模一样）
@@ -41,6 +44,39 @@ export interface DialogueLine {
   tagOnly?: boolean;
   /** 连译文一起算的显示起点（自由正文里前面那句引号话） */
   displayStart?: number;
+  /** 译文写在标签里（4 段写法：角色|情绪|译文|原文），正文里没有再写一遍 */
+  translationFromTag?: boolean;
+  /** 心声用 `*…*` / `*“…”*` 标出来的（情绪里没写「心声·」也要按心声处理） */
+  innerMark?: boolean;
+}
+
+/**
+ * 标签内文的分段（`|` 和全角 `｜` 都认）：
+ * - 3 段 = `角色|情绪|原文`
+ * - 4 段 = `角色|情绪|译文|原文`
+ *
+ * 两段式（`角色|原文`）只给 `looseLines` 的老楼层兜底用，不在这里认。
+ */
+export interface VoiceFields {
+  role: string;
+  emotion: string;
+  translation: string;
+  text: string;
+  /** 是不是 4 段写法（译文就在标签里） */
+  four: boolean;
+}
+
+export function splitVoiceFields(inner: string): VoiceFields | null {
+  const parts = String(inner ?? '').replace(/｜/g, '|').split('|');
+  if (parts.length < 3 || parts.length > 4) return null;
+  const role = decodeText(parts[0]).trim();
+  const emotion = decodeText(parts[1]).trim();
+  const four = parts.length === 4;
+  const translation = four ? decodeText(parts[2]).trim() : '';
+  const text = decodeText(parts[parts.length - 1]);
+  if (!role || role.length > 100 || emotion.length > 100) return null;
+  if (isPlaceholderRole(role) || !text.trim()) return null;
+  return { role, emotion, translation, text, four };
 }
 
 export interface TagProblem {
@@ -157,6 +193,50 @@ function partsOf(format: string): FormatParts {
   return { literals, names };
 }
 
+/* ── 标签内文（3 段 / 4 段） ─────────────────────────────────────────── */
+
+/** 把某一行的标签内文取出来；配对格式的译文本就在标签外面，这里只补角色 / 情绪 / 原文 */
+function tagFieldsOf(source: string, line: DialogueLine): VoiceFields | null {
+  const from = Math.max(0, line.displayStart ?? line.start);
+  const slice = source.slice(from, line.end);
+  const match = /<(?:i-)?tts\b[^>]*>([\s\S]*?)<\/(?:i-)?tts>/i.exec(slice);
+  return match ? splitVoiceFields(match[1]) : null;
+}
+
+/**
+ * 用标签内文校正一行：4 段写法把「译文」也读进来（显示用），3 段写法不动译文（
+ * 配对格式的译文在标签前面那句引号里）。
+ */
+function withTagFields(source: string, line: DialogueLine): DialogueLine {
+  const fields = tagFieldsOf(source, line);
+  if (!fields) return line;
+  const fixed: DialogueLine = { ...line, role: fields.role, emotion: fields.emotion, text: fields.text };
+  if (fields.four && fields.translation) {
+    fixed.translation = fields.translation;
+    fixed.tagOnly = false;
+    fixed.translationFromTag = true;
+  }
+  return fixed;
+}
+
+/** 译文是不是已经写在前面了（配对格式那句话 / 自由正文里标签前那句引号） */
+export function translationShownBefore(prefix: string, translation: string): boolean {
+  const said = String(translation || '').trim();
+  if (!said) return true;
+  const text = String(prefix || '').trim();
+  if (!text) return false;
+  if (text.endsWith(said)) return true;
+  const quoted = /[“"「『＂]([^”"」』＂]{1,2000})[”"」』＂]\s*$/.exec(text);
+  return !!quoted && quoted[1].trim() === said;
+}
+
+/** 心声是不是已经写在情绪里了（用户要求：前缀保持「心声·」，不要换成别的写法） */
+function withInnerPrefix(line: DialogueLine): DialogueLine {
+  if (!line.innerMark) return line;
+  if (/^\s*(?:心声|内心|心里话|独白)/.test(line.emotion)) return line;
+  return { ...line, emotion: `心声·${line.emotion || '平静'}` };
+}
+
 /* ── 修复与两种解析 ────────────────────────────────────────────────── */
 
 /** 代码块和行内代码里的标签是示例，不当台词 */
@@ -230,6 +310,7 @@ function exactLines(message: string, literals: string[], names: Tag[], excluded:
     const bare = said.replace(/^\s*[“"]\s*([\s\S]*?)\s*[”"]\s*$/, '$1');
     if (bare.trim()) said = bare;
     const plain = said.replace(/^(\*{1,3}|_{1,2})(?=\S)([\s\S]*?\S)\1$/, '$2');
+    const innerMark = plain !== said;
     if (plain.trim()) said = plain;
     result.push({
       start: from,
@@ -238,6 +319,7 @@ function exactLines(message: string, literals: string[], names: Tag[], excluded:
       role: values['{角色}'].trim(),
       emotion: values['{情绪}'].trim(),
       text: values['{文本}'],
+      ...(innerMark ? { innerMark: true } : {}),
     });
   }
   return result;
@@ -248,7 +330,10 @@ function voiceOnly(text: string): string {
   return String(text).replace(/\[[^\]]*\]|<[^>]*>|\((?:[a-z][a-z\s'-]*)\)/gi, '');
 }
 
-/** 精确读不到的标签里，还能救的那些：两段式（角色|原文）、前面没有引号译文 */
+/**
+ * 精确读不到的标签里，还能救的那些：两段式（角色|原文）、三 / 四段式、前面没有引号译文。
+ * 4 段（角色|情绪|译文|原文）的译文直接进 `translation`，显示时要用它。
+ */
 function looseLines(message: string, found: DialogueLine[], excluded: Array<[number, number]>): DialogueLine[] {
   const out: DialogueLine[] = [];
   for (const match of message.matchAll(/<tts>([^<]{1,6000}?)<\/tts>/g)) {
@@ -256,25 +341,36 @@ function looseLines(message: string, found: DialogueLine[], excluded: Array<[num
     const end = at + match[0].length;
     if (found.some((line) => at < line.end && end > line.start)) continue;
     if (excluded.some(([from, to]) => at < to && end > from)) continue;
-    const parts = match[1].split('|');
-    if (parts.length < 2 || parts.length > 3) continue;
-    const role = decodeText(parts[0]).trim();
-    const emotion = parts.length === 3 ? decodeText(parts[1]).trim() : '';
-    const text = decodeText(parts[parts.length - 1]).trim();
-    if (!role || role.length > 100 || emotion.length > 100 || isPlaceholderRole(role) || !text.trim()) continue;
+    const parts = match[1].replace(/｜/g, '|').split('|');
+    if (parts.length < 2 || parts.length > 4) continue;
+    const fields = parts.length >= 3 ? splitVoiceFields(match[1]) : null;
+    if (parts.length >= 3 && !fields) continue;
+    const role = fields ? fields.role : decodeText(parts[0]).trim();
+    const emotion = fields ? fields.emotion : '';
+    const text = String(fields ? fields.text : decodeText(parts[1])).trim();
+    if (!role || role.length > 100 || emotion.length > 100 || isPlaceholderRole(role) || !text) continue;
     const before = Math.max(
       0,
       ...found.map((line) => line.end).filter((position) => position <= at),
       ...out.map((line) => line.end),
     );
-    const quoted = /“([^“”]{1,2000})”\s*$/.exec(message.slice(before, at));
+    const beforeText = message.slice(before, at);
+    const quoted = /“([^“”]{1,2000})”\s*$/.exec(beforeText);
+    const starred = /(\*{1,3}|_{1,2})([^*_\n“”"「」]{1,1000}?)\1\s*$/.exec(beforeText);
+    const fromTag = !!fields?.four && fields.translation;
     out.push({
-      start: quoted ? at - quoted[0].length : at,
+      start: starred ? at - starred[0].length : quoted && !fromTag ? at - quoted[0].length : at,
       end,
-      translation: (quoted ? decodeText(quoted[1]) : voiceOnly(text)).trim() || text,
+      translation: fromTag
+        ? fields!.translation
+        : starred
+          ? decodeText(starred[2]).trim()
+          : (quoted ? decodeText(quoted[1]) : voiceOnly(text)).trim() || text,
       role,
       emotion,
       text,
+      ...(fromTag ? { tagOnly: false, translationFromTag: true } : {}),
+      ...(starred ? { innerMark: true } : {}),
     });
   }
   return out;
@@ -326,26 +422,28 @@ function freeLines(message: string): DialogueLine[] {
     const closes = tag === '</tts>' || tag === '</i-tts>';
     if (!closes || start < 0 || length < 1 || length > 6000) continue;
     if (excluded.some(([from, to]) => start < to && end > from)) continue;
-    const parts = message.slice(contentStart, at).split('｜').join('|').split('|');
-    if (parts.length < 2 || parts.length > 3) continue;
-    const role = decodeText(parts[0]).trim();
-    const emotion = parts.length === 3 ? decodeText(parts[1]).trim() : '';
-    const text = decodeText(parts[parts.length - 1]).trim();
-    if (!role || role.length > 100 || emotion.length > 100 || !text || isPlaceholderRole(role)) continue;
+    const fields = splitVoiceFields(message.slice(contentStart, at));
+    if (!fields) continue;
+    const { role, emotion, text } = fields;
     const before = message.slice(out.length ? out[out.length - 1].end : 0, start);
-    const isInner = /^\s*心声/.test(parts.length === 3 ? parts[1] : '');
-    const inner = isInner ? /(\*{1,3}|_{1,2})([^*_\n“”"「」]{1,1000}?)\1\s*$|（([^（）\n“”"]{1,1000})）\s*$/.exec(before) : null;
-    const visible = inner || /(\*{0,3}|_{0,2})(?:“[^“”\n]+”|"[^"\n]+"|「[^「」\n]+」|『[^『』\n]+』)(?:\s*[（(][^()（）\n]*[）)])?\1\s*$/.exec(before);
-    const shown = inner ? (inner[2] !== undefined ? inner[2] : inner[3]) : visible ? visible[0] : '';
+    const isInner = /^\s*心声/.test(emotion);
+    // `*…*` / `_…_` 是正文自己的心声写法；`（…）` 只有在情绪写了「心声·」时才当译文
+    const marked = !fields.four ? /(\*{1,3}|_{1,2})([^*_\n“”"「」]{1,1000}?)\1\s*$/.exec(before) : null;
+    const paren = !fields.four && isInner ? /（([^（）\n“”"]{1,1000})）\s*$/.exec(before) : null;
+    const visible = marked || paren || /(\*{0,3}|_{0,2})(?:“[^“”\n]+”|"[^"\n]+"|「[^「」\n]+」|『[^『』\n]+』)(?:\s*[（(][^()（）\n]*[）)])?\1\s*$/.exec(before);
+    const shown = marked ? marked[2] : paren ? paren[1] : visible ? visible[0] : '';
+    const innerMark = !!marked || (!!visible && /[*_]/.test(visible[1] || ''));
     out.push({
       start,
       end,
-      translation: visible ? decodeText(String(shown).trim()).replace(/^[*_]+|[*_]+$/g, '') : voiceOnly(text).trim() || text,
+      translation: fields.four ? fields.translation : visible ? decodeText(String(shown).trim()).replace(/^[*_]+|[*_]+$/g, '') : voiceOnly(text).trim() || text,
       role,
       emotion,
       text,
-      tagOnly: true,
-      ...(visible ? { displayStart: start - visible[0].length } : {}),
+      tagOnly: !fields.four,
+      ...(fields.four ? { translationFromTag: true } : {}),
+      ...(innerMark ? { innerMark: true } : {}),
+      ...(visible && !fields.four ? { displayStart: start - visible[0].length } : {}),
     });
   }
   return out;
@@ -359,8 +457,9 @@ export function parseDialogue(source: string, format: string = DEFAULT_FORMAT): 
   if (original.length > 500000) return [];
   const builtin = builtinVoiceFormat(format, false);
 
-  // 短标签：先把 <i-tts> 换成 <tts> 复用一整套修复，再把下标挪回原文
-  if ((builtin === DEFAULT_FORMAT || builtin === FREE_FORMAT) && /<\/?i-tts(?=[\s>])/i.test(original)) {
+  // 短标签：先把 <i-tts> 换成 <tts> 复用一整套修复，再把下标挪回原文。
+  // 自定义台词格式也照样先归一（里面写的 `<tts>` 和 `<i-tts>` 都当同一件事）。
+  if (/<\/?i-tts(?=[\s>])/i.test(original)) {
     const offsets: number[] = [];
     const normalized = original.replace(/<(\/?)i-tts(?=[\s>])/gi, (_tag, slash: string, at: number) => {
       offsets.push(at + 1 + slash.length - 2 * offsets.length);
@@ -385,7 +484,10 @@ export function parseDialogue(source: string, format: string = DEFAULT_FORMAT): 
   }
 
   if (builtin === FREE_FORMAT) {
-    const free = freeLines(original);
+    const free = freeLines(original).map((line) => {
+      const fixed = withInnerPrefix(withTagFields(original, line));
+      return fixed.translationFromTag ? fixed : mendLine(fixed);
+    });
     if (free.length) return free;
   }
 
@@ -394,7 +496,10 @@ export function parseDialogue(source: string, format: string = DEFAULT_FORMAT): 
     parts = partsOf(builtin);
   } catch {
     // 格式还没标好：至少把自由写法认出来
-    return freeLines(original).concat(legacyLines(original)).sort((a, b) => a.start - b.start);
+    return freeLines(original)
+      .concat(legacyLines(original))
+      .map(withInnerPrefix)
+      .sort((a, b) => a.start - b.start);
   }
 
   let message = original;
@@ -404,8 +509,14 @@ export function parseDialogue(source: string, format: string = DEFAULT_FORMAT): 
   if (family) message = repaired(message);
   const excluded = codeSpans(message);
   const found = exactLines(message, parts.literals, parts.names, excluded);
-  const merged = family ? [...found, ...looseLines(message, found, excluded)].sort((a, b) => a.start - b.start) : found;
-  return merged.map(mendLine);
+  // 精确读不到的，再用宽松规则补一遍（3 / 4 段、两段式、i-tts 都走这里）
+  const rescued = looseLines(message, found, excluded);
+  const merged = [...found, ...rescued].sort((a, b) => a.start - b.start);
+  return merged.map((line) => {
+    const fixed = withInnerPrefix(withTagFields(message, line));
+    // 4 段写法是模型明确给了译文，不要再让 mendLine 去"补半句"
+    return fixed.translationFromTag ? fixed : mendLine(fixed);
+  });
 }
 
 /** 旧格式 `<tts role="…" emotion="…">…</tts>`（带属性；`i-tts` 同样认） */
@@ -455,8 +566,8 @@ export function dialogueProblems(message: string, lines: DialogueLine[] = []): T
     let reason: string;
     if (open) reason = `标签没有闭合，少了 </${tagName}>`;
     else if (match[0] !== `<${tagName}>`) reason = `标签写法不对，应该是 <${tagName}>角色|情绪|原文</${tagName}>`;
-    else if (parts.length < 2) reason = '缺少分隔符 |，应该写成 角色|情绪|原文';
-    else if (parts.length > 3) reason = `分成了 ${parts.length} 段，应该是 角色|情绪|原文 三段`;
+    else if (parts.length < 3) reason = '缺少分隔符 |，应该写成 角色|情绪|原文 或 角色|情绪|译文|原文';
+    else if (parts.length > 4) reason = `分成了 ${parts.length} 段，最多四段：角色|情绪|原文 或 角色|情绪|译文|原文`;
     else if (!role) reason = '没有写角色名';
     else if (isPlaceholderRole(role)) reason = `角色名还是占位符 ${role}`;
     else if (!parts[parts.length - 1].trim()) reason = '没有写原文';
@@ -504,7 +615,7 @@ export function renderLine(line: DialogueLine, extra = ''): string {
 export function renderDialogue(lines: DialogueLine[]): string {
   return lines
     .map((line) => {
-      const said = line.tagOnly ? '' : `<span class="vv-demo-said">“${escapeHTML(line.translation)}”</span> `;
+      const said = line.tagOnly && !line.translationFromTag ? '' : `<span class="vv-demo-said">“${escapeHTML(line.translation)}”</span> `;
       return `<span class="vv-utterance">${said}${renderLine(line).replace('vv-wave"', 'vv-wave is-demo"')}</span>`;
     })
     .join(' ');
@@ -515,7 +626,10 @@ export function replaceDialogue(source: string, lines: DialogueLine[]): string {
   let out = '';
   let cursor = 0;
   for (const line of lines) {
-    out += source.slice(cursor, line.start);
+    const prefix = source.slice(cursor, line.start);
+    out += prefix;
+    // 4 段写法把译文写在标签里：正文前面没有，就补出来给人看
+    if (line.translationFromTag && !translationShownBefore(prefix, line.translation)) out += `“${escapeHTML(line.translation)}” `;
     out += renderLine(line);
     cursor = line.end;
   }
@@ -544,8 +658,11 @@ export function plainDialogue(message: string, format: string = DEFAULT_FORMAT):
   let out = '';
   let cursor = 0;
   for (const line of lines) {
-    out += text.slice(cursor, line.start);
-    out += line.tagOnly ? '' : `“${escapeHTML(line.translation)}”`;
+    const prefix = text.slice(cursor, line.start);
+    out += prefix;
+    if (!line.tagOnly || line.translationFromTag) {
+      if (!line.translationFromTag || !translationShownBefore(prefix, line.translation)) out += `“${escapeHTML(line.translation)}”`;
+    }
     cursor = line.end;
   }
   return out + text.slice(cursor);

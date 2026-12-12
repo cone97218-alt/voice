@@ -1,7 +1,8 @@
 import { getSTContext, hostDocument, hostWindow, notify } from './env';
 import { activeDialogueFormat, getSettings } from './settings';
-import { knownFormats, dialogueProblems, parseDialogue, plainDialogue, tagRangeOf, type DialogueLine } from './protocol';
+import { knownFormats, dialogueProblems, parseDialogue, plainDialogue, tagRangeOf, translationShownBefore, type DialogueLine } from './protocol';
 import { findSounds, listSounds, parseSounds, pickSound, variation, type SoundTag } from './sounds';
+import { voiceEffect } from './voiceFx';
 import { cacheHas } from './cache';
 import { findRole, peekKey, synthesize, voiceStatus } from './tts';
 import { app, toast } from '../state/app';
@@ -19,8 +20,8 @@ import { app, toast } from '../state/app';
  * 声波**五态**（§7-J8）：未生成 / 生成中 / 可播放 / 正在播 / 已播放，靠 `data-vv-state` 换样式。
  * 点一下 → `synthesize()`（走角色绑定、缓存、并发）→ 播 → 状态回写。
  *
- * 手动配音（用户 2026-12-12 定案）：正文写完 → 点这一楼的「配音」→ 发一次请求（柏宝绘接口）
- * 让模型把**音频标记 + 音效标记**一起插进正文 → 写回楼层 → decorate → 点声波播放。
+ * 手动标注（用户 2026-12-12 定案）：正文写完 → 点这一楼的「标注台词」→ 发一次请求（柏宝绘接口）
+ * 让模型把**台词标记 + 音效标记**一起插进正文 → 写回楼层 → decorate → 点声波播放（生成配音）。
  * 支持一楼 / 最近 N 楼 / 整篇（`annotateRecent`），以及整篇重标。
  */
 
@@ -81,11 +82,14 @@ function waveMarkup(line: LineRef): string {
           : ready.has(key)
             ? 'ready'
             : 'ungenerated';
-  const label = `${line.role}：${line.text}`;
+  const { effect } = voiceEffect(line.emotion);
+  const fx = effect === 'inner' ? '心声' : effect === 'phone' ? '电话' : '';
+  const label = `${fx ? `${fx} · ` : ''}${line.role}：${line.text}`;
   const still = getSettings().general.waveMotion === false ? ' is-still' : '';
   return (
     `<button type="button" class="vv-wave${still}" data-vv-play="1" data-vv-role="${escapeAttr(line.role)}"` +
     ` data-vv-emotion="${escapeAttr(line.emotion)}" data-vv-text="${escapeAttr(line.text)}"` +
+    ` data-vv-fx="${effect}"` +
     ` data-vv-key="${escapeAttr(key)}" data-vv-state="${state}" title="${escapeAttr(label)}"` +
     ` aria-busy="${state === 'generating' ? 'true' : 'false'}">` +
     `<span class="vv-wave-bars" aria-hidden="true"><i></i><i></i><i></i><i></i></span>` +
@@ -126,7 +130,12 @@ function decorateNode(root: HTMLElement): void {
     for (const line of lines) {
       const range = tagRangeOf(source, line);
       if (range.start < cursor) continue;
-      out += source.slice(cursor, range.start);
+      const prefix = source.slice(cursor, range.start);
+      out += prefix;
+      // 4 段写法（角色|情绪|译文|原文）的译文在标签里，正文前面没有就补一句给人看
+      if (line.translationFromTag && !translationShownBefore(prefix, line.translation)) {
+        out += `“${escapeHtml(line.translation)}” `;
+      }
       out += waveMarkup({ role: line.role, emotion: line.emotion, text: line.text });
       cursor = range.end;
       changed = true;
@@ -535,7 +544,7 @@ function onClick(event: MouseEvent): void {
     if (hasTags(text)) {
       // 已经标过：不再花一次模型调用
       decorateAll();
-      report('info', '这一楼已经配过音，点声波就能听；要重标用设置里的「整篇重标」');
+      report('info', '这一楼已经标注过，点声波就能听；要重标用设置里的「整篇重标」');
       return;
     }
     void annotateMessage(mesid);
@@ -593,9 +602,14 @@ function attachFormatter(): void {
       let out = '';
       let at = 0;
       for (const line of lines) {
-        out += text.slice(at, line.start);
+        const prefix = text.slice(at, line.start);
+        out += prefix;
         // 译文继续显示（读者要看的本来就是它），声波接在后面；自由正文里 tagOnly 的前文已经在正文里
-        if (!line.tagOnly && line.translation) out += `“${escapeHtml(line.translation)}” `;
+        if (line.translationFromTag) {
+          if (!translationShownBefore(prefix, line.translation)) out += `“${escapeHtml(line.translation)}” `;
+        } else if (!line.tagOnly && line.translation) {
+          out += `“${escapeHtml(line.translation)}” `;
+        }
         out += waveMarkup({ role: line.role, emotion: line.emotion, text: line.text });
         at = line.end;
       }
@@ -1109,10 +1123,10 @@ export function storyQueue(mesid: number): QueueItem[] {
   return queueFor(mesid);
 }
 
-/* ── 手动给楼层配音（用户 2026-12-12 定案） ───────────────────────────────
-   流程：正文写完 → 用户点这一楼的「配音」→ 发一次请求（柏宝绘接口）让模型
-   把**音频标记 + 音效标记**一起插进正文 → 写回楼层 → decorate → 用户点声波播放。
-   「自动配音」（回复完自动跑这一步）和「自动对接 TTS」（标完自动合成）都是可选开关，
+/* ── 手动给楼层标注（用户 2026-12-12 定案） ───────────────────────────────
+   流程：正文写完 → 用户点这一楼的「标注台词」→ 发一次请求（柏宝绘接口）让模型
+   把**台词标记 + 音效标记**一起插进正文 → 写回楼层 → decorate → 用户点声波播放（这是生成配音）。
+   「自动标注」（回复完自动跑这一步）和「自动生成配音」（标完自动合成）都是可选开关，
    永远不把规则塞进正常聊天请求（不做"随正文一起输出"）。 */
 
 function ctxOf(): any {
@@ -1133,7 +1147,7 @@ function hasTags(text: string): boolean {
 /** 把标注过的标记全部去掉，还原成模型当初看到的正文（整篇重标用） */
 function stripTags(text: string): string {
   return String(text || '')
-    .replace(/<i?tts[^>]*>[\s\S]*?<\/i?tts>/g, '')
+    .replace(/<i?-tts[^>]*>[\s\S]*?<\/i?-tts>/g, '')
     .replace(/<(sfx|ambience)[^>]*>[\s\S]*?<\/\1>/g, '')
     .replace(/[ \t]+\n/g, '\n')
     .replace(/\n{3,}/g, '\n\n')
@@ -1147,7 +1161,7 @@ function messageButton(mesid: number): HTMLButtonElement | null {
 /* ── 楼层「更多」里的配音入口 + 悬浮菜单（v0.3.0，用户 2026-12-12 要的） ─────
    为什么放「更多」里：楼层按钮那一排已经够挤了，配音是低频但重要的动作，
    塞进 ⋯ 展开的 extraMesButtons 里最合适；图标故意用"声波 + 笔"的组合，不走大众化的喇叭。
-   点开是一块跟着按钮走的悬浮卡：标注本楼 / 标注并配音 / 整楼播放。 */
+   点开是一块跟着按钮走的悬浮卡：标注台词 / 标注音效 / 标注台词并生成配音 / 整楼播放。 */
 
 const FLOOR_MENU_ID = 'vv-floor-menu';
 
@@ -1183,8 +1197,8 @@ function openFloorMenu(mesid: number, anchor: HTMLElement): void {
     `</button>`;
   box.innerHTML =
     `<div class="vv-floor-head">第 ${mesid + 1} 楼</div>` +
-    item('annotate', '标注台词', '只标注台词与音效，不请求生成配音') +
-    item('annotate-play', '标注台词并生成配音', '标注完立刻请求生成配音') +
+    item('annotate', '标注台词 / 标注音效', '只做标注，不生成配音') +
+    item('annotate-play', '标注台词并生成配音', '标完立刻生成配音') +
     item('play', '整楼播放', '从头一句一句往下播放（含音效 / 旁白）');
 
   hostDocument.body.appendChild(box);
@@ -1232,13 +1246,13 @@ async function runFloorAction(mesid: number, action: string): Promise<void> {
     return;
   }
   if (action === 'annotate') {
-    // 只标注：不生成语音（prefetch: false 才是真正的"只标注"）
+    // 只标注：不生成配音（prefetch: false 才是真正的"只标注"）
     await annotateMessage(mesid, { prefetch: false });
     return;
   }
   if (action === 'annotate-play') {
     const ok = await annotateMessage(mesid, { prefetch: true });
-    if (ok) report('success', `第 ${mesid + 1} 楼开始配音（台词会一句句生成，点声波就能听）`);
+    if (ok) report('success', `第 ${mesid + 1} 楼开始生成配音（台词一句句生成，点声波就能听）`);
   }
 }
 
@@ -1266,7 +1280,7 @@ function ensureMessageButtons(): void {
       const floorBtn = hostDocument.createElement('div');
       floorBtn.className = 'mes_button vv-floor-btn';
       floorBtn.dataset.vvFloor = String(mesid);
-      floorBtn.title = '配音：标注台词 / 标注台词并生成配音 / 整楼播放';
+      floorBtn.title = '标注台词 / 标注音效 / 生成配音 / 整楼播放';
       floorBtn.setAttribute('role', 'button');
       floorBtn.setAttribute('tabindex', '0');
       floorBtn.innerHTML = FLOOR_BTN_SVG;
@@ -1291,17 +1305,17 @@ function ensureMessageButtons(): void {
     }
 
     const found = element.querySelector('.vv-mes-voice') as HTMLButtonElement | null;
-    const label = tagged ? '已配音' : '配音';
+    const label = tagged ? '已标注' : '标注台词';
     const title = tagged
-      ? '这一楼已经标过配音：点声波就能听；要重新标用设置里的「整篇重标」'
-      : '给这一楼配音：让模型把台词和音效标进正文，然后就能一句句点着听';
+      ? '这一楼已经标注过：点声波就能听；要重新标用设置里的「整篇重标」'
+      : '标注台词 / 标注音效：让模型把标记写进正文，然后就能一句句点着听';
 
     // 标签写歪了就在楼层尾上挂一句原因（手机上 title 看不见，所以要有可见的字）
     const raw = String(chat[mesid]?.mes || '');
     const problems = tagged ? dialogueProblems(raw, parseWithKnownFormats(raw, activeDialogueFormat())) : [];
     const lint = element.querySelector('.vv-mes-lint') as HTMLElement | null;
     if (problems.length) {
-      const text = `⚠ ${problems.length} 处标签没认出来：${problems[0].reason}`;
+      const text = `⚠ 标注解析失败：${problems.length} 处标签没认出来 · ${problems[0].reason}`;
       if (lint) {
         if (lint.textContent !== text) lint.textContent = text;
       } else {
@@ -1358,7 +1372,7 @@ function refreshFloorDom(mesid: number, text: string): HTMLElement | null {
   if (!host) return null;
   // 酒馆重画时如果原样吐出了标记文字，就保住它自己的排版（斜体、引用都还在）；
   // 如果标记被当 HTML 吃掉了，就只能铺纯文本，否则正文就丢了。
-  const kept = (host.textContent || '').includes('<tts') || host.innerHTML.includes('&lt;tts');
+  const kept = /<i?-tts/i.test(host.textContent || '') || /&lt;i?-tts/i.test(host.innerHTML);
   if (!kept) host.textContent = text;
   delete host.dataset.vvDone;
   delete host.dataset.vvSfxMark;
@@ -1384,7 +1398,7 @@ async function annotateMessage(mesid: number, options: { auto?: boolean; force?:
   }
   const storyText = options.force ? stripTags(raw) : raw;
   if (!storyText.trim()) {
-    report('warning', '这一楼去掉配音标记之后没有正文了，跳过');
+    report('warning', '这一楼去掉标注标记之后没有正文了，跳过');
     return false;
   }
 
@@ -1403,9 +1417,9 @@ async function annotateMessage(mesid: number, options: { auto?: boolean; force?:
     const host = refreshFloorDom(mesid, result.text);
     if (button) {
       button.disabled = false;
-      button.textContent = '已配音';
+      button.textContent = '已标注';
       button.classList.add('is-done');
-      button.title = '这一楼已经标过配音：点声波就能听；要重新标用设置里的「整篇重标」';
+      button.title = '这一楼已经标注过：点声波就能听；要重新标用设置里的「整篇重标」';
     }
     if (host) {
       const lines: LineRef[] = [...host.querySelectorAll<HTMLElement>('.vv-wave[data-vv-play]')].map((node) => ({
@@ -1417,28 +1431,28 @@ async function annotateMessage(mesid: number, options: { auto?: boolean; force?:
       const sfxCount = host.querySelectorAll('.vv-sfx').length;
       if (!batchQuiet) {
         if (waves || sfxCount) {
-          report('success', `第 ${mesid + 1} 楼标好了：${waves} 句台词${sfxCount ? ` · ${sfxCount} 个音效` : ''}`);
+          report('success', `第 ${mesid + 1} 楼标注好了：${waves} 句台词${sfxCount ? ` · ${sfxCount} 个音效` : ''}`);
         } else {
-          report('warning', '模型没标出任何台词：检查正文格式是不是和设置里的台词格式一致');
+          report('warning', '标完没读出任何台词：格式可能和设置里的台词格式对不上，楼层尾部有具体原因');
         }
       }
-      // 手动点的：顺手把台词提前做出来（自动模式下看「自动对接 TTS」开关）
+      // 手动点的：顺手把台词提前做出来（自动模式下看「自动生成配音」开关）
       if (lines.length && options.prefetch !== false && (autoTtsOn() || !options.auto)) void prefetchLines(lines);
     }
     return true;
   } catch (error) {
     const message2 = error instanceof Error ? error.message : String(error);
-    console.warn('[voice] 配音标注失败', message2);
+    console.warn('[voice] 标注失败', message2);
     if (button) {
       button.disabled = false;
-      button.textContent = hasTags(String(message.mes || '')) ? '已配音' : '配音';
+      button.textContent = hasTags(String(message.mes || '')) ? '已标注' : '标注台词';
     }
-    report('error', `配音失败：${message2}`);
+    report('error', `标注失败：${message2}`);
     return false;
   }
 }
 
-/* ── 批量配音：最近 N 楼 / 整篇（用户 2026-12-12 要的） ───────────────── */
+/* ── 批量标注：最近 N 楼 / 整篇（用户 2026-12-12 要的） ───────────────── */
 
 export interface BatchProgress {
   done: number;
@@ -1457,7 +1471,7 @@ let batchStopFlag = false;
 let batchQuiet = false;
 
 /**
- * 给最近的 N 楼配音（`count = 0` 就是整篇）。
+ * 给最近的 N 楼标注台词与音效（`count = 0` 就是整篇）。
  * - 已经标过的楼默认**跳过**（不重复花钱）；
  * - `force = true` 时先摘掉旧标记再重标（"整篇重标"）；
  * - 一楼失败不影响后面，最后把结果报出来。
@@ -1475,7 +1489,7 @@ export async function annotateRecent(count = 0, onProgress?: (progress: BatchPro
   const progress: BatchProgress = { done: 0, total: ids.length, mesid: -1, ok: 0, skip: 0, fail: 0, running: true };
   if (!ids.length) {
     progress.running = false;
-    report('warning', '聊天里还没有可配音的 AI 楼');
+    report('warning', '聊天里还没有可标注的 AI 楼');
     return progress;
   }
   if (batchRunning) {
@@ -1511,7 +1525,7 @@ export async function annotateRecent(count = 0, onProgress?: (progress: BatchPro
   }
   report(
     progress.fail ? 'warning' : 'success',
-    `批量配音结束：成功 ${progress.ok} 楼${progress.skip ? ` · 跳过 ${progress.skip}（已经标过）` : ''}${progress.fail ? ` · 失败 ${progress.fail}` : ''}`,
+    `批量标注结束：成功 ${progress.ok} 楼${progress.skip ? ` · 跳过 ${progress.skip}（已经标过）` : ''}${progress.fail ? ` · 失败 ${progress.fail}` : ''}`,
   );
   return progress;
 }
@@ -1521,7 +1535,7 @@ export function cancelBatch(): void {
   batchStopFlag = true;
 }
 
-/** 自动配音：回复一到就标（§11.2 拓展一） */
+/** 自动标注：回复一到就标（§11.2 拓展一） */
 function hookAuto(): void {
   const ctx = ctxOf();
   const types = ctx?.eventTypes;
@@ -1537,7 +1551,7 @@ function hookAuto(): void {
     ctx.eventSource.on(types.MESSAGE_RECEIVED, onChange);
     ctx.eventSource.on(types.MESSAGE_SWIPED, onChange);
   } catch (error) {
-    console.warn('[voice] 自动配音钩子挂不上', error);
+    console.warn('[voice] 自动标注钩子挂不上', error);
   }
 }
 

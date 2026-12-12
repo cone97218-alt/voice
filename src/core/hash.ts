@@ -26,6 +26,8 @@ export interface HashParts {
   /** 台词语言：换语种要重新生成（MiniMax / ElevenLabs 会真的换读法） */
   language?: string;
   emotion?: string;
+  /** 心声 / 电话的播放处理（'' / 'inner' / 'phone'）：同一句带不带它，是两段不同的音频 */
+  effect?: string;
   text: string;
   format?: string;
   sampleRate?: number;
@@ -39,6 +41,8 @@ export function hashParts(parts: HashParts): string {
     voice: parts.voice,
     language: parts.language || '',
     emotion: parts.emotion || '',
+    // 只有真带音效时才进哈希：普通台词的 key 和旧版本完全一样，不让整库缓存失效
+    ...(parts.effect ? { effect: parts.effect } : {}),
     text: parts.text,
     format: parts.format || '',
     sampleRate: parts.sampleRate || 0,

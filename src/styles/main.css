@@ -1,4 +1,4 @@
-﻿/*
+/*
  * voice 的外观层。
  *
  * 和柏宝绘相册同一套语言，规则也一样：
@@ -2594,21 +2594,20 @@
   cursor: default;
 }
 
-/* 标签写歪时的可见提示（挂在楼层尾部） */
+/* 标签写歪时的可见提示（挂在楼层尾部）：手机上也要能读完，所以允许折行 */
 .mes .vv-mes-lint {
   display: inline-flex;
   align-items: center;
   margin: 4px 0 0 6px;
   padding: 1px 8px;
-  border-radius: 999px;
+  border-radius: 10px;
   background: rgba(215, 128, 116, 0.16);
   color: #d78074;
   font-size: 10.5px;
   line-height: 1.6;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  max-width: calc(100% - 12px);
+  white-space: normal;
+  word-break: break-word;
 }
 
 /* 「整楼」播放按钮：和「配音」并排，播放中换成强调色 */
@@ -2950,9 +2949,10 @@
   max-width: calc(100vw - 24px) !important;
 }
 
-/* v0.3.4：用户有目录插件标注配音，楼层里不再显示「已配音」按钮和 lint 提示 */
-.mes .vv-mes-voice,
-.mes .vv-mes-lint {
+/* v0.3.4：楼层里不再显示「已标注」按钮（用户用目录插件标注）。
+   v0.3.9：lint 提示重新显示——解析失败时楼层尾部必须有一句看得见的话，
+   不能只在控制台打日志。 */
+.mes .vv-mes-voice {
   display: none !important;
 }
 
@@ -2963,7 +2963,4 @@
   border-left: 2px solid var(--vv-line);
   margin-left: 2px;
 }
-
-
-.vv-set-row.is-child{padding-left:14px;border-left:2px solid var(--vv-line);margin-left:2px;}
 

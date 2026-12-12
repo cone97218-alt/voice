@@ -7,6 +7,7 @@ import { markUsed } from './used';
 import { maskKey } from './keys';
 import { queue } from './queue';
 import { currentCardId, currentChatId } from './env';
+import { applyVoiceEffect, voiceEffect, type VoiceEffect } from './voiceFx';
 import { getSettings, resolveRole, updateConnection, type RoleBinding, type RoleRoute } from './settings';
 import { requireEngine } from '../engines/registry';
 import type { BuiltRequest, EngineDef, SynthRequest } from '../engines/types';
@@ -157,6 +158,7 @@ function soundOf(conn: Record<string, any>): Record<string, unknown> {
 /**
  * 缓存签名。和声音有关的东西都要进来，否则"改了设置还放旧音频"：
  * - `language` 必须进（换台词语言还播旧音频是 MiniMax / ElevenLabs 最明显的坑）；
+ * - `effect` 必须进：同一句「电话·开心」和「开心」是两段不同的音频（前者做了窄带）；
  * - 语速等**真正会进请求**的参数由 `params` 带进来；
  * - 音量不在里面：它是播放端增益，不是引擎参数。
  * 密钥 / 当前密钥 / 中转地址不进：换账号、换中转不该让整库音频重新计费。
@@ -167,6 +169,7 @@ async function cacheKeyOf(
   voice: string,
   language: string,
   emotion: string,
+  effect: VoiceEffect,
   text: string,
   built: BuiltRequest,
   conn: Record<string, any>,
@@ -178,6 +181,7 @@ async function cacheKeyOf(
       voice,
       language,
       emotion,
+      effect,
       text,
       format: built.format,
       sampleRate: built.sampleRate,
@@ -299,11 +303,13 @@ export async function synthesize(options: SynthOptions): Promise<SynthResult> {
   const model = String(options.model || route?.model || conn.model || def.defaultModel).trim();
   if (!voice) throw new Error('请先选择音色');
   const language = String(options.language || route?.language || settings.general.defaultLanguage || 'zh');
-  const emotion = options.emotion || '';
+  // 心声 / 电话：情绪前缀只用于播放处理，**剥掉再给引擎**（否则 S3 会把「心声·」念成说戏）
+  const asked = String(options.emotion || '');
+  const { effect, emotion } = voiceEffect(asked);
 
   const req: SynthRequest = { text, emotion, voice, model, language };
   const probe = def.build(conn, req, null);
-  const key = await cacheKeyOf(engineId, model, voice, language, emotion, text, probe, conn);
+  const key = await cacheKeyOf(engineId, model, voice, language, emotion, effect, text, probe, conn);
 
   const cached = await cacheGet(key);
   if (cached) {
@@ -323,7 +329,8 @@ export async function synthesize(options: SynthOptions): Promise<SynthResult> {
           const built0 = def.build(conn, req, keyValue || null);
           const { bytes, built } = await sendHealed(def, engineId, model, built0, signal);
           promoteKey(engineId, conn, keyValue || null);
-          return toBlob(bytes, built.format, built.sampleRate, built.channels);
+          // 心声贴耳压低 / 电话窄带：和请求放在同一个队列任务里，同 key 合并时只处理一次
+          return await applyVoiceEffect(toBlob(bytes, built.format, built.sampleRate, built.channels), effect);
         } catch (error) {
           if (error instanceof DOMException) throw error;
           lastError = error;
@@ -341,7 +348,7 @@ export async function synthesize(options: SynthOptions): Promise<SynthResult> {
   void ledgerVoice(engineId, decorated);
   // 用量页只给"真用过"的渠道显示余额（用户 2026-12-12 的要求）
   markUsed(engineId, 'voice');
-  void cachePut(key, blob, { engine: engineId, model, voice, text, emotion });
+  void cachePut(key, blob, { engine: engineId, model, voice, text, emotion: asked });
 
   return { blob, engine: engineId, model, voice, fromCache: false, key };
 }
@@ -362,13 +369,14 @@ export async function audition(options: SynthOptions): Promise<Blob> {
   const model = options.model || route?.model || conn.model || def.defaultModel;
   const voice = options.voice || route?.voice || '';
   const language = String(options.language || route?.language || getSettings().general.defaultLanguage || 'zh');
-  const emotion = options.emotion || '';
+  const asked = String(options.emotion || '');
+  const { effect, emotion } = voiceEffect(asked);
   const req: SynthRequest = { text, emotion, voice, model, language };
 
   // v0.3.0：试听先查缓存。用户实机问过"同一句同一音色点两次为什么还重新生成"——
   // 原来试听故意不落缓存，等于每点一次都重新计费一次；现在和正文配音用同一套 key。
   const probe = def.build(conn, req, null);
-  const cacheKey = await cacheKeyOf(engineId, model, voice, language, emotion, text, probe, conn);
+  const cacheKey = await cacheKeyOf(engineId, model, voice, language, emotion, effect, text, probe, conn);
   const cached = await cacheGet(cacheKey);
   if (cached) return cached;
 
@@ -379,11 +387,11 @@ export async function audition(options: SynthOptions): Promise<Blob> {
       const built0 = def.build(conn, req, keyValue || null);
       const { bytes, built } = await sendHealed(def, engineId, model, built0, options.signal);
       promoteKey(engineId, conn, keyValue || null);
-      const blob = toBlob(bytes, built.format, built.sampleRate, built.channels);
+      const shaped = await applyVoiceEffect(toBlob(bytes, built.format, built.sampleRate, built.channels), effect);
       // 试听也是真花了额度，同样算"用过这家渠道"
       markUsed(engineId, 'voice');
-      void cachePut(cacheKey, blob, { engine: engineId, model, voice, text, emotion });
-      return blob;
+      void cachePut(cacheKey, shaped, { engine: engineId, model, voice, text, emotion: asked });
+      return shaped;
     } catch (error) {
       if (error instanceof DOMException) throw error;
       lastError = error;
@@ -441,6 +449,7 @@ export async function peekKey(options: SynthOptions): Promise<string | null> {
   // 和 synthesize 用同一份参数（原来 peek 少带 language，预取和点击会算出两条 key，各付一次）
   const language = String(options.language || route?.language || getSettings().general.defaultLanguage || 'zh');
   const tuned = tuningOf(conn, route, options);
-  const built = def.build(tuned, { text: options.text, voice, model, language, emotion: options.emotion || '' }, null);
-  return cacheKeyOf(engineId, model, voice, language, options.emotion || '', options.text, built, tuned);
+  const { effect, emotion } = voiceEffect(options.emotion || '');
+  const built = def.build(tuned, { text: options.text, voice, model, language, emotion }, null);
+  return cacheKeyOf(engineId, model, voice, language, emotion, effect, options.text, built, tuned);
 }

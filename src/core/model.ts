@@ -12,7 +12,10 @@ import { hostWindow } from './env';
  * 用法：`annotateReply(正文)` → 返回**标注好的整楼正文**（台词带 tts 标签、音效带 sfx 标签）。
  */
 
-const PRESET_NAME = 'voice 配音标注';
+const PRESET_NAME = 'voice 台词标注';
+/** v0.3.8 之前叫这个名字：老用户库里已经有一份，改个名继续用，不另建一份 */
+const LEGACY_PRESET_NAME = 'voice 配音标注';
+const ENTRY_NAME = '台词标注规则';
 const MAX_BRIEF = 12000;
 
 interface BaiBaiImage {
@@ -53,21 +56,22 @@ function ensurePreset(rules: string): string | null {
   if (!bridge?.listTextPresets || !bridge.createTextPreset || !bridge.saveTextPreset) return null;
   try {
     const list = bridge.listTextPresets() || [];
-    const found = list.find((preset) => preset.name === PRESET_NAME);
+    const found = list.find((preset) => preset.name === PRESET_NAME) || list.find((preset) => preset.name === LEGACY_PRESET_NAME);
     if (found) {
       const detail = (bridge as any).getTextPreset?.(found.id);
-      if (detail?.entries?.length === 1 && detail.entries[0]?.content === rules) return found.id;
-      const entry = { id: 'voice_annotate', name: '配音标注规则', enabled: true, role: 'system', kind: 'text', content: rules, builtin: false };
+      if (detail?.entries?.length === 1 && detail.entries[0]?.content === rules && detail.entries[0]?.name === ENTRY_NAME) return found.id;
+      const entry = { id: 'voice_annotate', name: ENTRY_NAME, enabled: true, role: 'system', kind: 'text', content: rules, builtin: false };
       if (detail) {
+        detail.name = PRESET_NAME;
         detail.entries = [entry];
         bridge.saveTextPreset(detail, { activate: false });
         return found.id;
       }
       // 老版本没有 getTextPreset：拿列表里那条记录直接整份写回，不然音效白名单永远不更新
       try {
-        bridge.saveTextPreset({ ...found, entries: [entry] }, { activate: false });
+        bridge.saveTextPreset({ ...found, name: PRESET_NAME, entries: [entry] }, { activate: false });
       } catch (error) {
-        console.warn('[voice] 更新配音标注预设失败（音效白名单可能是旧的）', error);
+        console.warn('[voice] 更新台词标注预设失败（音效白名单可能是旧的）', error);
       }
       return found.id;
     }
@@ -75,12 +79,12 @@ function ensurePreset(rules: string): string | null {
     const created = bridge.createTextPreset(PRESET_NAME, base);
     if (!created?.id) return null;
     created.entries = [
-      { id: 'voice_annotate', name: '配音标注规则', enabled: true, role: 'system', kind: 'text', content: rules, builtin: false },
+      { id: 'voice_annotate', name: ENTRY_NAME, enabled: true, role: 'system', kind: 'text', content: rules, builtin: false },
     ];
     bridge.saveTextPreset(created, { activate: false });
     return String(created.id);
   } catch (error) {
-    console.warn('[voice] 建配音标注预设失败', error);
+    console.warn('[voice] 建台词标注预设失败', error);
     return null;
   }
 }

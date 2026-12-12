@@ -20,7 +20,7 @@ import SheetSelect from './SheetSelect.vue';
  *
  * **v0.3.0 改了用途**（用户 2026-12-12 定案）：不再往酒馆聊天提示词里注入任何东西
  * （"随正文输出"作废，"角色前 / 世界书前"那两块也删了）。这里编辑的是**标注提示词**：
- * 用户点「标注本楼」时，它作为 system、楼里正文作为 user，发给文字模型（柏宝绘 generateText），
+ * 用户点「标注台词」时，它作为 system、楼里正文作为 user，发给文字模型（柏宝绘 generateText），
  * 模型回的"带标记的同一楼正文"再插回楼层成为声波。
  *
  * 所以「预览」必须显示**真正发出去的样子**：变量（台词格式 / 朗读规则 / 朗读风格 /
@@ -166,11 +166,15 @@ async function copyPreview(): Promise<void> {
       </button>
     </div>
     <p class="vv-hint">
-      {{ blocks.length }} 块 · {{ enabledCount }} 块启用 · 点「标注本楼」时作为 system 发给文字模型，正文作为 user
+      {{ blocks.length }} 块 · {{ enabledCount }} 块启用 · 点「标注台词」时作为 system 发给文字模型，正文作为 user
     </p>
     <p class="vv-hint">
       台词格式 <code>{{ getSettings().general.dialogueFormat }}</code> ·
       v0.3.0 起不再往酒馆聊天提示词里注入任何东西（原来的「角色前 / 世界书前」已删）
+    </p>
+    <p class="vv-hint">
+      把 <code v-text="'{{正文}}'"></code> 写在任意一块里，插槽就落在那里：它前面的块进 system，
+      后面的接在正文末尾一起发（先正文、再强调）。
     </p>
   </div>
 

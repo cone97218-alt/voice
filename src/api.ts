@@ -83,7 +83,7 @@ export interface VoiceApi {
     total(): ReturnType<typeof ledgerTotal>;
   };
 
-  /** 正文配音：手动标注（第三方脚本也能自己做一个「配音」按钮） */
+  /** 正文配音：手动标注台词与音效（第三方脚本也能自己做一个「标注台词」按钮） */
   story: {
     /** 标这一楼；已经标过就直接返回 true，不花钱 */
     annotate: (mesid: number) => Promise<boolean>;

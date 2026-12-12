@@ -33,8 +33,13 @@ const newTestLang = ref('');
 const formatDraft = ref(settings.value.general.dialogueFormat);
 const rules = reactive<Record<RuleId, string>>(loadRules());
 const ruleOpen = ref<RuleId | ''>('');
+/**
+ * 设置里只编辑「朗读规则」本身。
+ * 「朗读风格」不在这里（它在提示词页那一段里，用户 v0.3.2 起要求设置页不出现）。
+ */
+const RULE_IDS = (Object.keys(RULE_TITLES) as RuleId[]).filter((id) => id !== 'style');
 
-/** 批量配音的进度（跑完会自己 toast 总结，这里只是留一眼现场） */
+/** 批量标注的进度（跑完会自己 toast 总结，这里只是留一眼现场） */
 const batch = reactive<BatchProgress>({ done: 0, total: 0, mesid: -1, ok: 0, skip: 0, fail: 0, running: false });
 
 const batchText = computed(() => {
@@ -467,11 +472,12 @@ function resetAll(): void {
       </div>
     </div>
 
-    <!-- 正文配音：台词格式 + 8 段朗读规则 -->
+    <!-- 正文配音：台词格式 + 朗读规则 -->
     <div v-if="section.slot === 'story' && isOpen(section.id)" class="vv-set-group">
       <p class="vv-hint">
         正文里的台词照这个格式写，才能被认出来变成声波按钮。四个字段
         <code>{译文}</code> <code>{角色}</code> <code>{情绪}</code> <code>{文本}</code> 各出现一次，中间要有固定文字。
+        标签里面两种写法都认：三段 <code>角色|情绪|原文</code>，四段 <code>角色|情绪|译文|原文</code>。
       </p>
       <div class="vv-set-row is-column">
         <div class="vv-set-text">
@@ -535,10 +541,26 @@ function resetAll(): void {
         </button>
       </div>
 
-            <div class="vv-set-row is-switch">
+      <div class="vv-set-row is-switch">
         <div class="vv-set-text">
-          <span>自动配音</span>
-          <small>台词标完后自动请求语音（拓展二）；关掉就等你点声波</small>
+          <span>自动标注</span>
+          <small>正文出来之后自动标注台词与音效（不生成配音）；关掉就是手动标注</small>
+        </div>
+        <button
+          type="button"
+          class="vv-switch"
+          :class="{ 'is-on': settings.general.storyAuto }"
+          :aria-pressed="settings.general.storyAuto"
+          @click="patch('storyAuto', !settings.general.storyAuto)"
+        >
+          <span />
+        </button>
+      </div>
+
+      <div class="vv-set-row is-switch">
+        <div class="vv-set-text">
+          <span>自动生成配音</span>
+          <small>台词标完后自动生成配音（拓展二）；关掉就等你点声波</small>
         </div>
         <button
           type="button"
@@ -642,7 +664,7 @@ function resetAll(): void {
 
       <div class="vv-set-row is-column">
         <div class="vv-set-text">
-          <span>批量配音</span>
+          <span>批量标注</span>
           <small>一次标完几楼；已经标过的跳过，不重复花钱</small>
         </div>
         <div class="vv-chips is-right">
@@ -675,14 +697,14 @@ function resetAll(): void {
       <div class="vv-demo" v-html="demoHtml"></div>
 
       <div class="vv-section" style="margin: 10px 0 4px">
-        <span>朗读规则（8 段）</span>
+        <span>朗读规则</span>
         <i />
       </div>
-      <p class="vv-hint">只发在场的角色；未登记的角色只写规则不写名字。点开一段就能改。</p>
-      <div v-for="(title, id) in RULE_TITLES" :key="id">
+      <p class="vv-hint">只发在场的角色；未登记的角色只写规则不写名字。点开一段就能改。风格段落在「提示词」页里改。</p>
+      <div v-for="id in RULE_IDS" :key="id">
         <button class="vv-group-head" type="button" @click="ruleOpen = ruleOpen === id ? '' : id">
           <Icon name="chevronDown" :size="13" class="vv-chevron" :class="{ 'is-closed': ruleOpen !== id }" />
-          <span>{{ title }}</span>
+          <span>{{ RULE_TITLES[id] }}</span>
           <i />
           <span class="vv-hint">{{ (rules[id] || '').length }} 字</span>
         </button>
