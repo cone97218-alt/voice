@@ -5,7 +5,8 @@ import { hashKey, hashParts } from './hash';
 import { ledgerVoice } from './ledger';
 import { maskKey } from './keys';
 import { queue } from './queue';
-import { getSettings, updateConnection, type RoleRoute } from './settings';
+import { currentCardId, currentChatId } from './env';
+import { getSettings, resolveRole, updateConnection, type RoleBinding, type RoleRoute } from './settings';
 import { requireEngine } from '../engines/registry';
 import type { BuiltRequest, EngineDef, SynthRequest } from '../engines/types';
 
@@ -27,6 +28,9 @@ export interface SynthOptions {
   model?: string;
   voice?: string;
   language?: string;
+  /** 临时覆盖这一句的语速 / 音量（角色页试听用，不写进设置） */
+  speed?: number;
+  volume?: number;
   /** 越大越先做：用户点的 10，提前生成 5，后台预读 1 */
   priority?: number;
   signal?: AbortSignal;
@@ -51,9 +55,27 @@ export interface VoiceStatus {
 }
 
 export function findRole(role: string): RoleRoute | null {
-  const name = String(role || '').trim();
-  if (!name) return null;
-  return getSettings().roles.find((item) => item.name === name) || null;
+  // 作用域解析（WORK.md §6.6.3）：聊天 > 角色 > 全局，同名不再串
+  return resolveRole(role, { cardId: currentCardId(), chatId: currentChatId() });
+}
+
+/**
+ * 把这个人的语速 / 音量折到连接配置的 params 上，再交给引擎去 build。
+ * 引擎自己的 params 是"这台引擎的默认"，角色上的值是"这个人的覆盖"。
+ * 参数参与缓存签名，所以改了语速不会听到旧音频。
+ */
+function tuningOf(conn: Record<string, any> | undefined, route: RoleBinding | null, options: SynthOptions): Record<string, any> {
+  if (!conn) return conn as any;
+  const params = { ...(conn.params || {}) };
+  const speed = Number(options.speed ?? route?.speed ?? 1);
+  const volume = Number(options.volume ?? route?.volume ?? 1);
+  if (Number.isFinite(speed) && speed > 0 && speed !== 1 && 'speed' in params) params.speed = Math.min(2, Math.max(0.5, speed));
+  if (Number.isFinite(volume) && volume > 0 && volume !== 1) {
+    // 音量按线性倍数存，引擎那边多是 dB：20·log10(倍数)
+    const db = Math.round(20 * Math.log10(volume) * 10) / 10;
+    if ('volume' in params) params.volume = Math.max(-40, Math.min(40, Number(params.volume || 0) + db));
+  }
+  return { ...conn, params };
 }
 
 export function voiceStatus(role: string): VoiceStatus {
@@ -164,8 +186,10 @@ export async function synthesize(options: SynthOptions): Promise<SynthResult> {
   if (!engineId) throw new Error('没有指定引擎，也没有给这个角色绑定音色');
 
   const def: EngineDef<any> = requireEngine(engineId);
-  const conn = settings.connections[engineId];
-  if (!conn) throw new Error(`引擎 ${def.name} 没有配置`);
+  const rawConn = settings.connections[engineId];
+  if (!rawConn) throw new Error(`引擎 ${def.name} 没有配置`);
+  // 这个人的语速 / 音量盖在引擎默认参数上
+  const conn = tuningOf(rawConn, route, options);
 
   const text = String(options.text || '').trim();
   if (!text) throw new Error('配音文本不能为空');
@@ -239,8 +263,11 @@ export async function audition(options: SynthOptions): Promise<Blob> {
   const engineId = options.engine || (options.role ? findRole(options.role)?.engine : '');
   if (!engineId) throw new Error('没有指定引擎');
   const def = requireEngine(engineId);
-  const conn = getSettings().connections[engineId];
-  if (!conn) throw new Error(`引擎 ${def.name} 没有配置`);
+  const rawConn = getSettings().connections[engineId];
+  if (!rawConn) throw new Error(`引擎 ${def.name} 没有配置`);
+  // 试听也吃这份临时的语速 / 音量（角色编辑页里还没保存的那份值）
+  const route = options.role ? findRole(options.role) : null;
+  const conn = tuningOf(rawConn, route, options);
   const text = String(options.text || '').trim();
   if (!text) throw new Error('试听文本不能为空');
 

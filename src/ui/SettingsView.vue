@@ -2,6 +2,7 @@
 import { ref } from 'vue';
 import Field from './Field.vue';
 import Icon from './Icon.vue';
+import LangChips from './LangChips.vue';
 import { BUILD, VERSION } from '@/core/build';
 import { defaultConnections, defaultSettings, getSettings, updateSettings, type GeneralSettings } from '@/core/settings';
 import { useSettings } from '@/state/useSettings';
@@ -21,19 +22,9 @@ import { bootstrapEngines } from '@/engines';
 
 const settings = useSettings();
 const confirmReset = ref(false);
-const langDraft = ref('');
-/** 试听台词折叠条：低频设置，默认收起 */
+/** 语言与试听台词折叠卡：低频设置，默认收起 */
 const testOpen = ref(false);
 const newTestLang = ref('');
-
-/** 常用语种：点一下就切过去。不在这里的直接在下面的框里打。 */
-const LANGS: Array<[string, string]> = [
-  ['zh', '中文'],
-  ['en', 'English'],
-  ['ja', '日本語'],
-  ['yue', '粤语'],
-  ['ko', '한국어'],
-];
 
 const GROUPS: Array<{ id: string; title: string; fields: import('@/engines/types').Field[] }> = [
   {
@@ -69,13 +60,6 @@ function patch(key: keyof GeneralSettings, value: unknown): void {
 
 function setLang(code: string): void {
   patch('defaultLanguage', code);
-}
-
-function commitLang(): void {
-  const next = langDraft.value.trim();
-  langDraft.value = '';
-  if (!next) return;
-  patch('defaultLanguage', next);
 }
 
 function setTestLine(code: string, text: string): void {
@@ -161,35 +145,7 @@ function resetAll(): void {
       <i />
     </div>
 
-    <!-- 默认语言：胶囊一键选，也能自己打（不算限制） -->
-    <div v-if="group.id === 'synth'" class="vv-set-row is-column">
-      <div class="vv-set-text">
-        <span>默认语言</span>
-        <small>角色里单独设了就用角色的；小众语种直接打在下框里</small>
-      </div>
-      <div class="vv-chips">
-        <button
-          v-for="[code, label] in LANGS"
-          :key="code"
-          type="button"
-          class="vv-chip"
-          :class="{ 'is-on': settings.general.defaultLanguage === code }"
-          @click="setLang(code)"
-        >
-          {{ label }}
-        </button>
-        <span class="vv-hint">当前 {{ settings.general.defaultLanguage }}</span>
-      </div>
-      <input
-        class="vv-input"
-        v-model="langDraft"
-        placeholder="也可以直接打：zh / en / ja / yue / fr …"
-        spellcheck="false"
-        @change="commitLang"
-        @keydown.enter.prevent="commitLang"
-      />
-    </div>
-
+    <!-- 默认语言挪到上面「语言与试听台词」那张折叠卡里了 -->
     <div class="vv-set-group">
       <Field
         v-for="field in group.fields"
@@ -201,16 +157,29 @@ function resetAll(): void {
     </div>
   </div>
 
-  <!-- 试听台词：低频设置，折叠条，默认收起。按语种各备一句 -->
+  <!-- 语言与试听台词：低频设置，折叠条，默认收起 -->
   <div class="vv-card">
-    <button class="vv-group-head" type="button" :aria-expanded="testOpen" @click="testOpen = !testOpen">
-      <Icon name="chevronDown" :size="13" class="vv-chevron" :class="{ 'is-closed': !testOpen }" />
-      <span>试听台词</span>
-      <i />
-      <span class="vv-hint">{{ Object.keys(settings.general.testLines).length }} 个语种</span>
-    </button>
+    <div class="vv-card-head is-clickable" role="button" tabindex="0" @click="testOpen = !testOpen" @keydown.enter="testOpen = !testOpen">
+      <span class="vv-card-title">语言与试听台词</span>
+      <span class="vv-spacer" />
+      <span class="vv-hint">默认 {{ settings.general.defaultLanguage }} · {{ Object.keys(settings.general.testLines).length }} 个语种</span>
+      <Icon name="chevronDown" :size="14" class="vv-chevron" :class="{ 'is-closed': !testOpen }" />
+    </div>
 
     <div v-if="testOpen" class="vv-set-group">
+      <!-- 默认语言：胶囊一键选 + 手动输入 -->
+      <div class="vv-set-row is-column">
+        <div class="vv-set-text">
+          <span>默认语言</span>
+          <small>角色里单独设了就用角色的；小众语种直接打在下框里</small>
+        </div>
+        <LangChips :model-value="settings.general.defaultLanguage" @update="setLang" />
+      </div>
+
+      <div class="vv-section" style="margin: 8px 0 4px">
+        <span>试听台词（按语种各一句）</span>
+        <i />
+      </div>
       <p class="vv-hint">
         试听时按角色的「台词语言」取这一句：先找完全一致的（<code>en-US</code>），再找主语言（<code>en</code>），
         最后回落 <code>zh</code>。所以每个人说哪种语言，就念那句——不用每人再填一遍。
@@ -228,7 +197,7 @@ function resetAll(): void {
           <Icon name="trash" :size="12" />
         </button>
       </div>
-      <div class="vv-chips" style="padding-top: 8px">
+      <div class="vv-chips is-right" style="padding-top: 8px">
         <input v-model="newTestLang" class="vv-input" style="flex: 1 1 auto; min-width: 0" placeholder="加一个语种：fr / ru / th …" @keydown.enter="addTestLang" />
         <button class="vv-btn is-tiny" @click="addTestLang">
           <Icon name="plus" :size="12" />

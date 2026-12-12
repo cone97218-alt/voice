@@ -185,11 +185,19 @@ export function createApi(openPanel: (options?: OpenOptions) => void, closePanel
       const next: RoleRoute = {
         id: existing?.id || `role_${Date.now().toString(36)}`,
         name: role.name,
+        alias: existing?.alias || '',
+        // 第三方写进来的记录默认落在全局档（和以前的"按名字到处找"行为一致）
+        scope: existing?.scope || 'global',
+        cardId: existing?.cardId || '',
+        chatId: existing?.chatId || '',
         engine: role.engine || existing?.engine || 'fish',
         model: role.model ?? existing?.model ?? '',
         voice: role.voice ?? existing?.voice ?? '',
         language: role.language ?? existing?.language ?? getSettings().general.defaultLanguage,
         volume: role.volume ?? existing?.volume ?? 1,
+        speed: existing?.speed ?? 1,
+        testLine: existing?.testLine || '',
+        useTestLine: existing?.useTestLine === true,
       };
       updateSettings({ roles: existing ? current.map((item) => (item.name === role.name ? next : item)) : [...current, next] });
     },

@@ -45,6 +45,25 @@ export function currentChatId(): string {
   }
 }
 
+/**
+ * 当前**角色卡**的标识（作用域 §6.6.3 的 `scope='role'` 用它归属）。
+ * 优先用 avatar 文件名（改名不会变），取不到退回角色名，再取不到空串。
+ */
+export function currentCardId(): string {
+  try {
+    const ctx = getSTContext();
+    if (!ctx) return '';
+    const index = Number(ctx.characterId);
+    const character = Array.isArray(ctx.characters) && Number.isFinite(index) ? ctx.characters[index] : null;
+    const avatar = String(character?.avatar || '').trim();
+    if (avatar) return avatar;
+    const name = String(character?.name || ctx.name2 || '').trim();
+    return name;
+  } catch {
+    return '';
+  }
+}
+
 export function currentCharacterName(): string {
   const ctx = getSTContext();
   try {

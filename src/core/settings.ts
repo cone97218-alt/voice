@@ -36,17 +36,44 @@ export interface FishConnection {
   params: FishParams;
 }
 
-export interface RoleRoute {
+/** 作用域：聊天最窄、全局最广（同名时越窄的越优先）。 */
+export type RoleScope = 'chat' | 'role' | 'global';
+
+/**
+ * 角色绑定（WORK.md §6.6.3）：**只有一种记录**，`scope` 决定它属于谁。
+ * - `scope='role'`  → 属于一张角色卡（`cardId`），这张卡的每份聊天都有
+ * - `scope='chat'`  → 只属于这一份聊天（`chatId`）
+ * - `scope='global'`→ 任何聊天、任何人物都有
+ *
+ * 同名时：聊天 > 角色 > 全局。多条都保留，互不覆盖；
+ * 界面上「改归属」的做法是**复制一份**再改 scope，不是把原条搬走。
+ */
+export interface RoleBinding {
   id: string;
   /** 角色名，和正文/角色 App 里的名字一致 */
   name: string;
+  /** 正文里的别名（正文里可能用简称/昵称指代这个人） */
+  alias: string;
+  scope: RoleScope;
+  /** scope='role' 时的归属卡（角色卡 avatar 文件名，取不到时退回角色名） */
+  cardId: string;
+  /** scope='chat' 时的归属聊天 */
+  chatId: string;
   engine: string;
   model: string;
   voice: string;
   language: string;
   /** 0.2–2，1 = 原始音量 */
   volume: number;
+  /** 0.5–2，1 = 原始语速（只在这家引擎有 speed 参数时生效） */
+  speed: number;
+  /** 自定义试听台词（勾了「自定义」才用；否则用设置里按语种那句） */
+  testLine: string;
+  useTestLine: boolean;
 }
+
+/** 旧名字，内部还有地方这么叫它 */
+export type RoleRoute = RoleBinding;
 
 export interface GeneralSettings {
   /** 自动 / 亮 / 暗 */
@@ -231,16 +258,81 @@ function normalizeConnection(base: Record<string, any>, raw: any): Record<string
   return out;
 }
 
-function normalizeRole(raw: any): RoleRoute {
+function normalizeRole(raw: any): RoleBinding {
+  const scopeRaw = String(raw?.scope || '');
+  // 老数据没有 scope：当「全局」处理，行为和以前完全一致（按名字到处都能找到）
+  const scope: RoleScope = scopeRaw === 'chat' || scopeRaw === 'role' || scopeRaw === 'global' ? scopeRaw : 'global';
   return {
     id: String(raw?.id || ''),
     name: String(raw?.name || '').trim(),
+    alias: String(raw?.alias || '').trim(),
+    scope,
+    cardId: String(raw?.cardId || ''),
+    chatId: String(raw?.chatId || ''),
     engine: String(raw?.engine || 'fish'),
     model: String(raw?.model || ''),
     voice: String(raw?.voice || '').trim(),
     language: String(raw?.language || 'zh').trim(),
     volume: clamp(Number(raw?.volume) || 1, 0.2, 2),
+    speed: clamp(Number(raw?.speed) || 1, 0.5, 2),
+    testLine: String(raw?.testLine || ''),
+    useTestLine: raw?.useTestLine === true,
   };
+}
+
+/* ── 作用域解析（WORK.md §6.6.3） ─────────────────────────────────────── */
+
+export interface RoleWhere {
+  /** 当前角色卡 */
+  cardId: string;
+  /** 当前聊天 */
+  chatId: string;
+}
+
+const SCOPE_RANK: Record<RoleScope, number> = { chat: 0, role: 1, global: 2 };
+
+/** 这条记录是不是属于这个现场（没有 card/chat 标识的老数据一律算命中，不改变旧行为）。 */
+function inScope(role: RoleBinding, where: RoleWhere): boolean {
+  if (role.scope === 'global') return true;
+  if (role.scope === 'role') return !role.cardId || role.cardId === where.cardId;
+  return !role.chatId || role.chatId === where.chatId;
+}
+
+/**
+ * 一个人**生效**的那一条：聊天 > 角色 > 全局；同档里后写的赢。
+ * 找不到返回 null（调用方自己去说人话）。
+ */
+export function resolveRole(name: string, where: RoleWhere, roles?: RoleBinding[]): RoleBinding | null {
+  const key = String(name || '').trim();
+  if (!key) return null;
+  const list = (roles || getSettings().roles).filter((role) => role.name === key && inScope(role, where));
+  if (!list.length) return null;
+  return list.reduce((best, role) => (SCOPE_RANK[role.scope] < SCOPE_RANK[best.scope] ? role : best), list[list.length - 1]);
+}
+
+/**
+ * 当前现场应该看到的人：每个名字解析出一条，保留首次出现的顺序。
+ * （配音页的列表就是它；切换聊天后名字一样但指向另一条记录）
+ */
+export function visibleRoles(where: RoleWhere, roles?: RoleBinding[]): RoleBinding[] {
+  const out: RoleBinding[] = [];
+  const seen = new Set<string>();
+  for (const role of roles || getSettings().roles) {
+    if (!role.name || seen.has(role.name)) continue;
+    const winner = resolveRole(role.name, where, roles);
+    if (!winner) continue;
+    seen.add(role.name);
+    out.push(winner);
+  }
+  return out;
+}
+
+/** 某个人在各个档里的全部记录（界面上「这条覆盖了谁」用）。 */
+export function roleLayers(name: string, roles?: RoleBinding[]): RoleBinding[] {
+  const key = String(name || '').trim();
+  return (roles || getSettings().roles)
+    .filter((role) => role.name === key)
+    .sort((a, b) => SCOPE_RANK[a.scope] - SCOPE_RANK[b.scope]);
 }
 
 const clamp = (n: number, min: number, max: number): number => Math.min(max, Math.max(min, n));

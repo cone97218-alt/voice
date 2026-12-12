@@ -46,7 +46,7 @@ const channels = computed<Channel[]>(() => {
     scope: '官方',
     soon: !VISIBLE.has(def.id),
     note: VISIBLE.has(def.id)
-      ? `官方接口${def.docs ? ' · 有文档' : ''}`
+      ? `${def.name} 官方接口${def.docs ? '，有文档' : ''}`
       : '引擎已经就绪，界面上暂时不露出（只留接口和注册位）',
     docs: def.docs,
   }));
@@ -192,16 +192,13 @@ const relayApiOptions: PickOption[] = [
 </script>
 
 <template>
-  <!-- 渠道：一行，下拉选（不占一整块地方） -->
+  <!-- 渠道：标题 + 下拉框占满整行；说明小字放在这行下面 -->
   <div class="vv-card">
     <div class="vv-set-row">
-      <div class="vv-set-text">
-        <span>渠道</span>
-        <small>{{ pick?.scope }} · {{ channels.length }} 个</small>
-      </div>
+      <div class="vv-set-text"><span>渠道</span></div>
       <SheetSelect :model-value="pickId" :options="pickOptions" title="选择渠道" @update="(value) => (pickId = value)" />
     </div>
-    <p class="vv-hint" style="padding-top: 8px">{{ pick?.note }}</p>
+    <p class="vv-hint" style="padding-top: 6px">{{ pick?.scope }} · {{ pick?.note }}</p>
   </div>
 
   <!-- 壳子：占位置，不给控件 -->
@@ -264,7 +261,7 @@ const relayApiOptions: PickOption[] = [
               placeholder="粘贴 API Key，粘贴后点「保存密钥」"
               v-model="drafts[pickId]"
             />
-            <div class="vv-chips">
+            <div class="vv-chips is-right">
               <button class="vv-btn is-tiny is-primary" @click="saveKeys(pickId)">
                 <Icon name="plus" :size="12" />
                 保存密钥
