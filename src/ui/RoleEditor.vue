@@ -4,7 +4,7 @@ import { getEngine, listEngines } from '@/engines';
 import { audition } from '@/core/tts';
 import { parseAliases, testLineFor, type RoleBinding, type RoleScope } from '@/core/settings';
 import { translateText } from '@/core/translate';
-import { addFavorite, listFavorites, type FavoriteVoice } from '@/core/voices';
+import { addFavorite, listFavorites, saveFavorite, AGES, FIXED_TAGS, GENDERS, type FavoriteVoice } from '@/core/voices';
 import { app, playBlob, toast } from '@/state/app';
 import { hostDocument } from '@/core/env';
 import { useSettings } from '@/state/useSettings';
@@ -56,6 +56,8 @@ const voices = ref<Array<{ id: string; name: string; info?: string }>>([]);
 /** 音色库（IndexedDB 里收藏的音色） */
 const libOpen = ref(false);
 const favs = ref<FavoriteVoice[]>([]);
+/** 刚收藏的那一条：**就在这个面板里改**，不用先关掉角色再去音色页（v0.3.0） */
+const favEdit = ref<FavoriteVoice | null>(null);
 /** 滑块锁定：锁上就拖不动，防误触 */
 const locked = reactive<Record<string, boolean>>({});
 
@@ -155,13 +157,35 @@ async function favoriteCurrent(): Promise<void> {
   }
   try {
     const row = await addFavorite({ engine: draft.engine, voice, name: draft.name || voice, lang: draft.language });
-    // 收藏后不弹窗（弹窗在手机上又挤又难对齐）：把这一条交给音色页，去那边就地展开编辑
+    // v0.3.0：收藏完**就地展开这张音色卡**（原来要先关角色、再去音色页，太绕）
+    favEdit.value = { ...row };
     app.voiceEdit = row.id;
-    toast('success', '已收藏。打开「音色 → 音色库」会自动展开这一条，在那里补名字和标签');
+    toast('success', '已收藏：下面把性别 / 年龄 / 分组 / 标签补一下，改完自动存');
   } catch (error) {
     toast('error', error instanceof Error ? error.message : String(error));
   }
 }
+
+/** 音色卡上的改动：立刻写进音色库（不跟着角色的「保存」走） */
+async function saveFav(patch: Partial<FavoriteVoice>): Promise<void> {
+  const row = favEdit.value;
+  if (!row) return;
+  Object.assign(row, patch);
+  try {
+    await saveFavorite({ ...row });
+  } catch (error) {
+    toast('error', error instanceof Error ? error.message : String(error));
+  }
+}
+
+function toggleFavTag(tag: string): void {
+  const row = favEdit.value;
+  if (!row) return;
+  void saveFav({ tags: row.tags.includes(tag) ? row.tags.filter((item) => item !== tag) : [...row.tags, tag] });
+}
+
+const FAV_GENDERS = [{ value: '', label: '不指定' }, ...GENDERS.map(([id, label]) => ({ value: id, label }))];
+const FAV_AGES = [{ value: '', label: '不指定' }, ...AGES.map(([id, label]) => ({ value: id, label }))];
 
 function save(): void {
   if (!draft.name.trim()) {
@@ -334,6 +358,59 @@ async function translateLine(): Promise<void> {
             <button class="vv-btn is-icon is-ghost" title="把这个音色收藏进音色库" @click="favoriteCurrent">
               <Icon name="plus" :size="14" />
             </button>
+          </div>
+
+          <!-- 刚收藏的音色卡：就在角色面板里改完（v0.3.0） -->
+          <div v-if="favEdit" class="vv-fav-form">
+            <div class="vv-fav-grid">
+              <div class="vv-fav-field">
+                <label>名字</label>
+                <input
+                  class="vv-input"
+                  :value="favEdit.name"
+                  placeholder="你认得出来的叫法"
+                  @change="saveFav({ name: ($event.target as HTMLInputElement).value })"
+                />
+              </div>
+              <div class="vv-fav-field">
+                <label>分组（自己起名）</label>
+                <input
+                  class="vv-input"
+                  :value="favEdit.group || ''"
+                  placeholder="主角 / 旁白 / 反派…"
+                  @change="saveFav({ group: ($event.target as HTMLInputElement).value })"
+                />
+              </div>
+            </div>
+            <div class="vv-fav-grid">
+              <div class="vv-fav-field">
+                <label>性别</label>
+                <SheetSelect compact title="性别" :model-value="favEdit.gender || ''" :options="FAV_GENDERS" @update="saveFav({ gender: $event })" />
+              </div>
+              <div class="vv-fav-field">
+                <label>年龄</label>
+                <SheetSelect compact title="年龄" :model-value="favEdit.age || ''" :options="FAV_AGES" @update="saveFav({ age: $event })" />
+              </div>
+            </div>
+            <div class="vv-fav-field">
+              <label>标签（固定词表）</label>
+              <div class="vv-chips">
+                <button
+                  v-for="tag in FIXED_TAGS"
+                  :key="tag"
+                  type="button"
+                  class="vv-chip"
+                  :class="{ 'is-on': favEdit.tags.includes(tag) }"
+                  @click="toggleFavTag(tag)"
+                >
+                  {{ tag }}
+                </button>
+              </div>
+            </div>
+            <div class="vv-chips is-right">
+              <span class="vv-spacer" />
+              <button class="vv-btn is-tiny" @click="favEdit = null">收起</button>
+            </div>
           </div>
 
           <!-- 音色库（IndexedDB 里收藏的） -->

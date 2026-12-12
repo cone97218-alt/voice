@@ -38,34 +38,13 @@ export function modelReady(): boolean {
 }
 
 /**
- * 标注用的系统提示词：只做标注、不改字、不改顺序；音效一并标出来（一次请求拿两样）。
- * `soundNames` = 音效库里**已有的**名字：给模型当白名单，避免标出库里没有的音效。
+ * 标注用的 system 提示词：**由用户在「提示词」页编辑的那几块拼出来**（v0.3.0 起）。
+ * 变量（台词格式 / 朗读规则 / 朗读风格 / 音效清单 / 角色表）在 core/prompts.ts 里替换。
  */
-export function annotationRules(dialogueFormat: string, rulesText: string, soundNames: string[] = []): string {
-  return [
-    '你只做一件事：给用户给出的正文**加配音标记**，然后**原样返回整段正文**。',
-    '不许改写、删减、增写、调序、翻译正文里的任何一句话；不许加解释、前言、标题、代码块。',
-    '',
-    '规则一 · 台词：每一句真正说出口的对白都要加标记，格式是：',
-    dialogueFormat,
-    '译文是完整自然的中文，文本是同一句台词的完整原文，两句逐句对应、不概括、不漏译。',
-    '旁白、动作、心理描写不加标记。换说话者另起一组。',
-    '',
-    ...(soundNames.length
-      ? [
-          '规则二 · 音效：需要声音的地方插音效标记（最多 3 处，宁可少）：',
-          '<sfx>名字|轻重</sfx>，轻重写 轻 或 重；氛围音用 <ambience>名字</ambience>。',
-          '**名字只能从下面这个清单里挑，一个字都不要改**，清单里没有的声音就不要标：',
-          `清单：${soundNames.join('、')}`,
-          '如果正文里没有任何声音对得上清单，那就不加音效标记，不要硬凑。',
-        ]
-      : ['规则二 · 音效：这次**不要**加任何音效标记（音效库是空的，标了也播不出来）。']),
-    '',
-    '规则三 · 情绪写法（按说话者的引擎）：',
-    rulesText || '（没有特别规则）',
-    '',
-    '输出：直接输出标注后的完整正文，第一个字就是正文的第一个字。',
-  ].join('\n');
+export function annotationRules(): Promise<string> {
+  return import('./prompts').then(({ annotationSystem, loadBlocks, promptVars }) =>
+    promptVars().then((vars) => annotationSystem(loadBlocks(), vars)),
+  );
 }
 
 /** 找不到就用 `createTextPreset` 建一个只有我们这条规则的预设 */
@@ -138,7 +117,7 @@ export interface AnnotateResult {
  */
 export async function annotateReply(
   story: string,
-  options: { format: string; rulesText: string; channel?: 'sub' | 'main'; soundNames?: string[] },
+  options: { format?: string; rulesText?: string; channel?: 'sub' | 'main'; soundNames?: string[] } = {},
 ): Promise<AnnotateResult> {
   const bridge = api();
   if (!bridge?.generateText) throw new Error('没找到柏宝绘（百宝汇）的接口：请先启用柏宝绘扩展');
@@ -146,7 +125,9 @@ export async function annotateReply(
   if (!text) throw new Error('这一楼没有正文可标');
   if (text.length > MAX_BRIEF) throw new Error('这一楼太长（超过 12000 字），建议拆楼再配');
 
-  const rules = annotationRules(options.format, options.rulesText, options.soundNames || []);
+  // v0.3.0：提示词不再是写死在代码里的常量，而是「提示词」页里那几块（变量在这里替换）
+  const rules = await annotationRules();
+  if (!rules.trim()) throw new Error('提示词页里一块启用的都没有：先去把「任务与铁律」那块打开');
   const presetId = ensurePreset(rules);
   if (!presetId) throw new Error('柏宝绘的文字预设接口不可用（版本太旧？需要 0.6.0+）');
 

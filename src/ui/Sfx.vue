@@ -163,34 +163,87 @@ async function reload(): Promise<void> {
   await refreshMissing();
 }
 
+/** 音频扩展名（zip 里按它挑；zip 外面直接用 file.type 判断） */
+const AUDIO_EXT = /\.(mp3|wav|ogg|oga|opus|m4a|aac|flac|webm|weba)$/i;
+
+function mimeOfName(name: string): string {
+  const ext = (name.split('.').pop() || '').toLowerCase();
+  const table: Record<string, string> = {
+    mp3: 'audio/mpeg',
+    wav: 'audio/wav',
+    ogg: 'audio/ogg',
+    oga: 'audio/ogg',
+    opus: 'audio/ogg',
+    m4a: 'audio/mp4',
+    aac: 'audio/aac',
+    flac: 'audio/flac',
+    webm: 'audio/webm',
+  };
+  return table[ext] || 'audio/mpeg';
+}
+
+/** 存一个音频（名字取文件名；zip 里的子目录名当分组） */
+async function saveAudioFile(name: string, blob: Blob, group = ''): Promise<void> {
+  const row: SoundRow = {
+    id: newSoundId(),
+    name: nameFromFile(name) || '未命名',
+    group,
+    kind: 'sfx',
+    layer: '',
+    strength: '',
+    mime: blob.type || mimeOfName(name),
+    size: blob.size,
+    at: Date.now(),
+    blob,
+  };
+  await saveSound(row);
+}
+
 async function onImport(event: Event): Promise<void> {
   const input = event.target as HTMLInputElement;
   const files = [...(input.files || [])];
   input.value = '';
   if (!files.length) return;
   let count = 0;
+  const failed: string[] = [];
   for (const file of files) {
+    const isZip = /\.zip$/i.test(file.name) || file.type === 'application/zip' || file.type === 'application/x-zip-compressed';
+    if (!isZip) {
+      try {
+        await saveAudioFile(file.name, file);
+        count++;
+      } catch (error) {
+        failed.push(file.name);
+        console.warn('[voice] 导入音频失败', file.name, error);
+      }
+      continue;
+    }
+    // zip：里面的音频按"子目录 = 分组"批量入库（v0.3.0，用户要能一次导入多个压缩包）
     try {
-      const row: SoundRow = {
-        id: newSoundId(),
-        name: nameFromFile(file.name) || '未命名',
-        group: '',
-        kind: 'sfx',
-        layer: '',
-        strength: '',
-        mime: file.type || 'audio/mpeg',
-        size: file.size,
-        at: Date.now(),
-        blob: file,
-      };
-      await saveSound(row);
-      count++;
+      const { readZip } = await import('@/core/zipread');
+      const entries = await readZip(file);
+      for (const [path, bytes] of entries) {
+        if (!AUDIO_EXT.test(path)) continue;
+        const parts = path.split('/').filter(Boolean);
+        const base = parts[parts.length - 1] || path;
+        const group = parts.length > 1 ? parts[parts.length - 2] : '';
+        try {
+          const blob = new Blob([bytes as unknown as BlobPart], { type: mimeOfName(base) });
+          await saveAudioFile(base, blob, group);
+          count++;
+        } catch (error) {
+          failed.push(`${file.name}/${base}`);
+          console.warn('[voice] 导入压缩包里的音频失败', path, error);
+        }
+      }
     } catch (error) {
-      toast('error', `${file.name} 导入失败：${error instanceof Error ? error.message : String(error)}`);
+      failed.push(file.name);
+      toast('error', `${file.name} 解压失败：${error instanceof Error ? error.message : String(error)}`);
     }
   }
   await reload();
-  if (count) toast('success', `导入了 ${count} 个音频`);
+  if (count) toast('success', `导入了 ${count} 个音频${failed.length ? ` · ${failed.length} 个失败（看控制台）` : ''}`);
+  else if (!failed.length) toast('warning', '这些文件里没有音频（支持的：mp3 / wav / ogg / m4a / flac / zip）');
 }
 
 async function play(row: SoundRow): Promise<void> {
@@ -318,13 +371,14 @@ onBeforeUnmount(stopAmbience);
       <span class="vv-spacer" />
       <label class="vv-btn is-tiny is-primary">
         <Icon name="upload" :size="12" />
-        导入音频
-        <input type="file" accept="audio/*" multiple style="display: none" @change="onImport" />
+        导入音频 / 压缩包
+        <input type="file" accept="audio/*,.zip,application/zip,application/x-zip-compressed" multiple style="display: none" @change="onImport" />
       </label>
     </div>
     <p class="vv-hint">
       {{ total ? `${total} 个文件 · ${groups.length} 个音效名` : '还没有音效。导入 mp3 / wav / ogg 都行；同名多文件会随机播一个' }}
     </p>
+    <p class="vv-hint">可以一次选多个文件，也可以直接丢 .zip 进来（压缩包里的子目录会当分组）。</p>
   </div>
 
   <div class="vv-card">

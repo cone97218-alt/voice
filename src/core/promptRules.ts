@@ -8,13 +8,14 @@
  * 规则文本是给**文字模型**看的，不是给语音引擎的，所以写清楚"这部分只管台词、不动人设"。
  */
 
-export type RuleId = 'wrapper' | 'fish' | 's1' | 'drama' | 'eleven' | 'mini' | 'mimo' | 'doubao';
+export type RuleId = 'wrapper' | 'style' | 'fish' | 's1' | 'drama' | 'eleven' | 'mini' | 'mimo' | 'doubao';
 
 export const RULE_TITLES: Record<RuleId, string> = {
   wrapper: '总则（包在所有规则外面）',
-  fish: 'Fish Audio · S2 / S2.1',
+  style: '朗读风格（全局追加：ASMR / 温柔…）',
+  fish: 'Fish Audio · S2 / S2.1（英文短标签）',
   s1: 'Fish Audio · S1（固定词表）',
-  drama: 'Fish Audio · Drama 3（说戏式）',
+  drama: 'Fish Audio · S3 / Drama（说戏式）',
   eleven: 'ElevenLabs v3 / v4',
   mini: 'MiniMax',
   mimo: '小米 MiMo',
@@ -23,27 +24,42 @@ export const RULE_TITLES: Record<RuleId, string> = {
 
 export const DEFAULT_RULES: Record<RuleId, string> = {
   wrapper: '以下是各说话者的朗读规则（只用于台词，不改变人物设定）：\n{{规则}}',
-  fish: [
-    '情绪写在句首的方括号里，用英文主情绪，可加强度或写成短语，例如 [sad]、[excited][soft]。',
-    '句中还可以插语气/声音标签，例如 [whispering]、[laughing]；一句里不超过 3 个。',
-    '停顿用 [break]（短停）或 [long-break]（长停）。',
-    '要强调某个词，把 [emphasis] 贴在那个词前面。',
+  /**
+   * 朗读风格：整段追加的"总表演风格"。
+   * 出厂给的是日式 ASMR 音声风格（用户 2026-12-12 贴过来的那份），不想要就清空。
+   */
+  style: [
+    '【朗读风格 · 日式 ASMR 音声】',
+    '- 整体：亲密、柔和、细腻、舒缓，像贴近耳边说话；不要舞台剧式的夸张演绎。',
+    '- 正向词：soft-spoken、breathy、tender、intimate、soothing、restrained、unhurried、gentle、hushed、delicate。',
+    '- 发声强度：即使原文写的是尖叫、失控、激烈反应，也演绎成贴近耳边的轻声低吟；日语夸张拟声词（ひぎぃ、あひぃ、いやぁ）、拖长音、重复音节、连续感叹号都不许变成高亢尖锐的爆发式发声。',
+    '- 动态：音量与音调保持柔和稳定，不因为剧情激烈就突然拔高、越来越急。',
+    '- 节奏：舒缓从容，长句舒展，句间留自然呼吸和停顿，整段连贯。',
+    '- 情绪标签：只用一个简洁的英文情绪词，不许加 very / slightly / extremely 这类程度词；优先 tender、gentle、shy、pleased、sensual、affectionate、flustered，避免 hysterical、screaming、shouting。',
+    '- 声音标签：优先 [soft tone]、[whispering]、[breathy]、[sighing]，不要主动加 [screaming]、[shouting]、[crying loudly]。',
+    '- 原文：严格保留原文，不删改、不替换、不翻译、不重排；只调整情绪字段和允许使用的声音标签。',
   ].join('\n'),
-  s1: '情绪只能从固定英文词表里选一个，写成句首圆括号，例如 (sad)、(angry)、(happy)。不要自造词。',
+  fish: [
+    '情绪写在句首的英文方括号里，全小写，一个词或很短的短语，例如 [sad]、[soft]、[whispering]。',
+    '句中还可以插 1–2 个声音标签，例如 [laughing]、[sighing]；一句里总共不超过 3 个。',
+    '停顿用 [break]（短停）或 [long-break]（长停）；要强调某个词，把 [emphasis] 贴在那个词前面。',
+    '不要写程度修饰词（very / slightly），不要往方括号里塞中文，也不要写动作描写。',
+  ].join('\n'),
+  s1: '情绪只能从固定英文词表里选一个，写成句首圆括号，例如 (sad)、(angry)、(happy)。不要自造词，也不要写短语。',
   drama: [
-    '像给配音演员说戏一样，用一整句话描述这段该怎么念（中英都可以），例如“压低声音，带一点疲惫和自嘲”。',
-    '句中可插方括号补充，例如 [pause]、[sigh]。',
-    '成对标签可用 <whisper>…</whisper>、<laugh>…</laugh> 包住那一句。',
+    '情绪写成句首的**中文方括号**，里面是一整句"给配音演员说戏"的话，可以具体到气息、音量、语速、尾音，例如 [压低声音，带一点疲惫和自嘲]、[气声，慢一点，尾音发抖]。',
+    '一句台词只放一个方括号，放在最前面，不要连写两个；方括号里的内容控制在 60 字以内。',
+    '不要写成英文单词表（那是 S1/S2 的写法），也不要把动作描写塞进去；要让配音演员照着就能念出情绪。',
   ].join('\n'),
   eleven: [
-    '方括号里的标签只描述“声音”，不描述动作，例如 [sighs]、[laughs softly]、[whispers]。',
-    '省略号 = 停顿，全大写 = 加重。',
-    'v3 / v4 才读标签；v2 系列会把方括号当正文念出来，别写。',
+    '方括号里的标签只描述"声音"，不描述动作，例如 [sighs]、[laughs softly]、[whispers]。',
+    '省略号表示停顿，全大写表示加重。',
+    '只有 v3 / v4 才读方括号标签；v2 系列（multilingual_v2、turbo 等）会把方括号原样念出来，给这些模型写就不要加方括号。',
     '不支持 SSML。',
   ].join('\n'),
   mini: '情绪只能写这 7 个枚举词之一（中文也行）：happy、sad、angry、fearful、disgusted、surprised、calm。2.6 以上还能写 (laughs) 这类语气声。停顿写 <#0.5#>。',
   mimo: '情绪用中文一个词，写成句首圆括号，例如 (开心)、(低落)。句中可插 [轻笑]、[叹气] 这类细节。',
-  doubao: '把情绪并进一句“语音指令”里（给配音演员说戏，50 字以内）。原文里不要加任何标签，靠标点演。',
+  doubao: '把情绪并进一句"语音指令"里（给配音演员说戏，50 字以内）。原文里不要加任何标签，靠标点演。',
 };
 
 const STORE_KEY = 'st-voice:rules:v1';
@@ -79,14 +95,18 @@ export function saveRules(rules: RuleTable): void {
 export function fillPrompt(template: string, vars: Record<string, string | undefined | null>): string {
   if (!template) return '';
   let out = template;
+  // v0.3.0 修：原来用的是 `[\w-]+`，而 JS 的 `\w` **只认 ASCII**——
+  // 所以 `{{朗读规则}}` / `{{台词格式}}` / `{{语言}}` 这些中文占位符一个都替换不掉，
+  // 提示词里原样留着 `{{朗读规则}}` 发给模型（预览里也是）。现在按"花括号里没有花括号"来匹配。
+  const name = '([^{}\\s]+)';
   // 先处理成对块（由内向外无所谓，这两类互不嵌套）
-  out = out.replace(/\{\{#\s*([\w-]+)\s*\}\}([\s\S]*?)\{\{\/\s*\1\s*\}\}/g, (_all, name: string, body: string) =>
-    String(vars[name] ?? '').trim() ? body : '',
+  out = out.replace(new RegExp(`\\{\\{#\\s*${name}\\s*\\}\\}([\\s\\S]*?)\\{\\{\\/\\s*\\1\\s*\\}\\}`, 'g'), (_all, key: string, body: string) =>
+    String(vars[key] ?? '').trim() ? body : '',
   );
-  out = out.replace(/\{\{\^\s*([\w-]+)\s*\}\}([\s\S]*?)\{\{\/\s*\1\s*\}\}/g, (_all, name: string, body: string) =>
-    String(vars[name] ?? '').trim() ? '' : body,
+  out = out.replace(new RegExp(`\\{\\{\\^\\s*${name}\\s*\\}\\}([\\s\\S]*?)\\{\\{\\/\\s*\\1\\s*\\}\\}`, 'g'), (_all, key: string, body: string) =>
+    String(vars[key] ?? '').trim() ? '' : body,
   );
-  out = out.replace(/\{\{\s*([\w-]+)\s*\}\}/g, (_all, name: string) => String(vars[name] ?? ''));
+  out = out.replace(/\{\{\s*([^{}\s]+)\s*\}\}/g, (_all, key: string) => String(vars[key] ?? ''));
   return out
     .split('\n')
     .map((line) => line.replace(/\s+$/, ''))
@@ -102,7 +122,8 @@ export function ruleIdFor(engine: string, model = ''): RuleId {
   if (id.startsWith('ch_')) return m.includes('fish') ? 'fish' : 'fish';
   if (id === 'fish') {
     if (m.startsWith('s1')) return 's1';
-    if (m.startsWith('drama')) return 'drama';
+    // S3 系列和 Drama 都是"说戏式"：方括号里写一整句中文
+    if (m.startsWith('s3') || m.startsWith('drama')) return 'drama';
     return 'fish';
   }
   if (id === 'minimax') return 'mini';

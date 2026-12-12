@@ -346,7 +346,7 @@ export async function synthesize(options: SynthOptions): Promise<SynthResult> {
   return { blob, engine: engineId, model, voice, fromCache: false, key };
 }
 
-/** 试听：不写账本、不落缓存、不排队（换音色时不该污染缓存和统计）。 */
+/** 试听：**走缓存**（同一句 + 同一音色 + 同一套参数不会再花一次钱），不写账本、不排队。 */
 export async function audition(options: SynthOptions): Promise<Blob> {
   const engineId = options.engine || (options.role ? findRole(options.role)?.engine : '');
   if (!engineId) throw new Error('没有指定引擎');
@@ -359,8 +359,19 @@ export async function audition(options: SynthOptions): Promise<Blob> {
   const text = String(options.text || '').trim();
   if (!text) throw new Error('试听文本不能为空');
 
-  const model = options.model || conn.model || def.defaultModel;
-  const req: SynthRequest = { text, emotion: options.emotion, voice: options.voice || '', model, language: options.language };
+  const model = options.model || route?.model || conn.model || def.defaultModel;
+  const voice = options.voice || route?.voice || '';
+  const language = String(options.language || route?.language || getSettings().general.defaultLanguage || 'zh');
+  const emotion = options.emotion || '';
+  const req: SynthRequest = { text, emotion, voice, model, language };
+
+  // v0.3.0：试听先查缓存。用户实机问过"同一句同一音色点两次为什么还重新生成"——
+  // 原来试听故意不落缓存，等于每点一次都重新计费一次；现在和正文配音用同一套 key。
+  const probe = def.build(conn, req, null);
+  const cacheKey = await cacheKeyOf(engineId, model, voice, language, emotion, text, probe, conn);
+  const cached = await cacheGet(cacheKey);
+  if (cached) return cached;
+
   const keys = keyOrder(engineId, conn);
   let lastError: unknown = null;
   for (const keyValue of keys) {
@@ -368,9 +379,11 @@ export async function audition(options: SynthOptions): Promise<Blob> {
       const built0 = def.build(conn, req, keyValue || null);
       const { bytes, built } = await sendHealed(def, engineId, model, built0, options.signal);
       promoteKey(engineId, conn, keyValue || null);
+      const blob = toBlob(bytes, built.format, built.sampleRate, built.channels);
       // 试听也是真花了额度，同样算"用过这家渠道"
       markUsed(engineId, 'voice');
-      return toBlob(bytes, built.format, built.sampleRate, built.channels);
+      void cachePut(cacheKey, blob, { engine: engineId, model, voice, text, emotion });
+      return blob;
     } catch (error) {
       if (error instanceof DOMException) throw error;
       lastError = error;

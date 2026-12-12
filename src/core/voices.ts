@@ -28,6 +28,10 @@ export interface FavoriteVoice {
   tags: string[];
   /** 语种代码：zh / en / ja …，空 = 未分类 */
   lang: string;
+  /** 性别（v0.3.0 内置的固定枚举，筛选也用它）：male / female / neutral / 空 */
+  gender?: string;
+  /** 年龄（v0.3.0 内置的固定枚举）：child / teen / adult / elder / 空 */
+  age?: string;
   /** 用户自己分的组（自由文字，空 = 不分组） */
   group?: string;
   /** 独占绑定到某个角色名；空 = 谁都能用 */
@@ -36,6 +40,52 @@ export interface FavoriteVoice {
   refAudioName?: string;
   refAudio?: Blob;
   at: number;
+}
+
+/**
+ * 固定枚举（用户 2026-12-12 定的分工）：
+ * - **性别 / 年龄 = 内置固定项**，筛选下拉直接用它们，不再让用户自己打；
+ * - **标签 = 固定的音色描述词表**，只能从里面勾，不再自由输入（自由的那部分留给了「分组」）；
+ * - **分组 = 用户自己起名**，用来做"我的常用 / 反派 / 旁白"这种私有分类。
+ */
+export const GENDERS: Array<[string, string]> = [
+  ['male', '男'],
+  ['female', '女'],
+  ['neutral', '中性'],
+];
+
+export const AGES: Array<[string, string]> = [
+  ['child', '儿童'],
+  ['teen', '少年'],
+  ['adult', '青年'],
+  ['middle', '中年'],
+  ['elder', '老年'],
+];
+
+export const FIXED_TAGS = [
+  '温柔',
+  '低沉',
+  '磁性',
+  '清亮',
+  '沙哑',
+  '甜美',
+  '冷静',
+  '活泼',
+  '慵懒',
+  '严肃',
+  '病娇',
+  '旁白',
+  '反派',
+  '少年感',
+  '成熟感',
+];
+
+export function genderLabel(value: string | undefined): string {
+  return GENDERS.find(([id]) => id === value)?.[1] || '';
+}
+
+export function ageLabel(value: string | undefined): string {
+  return AGES.find(([id]) => id === value)?.[1] || '';
 }
 
 export function favoriteId(engine: string, voice: string): string {
@@ -52,6 +102,8 @@ function normalize(raw: any): FavoriteVoice {
     note: String(raw?.note || ''),
     tags: Array.isArray(raw?.tags) ? raw.tags.map((tag: unknown) => String(tag)).filter(Boolean) : [],
     lang: String(raw?.lang || ''),
+    gender: String(raw?.gender || ''),
+    age: String(raw?.age || ''),
     group: String(raw?.group || ''),
     exclusiveTo: String(raw?.exclusiveTo || ''),
     refAudioName: raw?.refAudioName ? String(raw.refAudioName) : undefined,
@@ -165,4 +217,14 @@ export function voiceTags(rows: FavoriteVoice[]): string[] {
 /** 音色库里出现过的自定义分组 */
 export function voiceGroups(rows: FavoriteVoice[]): string[] {
   return [...new Set(rows.map((row) => String(row.group || '')).filter(Boolean))].sort();
+}
+
+/** 音色库里出现过的性别（按固定顺序） */
+export function voiceGenders(rows: FavoriteVoice[]): string[] {
+  return GENDERS.map(([id]) => id).filter((id) => rows.some((row) => row.gender === id));
+}
+
+/** 音色库里出现过的年龄（按固定顺序） */
+export function voiceAges(rows: FavoriteVoice[]): string[] {
+  return AGES.map(([id]) => id).filter((id) => rows.some((row) => row.age === id));
 }

@@ -1143,6 +1143,113 @@ function messageButton(mesid: number): HTMLButtonElement | null {
   return hostDocument.querySelector<HTMLButtonElement>(`.vv-mes-voice[data-vv-mes-voice="${mesid}"]`);
 }
 
+/* ── 楼层「更多」里的配音入口 + 悬浮菜单（v0.3.0，用户 2026-12-12 要的） ─────
+   为什么放「更多」里：楼层按钮那一排已经够挤了，配音是低频但重要的动作，
+   塞进 ⋯ 展开的 extraMesButtons 里最合适；图标故意用"声波 + 笔"的组合，不走大众化的喇叭。
+   点开是一块跟着按钮走的悬浮卡：标注本楼 / 标注并配音 / 整楼播放。 */
+
+const FLOOR_MENU_ID = 'vv-floor-menu';
+
+/** 「更多」里的那颗按钮：声波 + 笔（不用现成图标，避免和酒馆自带按钮撞脸） */
+const FLOOR_BTN_SVG =
+  '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11v2M6.5 8.5v7M10 5v14M13.5 9v6"/><path d="M17.5 15.5l3.2-3.2a1.4 1.4 0 0 0-2-2l-3.2 3.2-.5 2.5 2.5-.5Z"/></svg>';
+
+const FLOOR_ICONS: Record<string, string> = {
+  annotate:
+    '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19h5"/><path d="M14.5 4.5l5 5L9 20H4v-5L14.5 4.5Z"/></svg>',
+  'annotate-play':
+    '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10v4M6.5 7v10M10 4.5v15"/><path d="M14 9.5l6 3.5-6 3.5v-7Z"/></svg>',
+  play:
+    '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M7 5.5l11 6.5L7 18.5v-13Z"/></svg>',
+};
+
+let closeMenuOutside: ((event: Event) => void) | null = null;
+
+function closeFloorMenu(): void {
+  hostDocument.getElementById(FLOOR_MENU_ID)?.remove();
+  if (closeMenuOutside) {
+    hostDocument.removeEventListener('pointerdown', closeMenuOutside, true);
+    closeMenuOutside = null;
+  }
+}
+
+/** 悬浮卡：跟着「更多」里那颗按钮走，出了屏幕就翻到里面 */
+function openFloorMenu(mesid: number, anchor: HTMLElement): void {
+  closeFloorMenu();
+  const box = hostDocument.createElement('div');
+  box.id = FLOOR_MENU_ID;
+  box.className = 'vv-floor-menu';
+  const item = (act: string, title: string, hint: string): string =>
+    `<button type="button" class="vv-floor-item" data-vv-floor-act="${act}">` +
+    `<span class="vv-floor-ico">${FLOOR_ICONS[act] || ''}</span>` +
+    `<span class="vv-floor-text"><b>${title}</b><small>${hint}</small></span>` +
+    `</button>`;
+  box.innerHTML =
+    `<div class="vv-floor-head">第 ${mesid + 1} 楼</div>` +
+    item('annotate', '标注本楼台词', '只让文字模型标格式，不生成语音') +
+    item('annotate-play', '标注并配音', '标完立刻把这楼的台词生成出来') +
+    item('play', '整楼播放', '从头一句一句往下播（含音效 / 旁白）');
+
+  hostDocument.body.appendChild(box);
+  const rect = anchor.getBoundingClientRect();
+  const width = box.offsetWidth || 250;
+  const height = box.offsetHeight || 180;
+  const left = Math.min(Math.max(8, rect.right - width), Math.max(8, hostWindow.innerWidth - width - 8));
+  const below = rect.bottom + 8;
+  const top = below + height > hostWindow.innerHeight - 8 ? Math.max(8, rect.top - height - 8) : below;
+  box.style.left = `${left}px`;
+  box.style.top = `${top}px`;
+
+  box.addEventListener('click', (event) => {
+    const target = event.target as HTMLElement | null;
+    const button = target?.closest<HTMLElement>('[data-vv-floor-act]');
+    if (!button) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const act = String(button.dataset.vvFloorAct || '');
+    closeFloorMenu();
+    void runFloorAction(mesid, act);
+  });
+
+  closeMenuOutside = (event: Event) => {
+    const target = event.target as Node | null;
+    if (target && box.contains(target)) return;
+    if (target && (target as HTMLElement)?.closest?.('.vv-floor-btn')) return;
+    closeFloorMenu();
+  };
+  hostDocument.addEventListener('pointerdown', closeMenuOutside, true);
+  scheduleFloorMenuRefresh();
+}
+
+/** 面板滚动 / 手机键盘顶起来时，悬浮卡容易"飘走"：滚一下就关掉（比跟着算位置便宜且不抖） */
+function scheduleFloorMenuRefresh(): void {
+  const onScroll = (): void => closeFloorMenu();
+  hostWindow.addEventListener('scroll', onScroll, { once: true, capture: true });
+}
+
+/** 悬浮卡上的三个动作 */
+async function runFloorAction(mesid: number, action: string): Promise<void> {
+  if (!Number.isInteger(mesid) || mesid < 0) return;
+  if (action === 'play') {
+    togglePlayback(mesid);
+    return;
+  }
+  if (action === 'annotate') {
+    // 只标注：不生成语音（prefetch: false 才是真正的"只标注"）
+    await annotateMessage(mesid, { prefetch: false });
+    return;
+  }
+  if (action === 'annotate-play') {
+    const ok = await annotateMessage(mesid, { prefetch: true });
+    if (ok) report('success', `第 ${mesid + 1} 楼开始配音（台词会一句句生成，点声波就能听）`);
+  }
+}
+
+/** 对外：第三方脚本也能调楼层动作（annotate / annotate-play / play） */
+export function floorAction(mesid: number, action: string): Promise<void> {
+  return runFloorAction(mesid, action);
+}
+
 /** 每条 AI 楼尾部挂两个小按钮：「配音」（标注）和「整楼」（整楼念） */
 function ensureMessageButtons(): void {
   if (!enabled()) return;
@@ -1155,6 +1262,24 @@ function ensureMessageButtons(): void {
     const host = element.querySelector('.mes_text');
     if (!host) return;
     const tagged = hasTags(String(chat[mesid]?.mes || ''));
+
+    // 「更多」里那颗配音按钮（点开是这个文件上面的悬浮卡）
+    const extra = element.querySelector('.extraMesButtons');
+    if (extra && !extra.querySelector('.vv-floor-btn')) {
+      const floorBtn = hostDocument.createElement('div');
+      floorBtn.className = 'mes_button vv-floor-btn';
+      floorBtn.dataset.vvFloor = String(mesid);
+      floorBtn.title = '配音：标注本楼 / 标注并配音 / 整楼播放';
+      floorBtn.setAttribute('role', 'button');
+      floorBtn.setAttribute('tabindex', '0');
+      floorBtn.innerHTML = FLOOR_BTN_SVG;
+      floorBtn.addEventListener('click', (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        openFloorMenu(mesid, floorBtn);
+      });
+      extra.appendChild(floorBtn);
+    }
 
     // 整楼播放按钮（有没有标记都能点：只看旁白也算内容）
     const playFound = element.querySelector('.vv-mes-play') as HTMLButtonElement | null;
@@ -1246,7 +1371,7 @@ function refreshFloorDom(mesid: number, text: string): HTMLElement | null {
 }
 
 /** 手动配音：标这一楼 → 写回楼层 → 立刻 decorate（点了就能播） */
-async function annotateMessage(mesid: number, options: { auto?: boolean; force?: boolean } = {}): Promise<boolean> {
+async function annotateMessage(mesid: number, options: { auto?: boolean; force?: boolean; prefetch?: boolean } = {}): Promise<boolean> {
   const ctx = ctxOf();
   const message = ctx?.chat?.[mesid];
   if (!message) {
@@ -1272,22 +1397,10 @@ async function annotateMessage(mesid: number, options: { auto?: boolean; force?:
     button.textContent = '标注中…';
   }
   try {
-    const [{ annotateReply }, rules, sounds] = await Promise.all([import('./model'), import('./promptRules'), import('./sounds')]);
-    const table = rules.loadRules();
-    const rulesText = [table.fish, table.s1, table.drama, table.mini, table.eleven].filter(Boolean).join('\n');
-    // 音效白名单：只让模型从**音效库里已有的名字**里挑。库里有几个就发几个，不截断。
-    let soundNames: string[] = [];
-    try {
-      const rows = await sounds.listSounds();
-      soundNames = [...new Set(rows.map((row) => String(row.name || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
-    } catch {
-      soundNames = [];
-    }
+    const { annotateReply } = await import('./model');
+    // v0.3.0：提示词（含音效白名单、朗读规则、风格）全部由「提示词」页那几块拼，这里不再自己拼
     const result = await annotateReply(storyText, {
-      format: activeDialogueFormat(),
-      rulesText,
       channel: getSettings().general.storyChannel === 'main' ? 'main' : 'sub',
-      soundNames,
     });
     await writeBack(ctx, mesid, message, result.text);
     const host = refreshFloorDom(mesid, result.text);
@@ -1313,7 +1426,7 @@ async function annotateMessage(mesid: number, options: { auto?: boolean; force?:
         }
       }
       // 手动点的：顺手把台词提前做出来（自动模式下看「自动对接 TTS」开关）
-      if (lines.length && (autoTtsOn() || !options.auto)) void prefetchLines(lines);
+      if (lines.length && options.prefetch !== false && (autoTtsOn() || !options.auto)) void prefetchLines(lines);
     }
     return true;
   } catch (error) {

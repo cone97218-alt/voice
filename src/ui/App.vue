@@ -151,6 +151,9 @@ function onTouchMove(event: TouchEvent): void {
   if (!el || !inner || !touch) return;
   const dy = touch.clientY - swipeY;
   const dx = touch.clientX - swipeX;
+  // v0.3.0：下拉打开切换卡这个交互已删除（用户 2026-12-12：没必要）。
+  // 只要手指动了就直接不接管，交给正常的滚动。
+  if (dy || dx) return;
   if (!pullActive) {
     if (el.scrollTop > 0 || dy <= 0) return;
     if (Math.abs(dy) < 12 || Math.abs(dy) <= Math.abs(dx)) return;

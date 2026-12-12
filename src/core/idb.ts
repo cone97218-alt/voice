@@ -80,8 +80,31 @@ export function idbGet<T>(store: string, key: string): Promise<T | undefined> {
   return run<T | undefined>(store, 'readonly', (s) => s.get(key) as IDBRequest<T | undefined>);
 }
 
+/**
+ * 写库前把"Vue 响应式代理"拆成普通对象。
+ *
+ * 用户实机报的 `Failed to execute 'put' on 'IDBObjectStore': An object could not be cloned`
+ * 就是这里来的：界面上传进来的行是 `reactive()` 的代理，代理（以及代理里的数组 / Blob）
+ * **不能被结构化克隆**。Vue 的代理上挂着 `__v_raw` 指向原始对象，这里递归拆一层：
+ * Blob / ArrayBuffer / Date 原样保留（它们本身可以克隆），数组和普通对象重建。
+ */
+function toPlain<T>(value: T, depth = 0): T {
+  if (!value || typeof value !== 'object' || depth > 8) return value;
+  const inner = (value as any).__v_raw;
+  const target = inner && typeof inner === 'object' ? inner : (value as any);
+  if (target instanceof Blob || target instanceof ArrayBuffer || target instanceof Date) return target as T;
+  if (Array.isArray(target)) return target.map((item) => toPlain(item, depth + 1)) as unknown as T;
+  const out: Record<string, unknown> = {};
+  for (const [key, item] of Object.entries(target)) {
+    if (typeof item === 'function') continue;
+    out[key] = toPlain(item, depth + 1);
+  }
+  return out as T;
+}
+
 export function idbPut<T>(store: string, value: T): Promise<void> {
-  return run<IDBValidKey>(store, 'readwrite', (s) => s.put(value as any)).then(() => undefined);
+  const plain = toPlain(value);
+  return run<IDBValidKey>(store, 'readwrite', (s) => s.put(plain as any)).then(() => undefined);
 }
 
 export function idbDelete(store: string, key: string): Promise<void> {

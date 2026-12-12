@@ -9,7 +9,6 @@ import { app, normalizePage, restoreUi } from './state/app';
 import { createApi, emitSettings, notifyOpen, notifyReady, type OpenOptions, type VoiceApi } from './api';
 import { attachStory, detachStory, refreshStory } from './core/story';
 import { attachOutgoing, detachOutgoing, stripChat } from './core/outgoing';
-import { attachPrompts, detachPrompts, loadBlocks, pushPrompts } from './core/prompts';
 import { autoCheckOnStart } from './core/update';
 
 /**
@@ -179,7 +178,6 @@ function mount(): Runtime {
     }
     detachStory();
     detachOutgoing();
-    detachPrompts();
     api.dispose();
     if ((hostWindow as any).STVoice === api) delete (hostWindow as any).STVoice;
     if ((hostWindow as any)[RT_KEY] === dispose) delete (hostWindow as any)[RT_KEY];
@@ -209,13 +207,8 @@ mount();
 attachStory();
 // 发给模型的副本：旧楼层只留译文（照小手机的 stripVoice，默认开）
 attachOutgoing();
-// 提示词：每轮生成前自动推一遍（照着 GENERATION_AFTER_COMMANDS），启动也先推一次
-try {
-  pushPrompts(loadBlocks());
-} catch {
-  /* 还没有块就算了 */
-}
-attachPrompts();
+// 提示词：v0.3.0 起**不再往酒馆的聊天提示词里塞任何东西**（"随正文输出"方案作废）。
+// 「提示词」页里那几块只在用户点「标注本楼」时，作为 system 发给文字模型（core/model.ts）。
 // 装了「启动时自动检查更新」就在后台问一句 GitHub（只提示，不自动替换）
 void autoCheckOnStart();
 /**

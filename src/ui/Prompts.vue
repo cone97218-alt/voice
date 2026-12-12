@@ -1,42 +1,51 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue';
 import { getSettings } from '@/core/settings';
-import { DEFAULT_BLOCKS, loadBlocks, planPrompts, previewPrompts, pushPrompts, renderBlock, saveBlocks, type PromptBlock } from '@/core/prompts';
+import {
+  DEFAULT_BLOCKS,
+  loadBlocks,
+  previewAnnotation,
+  saveBlocks,
+  type PromptBlock,
+  type PromptVars,
+} from '@/core/prompts';
 import { RULE_TITLES, loadRules, type RuleId } from '@/core/promptRules';
 import { toast } from '@/state/app';
+import { hostDocument } from '@/core/env';
 import Icon from './Icon.vue';
 import SheetSelect from './SheetSelect.vue';
 
 /**
- * 提示词页（WORK.md §7-D10 / §9.9）：**提示词预设单独一页**，从切换卡进来。
+ * 提示词页（WORK.md §7-D10）。
  *
- * 一块提示词 = 标题 + 正文 + 开关 + 注入位置（聊天中 / 系统提示前）+ 深度 + 角色。
- * 正文里可以用 `{{朗读规则}}`（会自动填成 8 段规则里选中的那几段）和 `{{台词格式}}`。
- * 「推送到酒馆」= 调 `setExtensionPrompt`，把启用的块真正塞进提示词。
+ * **v0.3.0 改了用途**（用户 2026-12-12 定案）：不再往酒馆聊天提示词里注入任何东西
+ * （"随正文输出"作废，"角色前 / 世界书前"那两块也删了）。这里编辑的是**标注提示词**：
+ * 用户点「标注本楼」时，它作为 system、楼里正文作为 user，发给文字模型（柏宝绘 generateText），
+ * 模型回的"带标记的同一楼正文"再插回楼层成为声波。
+ *
+ * 所以「预览」必须显示**真正发出去的样子**：变量（台词格式 / 朗读规则 / 朗读风格 /
+ * 音效清单 / 角色表）全部替换成真实内容，而不是模板原文。
  */
 
 const blocks = reactive<PromptBlock[]>(loadBlocks());
 const rules = loadRules();
 const openId = ref('');
 const preview = ref(false);
+const previewSystem = ref('');
+const previewUser = ref('');
 const confirmReset = ref(false);
+const loadingPreview = ref(false);
 
 const enabledCount = computed(() => blocks.filter((block) => block.enabled).length);
-const planned = computed(() => planPrompts(blocks));
-const previewText = computed(() => previewPrompts(blocks));
-
-const positionOptions = [
-  { value: 'before_prompt', label: '系统提示前', hint: '最稳，建议放这里' },
-  { value: 'in_chat', label: '聊天中', hint: '插到最近几条聊天里，深度往下数' },
-];
-
-const roleOptions = [
-  { value: 'system', label: '系统' },
-  { value: 'user', label: '用户' },
-  { value: 'assistant', label: '角色' },
-];
-
 const RULE_IDS = Object.keys(RULE_TITLES) as RuleId[];
+
+const VARIABLES: Array<[string, string]> = [
+  ['台词格式', '当前设置里的台词格式（<tts> 或 <i-tts> 那套）'],
+  ['朗读规则', '按在场角色的引擎自动拼好的情绪 / 声音标签写法'],
+  ['朗读风格', '提示词里「朗读风格」那一段（ASMR 等），可以清空'],
+  ['音效清单', '音效库里已有的名字（带备注和分组），模型只能从这里挑'],
+  ['角色表', '在场角色 → 引擎 / 模型 / 台词语言'],
+];
 
 function toggleBlock(id: string): void {
   openId.value = openId.value === id ? '' : id;
@@ -48,9 +57,6 @@ function addBlock(): void {
     title: '新提示词块',
     text: '',
     enabled: true,
-    position: 'before_prompt',
-    depth: 0,
-    role: 'system',
   });
   save();
 }
@@ -77,6 +83,7 @@ function save(): void {
 function commit(): void {
   save();
   toast('success', '提示词已保存');
+  if (preview.value) void refreshPreview();
 }
 
 function reset(): void {
@@ -88,19 +95,59 @@ function reset(): void {
   blocks.splice(0, blocks.length, ...DEFAULT_BLOCKS.map((block) => ({ ...block })));
   save();
   toast('info', '已恢复出厂提示词');
+  if (preview.value) void refreshPreview();
 }
 
-function push(): void {
-  save();
-  const count = pushPrompts([...blocks]);
-  if (count < 0) toast('warning', '这个酒馆不支持注入提示词（只能在这里编辑）');
-  else toast('success', `已推送 ${count} 块到酒馆提示词`);
-}
-
-/** 插入一段规则文本到光标位置（简单做法：追加到正文末尾） */
+/** 插入一段规则文本到正文末尾 */
 function insertRule(block: PromptBlock, id: RuleId): void {
   block.text = `${block.text}\n\n${rules[id] || ''}`.trim();
   save();
+}
+
+/** 预览：变量换成真实内容（音效清单要读库，所以是异步的） */
+async function refreshPreview(): Promise<void> {
+  loadingPreview.value = true;
+  try {
+    const { promptVars } = await import('@/core/prompts');
+    const vars: PromptVars = await promptVars();
+    const out = previewAnnotation([...blocks], vars);
+    previewSystem.value = out.system;
+    previewUser.value = out.user;
+  } catch (error) {
+    previewSystem.value = error instanceof Error ? error.message : String(error);
+    previewUser.value = '';
+  } finally {
+    loadingPreview.value = false;
+  }
+}
+
+function togglePreview(): void {
+  preview.value = !preview.value;
+  if (preview.value) void refreshPreview();
+}
+
+/** 复制最终提示词：剪贴板 API 在 iframe 里常被拒，退回宿主页面的 execCommand */
+async function copyPreview(): Promise<void> {
+  const text = previewSystem.value;
+  try {
+    await navigator.clipboard.writeText(text);
+    toast('success', '已复制');
+    return;
+  } catch {
+    /* 掉到下面的兜底 */
+  }
+  try {
+    const area = hostDocument.createElement('textarea');
+    area.value = text;
+    area.style.cssText = 'position:fixed;left:-9999px;top:0;';
+    hostDocument.body.appendChild(area);
+    area.select();
+    const ok = hostDocument.execCommand('copy');
+    area.remove();
+    toast(ok ? 'success' : 'warning', ok ? '已复制' : '复制失败，可以长按选中下面的文字自己复制');
+  } catch {
+    toast('warning', '复制失败，可以长按选中下面的文字自己复制');
+  }
 }
 </script>
 
@@ -109,30 +156,54 @@ function insertRule(block: PromptBlock, id: RuleId): void {
     <div class="vv-bar">
       <span class="vv-bar-title">提示词</span>
       <span class="vv-spacer" />
-      <button class="vv-btn is-tiny is-ghost" title="看一眼最终会发出去的样子" @click="preview = !preview">
+      <button class="vv-btn is-tiny is-ghost" title="看一眼真正发给文字模型的样子（变量已替换）" @click="togglePreview">
         <Icon name="info" :size="12" />
         预览
       </button>
-      <button class="vv-btn is-tiny is-primary" title="推送到酒馆提示词" @click="push">
-        <Icon name="upload" :size="12" />
-        推送
+      <button class="vv-btn is-tiny is-primary" title="保存到本机" @click="commit">
+        <Icon name="check" :size="12" />
+        保存
       </button>
     </div>
     <p class="vv-hint">
-      {{ blocks.length }} 块 · {{ enabledCount }} 块启用 · 台词格式 <code>{{ getSettings().general.dialogueFormat }}</code>
+      {{ blocks.length }} 块 · {{ enabledCount }} 块启用 · 点「标注本楼」时作为 system 发给文字模型，正文作为 user
+    </p>
+    <p class="vv-hint">
+      台词格式 <code>{{ getSettings().general.dialogueFormat }}</code> ·
+      v0.3.0 起不再往酒馆聊天提示词里注入任何东西（原来的「角色前 / 世界书前」已删）
     </p>
   </div>
 
   <div v-if="preview" class="vv-card">
     <div class="vv-card-head">
-      <span class="vv-card-title">最终提示词</span>
-      <span class="vv-badge">{{ planned.length }} 条</span>
+      <span class="vv-card-title">真正发出去的样子</span>
+      <span v-if="loadingPreview" class="vv-badge">读取音效库…</span>
       <span class="vv-spacer" />
+      <button class="vv-btn is-tiny is-ghost" title="复制 system 那段" @click="copyPreview">
+        <Icon name="copy" :size="12" />
+        复制
+      </button>
       <button class="vv-btn is-tiny is-icon is-ghost" title="收起" @click="preview = false">
         <Icon name="close" :size="12" />
       </button>
     </div>
-    <pre class="vv-json">{{ previewText }}</pre>
+    <p class="vv-hint">
+      变量已经替换：<code v-text="'{{朗读规则}}'"></code> / <code v-text="'{{台词格式}}'"></code> /
+      <code v-text="'{{音效清单}}'"></code> 都是真实内容（v0.3.0 修好了中文占位符替换不掉的老问题）。
+    </p>
+    <p class="vv-hint vv-mono" style="padding-top: 6px">── system ──</p>
+    <pre class="vv-json">{{ previewSystem }}</pre>
+    <p class="vv-hint vv-mono" style="padding-top: 6px">── user ──</p>
+    <pre class="vv-json" style="max-height: 80px">{{ previewUser }}</pre>
+  </div>
+
+  <div class="vv-card">
+    <div class="vv-card-head">
+      <span class="vv-card-title">能用哪些变量</span>
+    </div>
+    <p v-for="[name, hint] in VARIABLES" :key="name" class="vv-hint">
+      <code v-text="`{{${name}}}`"></code> — {{ hint }}
+    </p>
   </div>
 
   <div v-for="(block, index) in blocks" :key="block.id" class="vv-card">
@@ -148,7 +219,6 @@ function insertRule(block: PromptBlock, id: RuleId): void {
         <span />
       </button>
       <span class="vv-card-title">{{ block.title }}</span>
-      <span class="vv-badge vv-mono">{{ block.position === 'in_chat' ? `聊天中 ${block.depth}` : '提示前' }}</span>
       <span class="vv-spacer" />
       <span class="vv-hint">{{ block.text.length }} 字</span>
       <Icon name="chevronDown" :size="14" class="vv-chevron" :class="{ 'is-closed': openId !== block.id }" />
@@ -159,42 +229,24 @@ function insertRule(block: PromptBlock, id: RuleId): void {
         <div class="vv-set-text"><span>标题</span></div>
         <input class="vv-input" :value="block.title" @change="((block.title = ($event.target as HTMLInputElement).value), save())" />
       </div>
-      <div class="vv-set-row is-inline">
-        <div class="vv-set-text"><span>注入位置</span></div>
-        <SheetSelect
-          title="注入位置"
-          :model-value="block.position"
-          :options="positionOptions"
-          @update="((block.position = $event as PromptBlock['position']), save())"
-        />
-      </div>
-      <div v-if="block.position === 'in_chat'" class="vv-set-row">
-        <div class="vv-set-text"><span>深度</span><small>0 = 最近一条</small></div>
-        <input
-          class="vv-input"
-          type="number"
-          min="0"
-          :value="block.depth"
-          @change="((block.depth = Number(($event.target as HTMLInputElement).value) || 0), save())"
-        />
-      </div>
-      <div class="vv-set-row is-inline">
-        <div class="vv-set-text"><span>角色</span></div>
-        <SheetSelect title="角色" :model-value="block.role" :options="roleOptions" @update="((block.role = $event as PromptBlock['role']), save())" />
-      </div>
 
       <div class="vv-set-row is-column">
         <div class="vv-set-text">
           <span>正文</span>
-          <small>可以用 <code v-text="'{{朗读规则}}'"></code> 和 <code v-text="'{{台词格式}}'"></code></small>
+          <small>可以用 <code v-text="'{{朗读规则}}'"></code> <code v-text="'{{台词格式}}'"></code> <code v-text="'{{音效清单}}'"></code> 这些变量</small>
         </div>
-        <textarea class="vv-textarea" rows="8" spellcheck="false" :value="block.text" @input="block.text = ($event.target as HTMLTextAreaElement).value" @change="save" />
+        <textarea class="vv-textarea" rows="9" spellcheck="false" :value="block.text" @input="block.text = ($event.target as HTMLTextAreaElement).value" @change="save" />
         <div class="vv-chips">
-          <SheetSelect compact title="插入一段朗读规则" :model-value="''" placeholder="插入规则…" :options="RULE_IDS.map((id) => ({ value: id, label: RULE_TITLES[id] }))" @update="(id) => insertRule(block, id as RuleId)" />
+          <SheetSelect
+            compact
+            title="插入一段朗读规则"
+            :model-value="''"
+            placeholder="插入规则…"
+            :options="RULE_IDS.map((id) => ({ value: id, label: RULE_TITLES[id] }))"
+            @update="(id) => insertRule(block, id as RuleId)"
+          />
         </div>
       </div>
-
-      <div class="vv-json" style="max-height: 160px">{{ renderBlock(block, rules) }}</div>
 
       <div class="vv-chips is-right">
         <button class="vv-btn is-tiny is-icon is-ghost" :disabled="index === 0" title="上移" @click="moveBlock(block.id, -1)">
