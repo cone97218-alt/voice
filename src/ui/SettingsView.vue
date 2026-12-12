@@ -535,8 +535,8 @@ function resetAll(): void {
       </div>
       <div class="vv-set-row is-switch">
         <div class="vv-set-text">
-          <span>正文后自动配音</span>
-          <small>每来一条新回复，自动让文字模型标一次台词（不生成语音）；关掉就只在你点楼层按钮时才标</small>
+          <span>自动标注</span>
+          <small>正文出来之后自动向标注模型发一次请求（只标注台词和音效，不生成语音）；关掉就是手动标注</small>
         </div>
         <button
           type="button"
@@ -551,7 +551,7 @@ function resetAll(): void {
 
       <div class="vv-set-row is-switch">
         <div class="vv-set-text">
-          <span>配音生成后自动请求语音</span>
+          <span>自动配音</span>
           <small>台词标完后自动请求语音（拓展二）；关掉就等你点声波</small>
         </div>
         <button

@@ -2942,3 +2942,10 @@
   height: 0 !important;
   display: none !important;
 }
+
+/* v0.3.3：Toast 提醒加宽（用户：手机端提示被挤成两行）。
+   宿主 toastr 的默认宽度只有 300px，中文一句就换行；这里放宽并允许窄屏自适应。 */
+#toast-container > div {
+  width: 380px !important;
+  max-width: calc(100vw - 24px) !important;
+}
