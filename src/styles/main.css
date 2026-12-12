@@ -2392,7 +2392,75 @@
   content-visibility: auto;
   contain-intrinsic-size: auto 52px;
 }
-/* ── 楼层「配音」按钮 + 正文里的音效小按钮（v0.2.19） ─────────────── */
+/* ── 聊天里的注入元素：自带一份最小变量集（v0.2.21） ────────────────────
+   `.vv-wave` 等用的是 `--vv-*`，那些变量**只定义在 `.vv-root` 上**；
+   正文在 `.vv-root` 外面，所以以前这些 var() 全是未定义 → 边框/底色/文字色
+   整条声明失效，聊天里的声波就只剩一行秃文字、四根小柱子是透明的。
+   这里给聊天作用域一份只靠 currentColor + 一个强调色的兜底，日夜主题都看得见。 */
+.mes_text .vv-wave,
+.mes_text .vv-sfx,
+.mes .vv-mes-voice {
+  --vv-accent: #ff9d7a;
+  --vv-accent-line: rgba(255, 157, 122, 0.42);
+  --vv-accent-soft: rgba(255, 157, 122, 0.14);
+  --vv-text: currentColor;
+  --vv-dim: currentColor;
+}
+
+/* 聊天楼层里的声波小一点，别把正文顶开 */
+.mes_text .vv-wave {
+  padding: 3px 8px;
+  font-size: 11.5px;
+  vertical-align: middle;
+}
+
+/* 五态在聊天里重写一遍：不再依赖 --vv-ink-rgb / --vv-strong-text */
+.mes_text .vv-wave[data-vv-state='ungenerated'] {
+  border-style: dashed;
+  border-color: currentColor;
+  background: transparent;
+  color: inherit;
+  opacity: 0.62;
+}
+
+.mes_text .vv-wave[data-vv-state='ungenerated'] .vv-wave-bars i {
+  background: currentColor;
+}
+
+.mes_text .vv-wave[data-vv-state='generating'] {
+  border-color: rgba(255, 157, 122, 0.5);
+  color: #ff9d7a;
+}
+
+.mes_text .vv-wave[data-vv-state='generating'] .vv-wave-bars i {
+  background: #ff9d7a;
+}
+
+/* 正在播：强调色填满，字反过来用深色（浅橙上只有深字看得清） */
+.mes_text .vv-wave[data-vv-state='playing'] {
+  border-color: #ff9d7a;
+  background: #ff9d7a;
+  color: #241014;
+}
+
+.mes_text .vv-wave[data-vv-state='playing'] .vv-wave-bars i {
+  background: #241014;
+}
+
+.mes_text .vv-wave[data-vv-state='played'] {
+  border-color: transparent;
+  background: transparent;
+  color: #ff9d7a;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.mes_text .vv-wave[data-vv-state='played'] .vv-wave-bars i,
+.mes_text .vv-wave[data-vv-state='ready'] .vv-wave-bars i {
+  background: #ff9d7a;
+}
+
+/* ── 楼层「配音」按钮（v0.2.19，v0.2.21 改成跟着正文颜色走） ───────────── */
 
 .mes .vv-mes-voice {
   display: inline-flex;
@@ -2400,31 +2468,40 @@
   gap: 4px;
   margin: 6px 0 0;
   padding: 2px 9px;
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  border: 1px dashed currentColor;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.05);
-  color: rgba(255, 255, 255, 0.72);
+  background: transparent;
+  color: inherit;
+  font: inherit;
   font-size: 11px;
   line-height: 1.6;
+  opacity: 0.55;
   cursor: pointer;
+  transition: opacity 0.14s ease, color 0.14s ease, border-color 0.14s ease;
 }
 
 .mes .vv-mes-voice:hover {
+  opacity: 1;
+  border-style: solid;
   border-color: #ff9d7a;
   color: #ff9d7a;
 }
 
-/* 已经标过的那一楼：压暗一点，一眼能看出不用再点 */
+/* 已经标过的那一楼：强调色描边，一眼能看出不用再点 */
 .mes .vv-mes-voice.is-done {
-  border-color: rgba(255, 157, 122, 0.34);
-  color: rgba(255, 157, 122, 0.78);
+  opacity: 0.85;
+  border-style: solid;
+  border-color: rgba(255, 157, 122, 0.5);
+  color: #ff9d7a;
   background: rgba(255, 157, 122, 0.08);
 }
 
 .mes .vv-mes-voice:disabled {
-  opacity: 0.55;
+  opacity: 0.45;
   cursor: default;
 }
+
+/* ── 正文里的音效小按钮 ─────────────────────────────────────────────── */
 
 .mes_text .vv-sfx {
   display: inline-flex;
@@ -2432,16 +2509,20 @@
   gap: 4px;
   padding: 1px 8px;
   margin: 0 2px;
-  border: 1px dashed rgba(255, 255, 255, 0.28);
+  border: 1px dashed currentColor;
   border-radius: 999px;
   background: transparent;
-  color: rgba(255, 255, 255, 0.62);
+  color: inherit;
+  font: inherit;
   font-size: 11px;
+  opacity: 0.66;
   cursor: pointer;
   vertical-align: middle;
+  transition: opacity 0.14s ease, color 0.14s ease, border-color 0.14s ease;
 }
 
 .mes_text .vv-sfx:hover {
+  opacity: 1;
   border-style: solid;
   border-color: #ff9d7a;
   color: #ff9d7a;

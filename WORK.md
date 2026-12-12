@@ -79,9 +79,10 @@
 | 12 | 〔自查修复〕提前生成改成并发 | 原来一句一句串行，二十句要等很久。现在按「每家引擎并发数」（上限 4）并行提交，去重靠 `generating` 集合，队列自己去排队；同时补上失败态回写。 | `core/story.ts` |
 | 13 | 〔自查修复〕关掉开关后 ♪ 和「配音」按钮留在正文里 | 关开关时先让酒馆按原始 `mes` 重画，重画不了才退回"按钮换文字"的兜底；并把「配音」按钮一起摘掉。 | 同上（`refreshStory()` / `restorePlain()`） |
 | 14 | 〔自查修复〕MutationObserver 每帧全量重扫 | 攒 120ms 再统一注入（几十条消息不再每改一点 DOM 就跑一遍 `querySelectorAll`）。 | 同上 |
-| 15 | 对外接口补两块 | `STVoice.story`（annotate / annotateRecent / cancelBatch / decorate）和 `STVoice.sfx`（reason / generate / names / missing），第三方脚本可以自己做「配音」按钮或批量标。 | `api.ts` |
+| 15 | 〔自查修复〕聊天里的声波 / ♪ / 「配音」按钮**根本没有样式** | `.vv-wave` / `.vv-sfx` 用的是 `--vv-*`，那些变量只在 `.vv-root` 上定义；正文在 `.vv-root` 外面 → `var()` 全部未解析，`border` / `background` / `color` 整条失效，退化成"一行秃文字 + 四根透明小柱子"。现在给聊天作用域单独兜底一份最小变量集（currentColor + 一个强调色），五态在 `.mes_text` 里重写一遍，日夜主题都看得见；「配音」按钮也改成跟着正文颜色走（原来写死白色，浅色主题下几乎看不见）。 | `styles/main.css` |
+| 16 | 对外接口补两块 | `STVoice.story`（annotate / annotateRecent / cancelBatch / decorate）和 `STVoice.sfx`（reason / generate / names / missing），第三方脚本可以自己做「配音」按钮或批量标。 | `api.ts` |
 
-构建：`npx vue-tsc --noEmit` 0 error；`npm run build` 通过（bundle 306.1 KiB，build `9d7ba4e01061a13d`）。
+构建：`npx vue-tsc --noEmit` 0 error；`npm run build` 通过（bundle 307.4 KiB，build `42b695bf69374668`）。
 ### 2026-12-12 · 音效只从库里挑（v0.2.20）
 
 | # | 做了什么 | 细节 | 落地 |
