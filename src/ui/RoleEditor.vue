@@ -4,6 +4,7 @@ import { getEngine, listEngines } from '@/engines';
 import { audition } from '@/core/tts';
 import { parseAliases, testLineFor, type RoleBinding, type RoleScope } from '@/core/settings';
 import { translateText } from '@/core/translate';
+import { addFavorite, listFavorites, type FavoriteVoice } from '@/core/voices';
 import { playBlob, toast } from '@/state/app';
 import { useSettings } from '@/state/useSettings';
 import Icon from './Icon.vue';
@@ -22,7 +23,13 @@ import SheetSelect from './SheetSelect.vue';
  */
 
 const props = defineProps<{ role: RoleBinding; creating: boolean }>();
-const emit = defineEmits<{ (e: 'close'): void; (e: 'save', value: RoleBinding): void; (e: 'remove', id: string): void }>();
+const emit = defineEmits<{
+  (e: 'close'): void;
+  (e: 'save', value: RoleBinding): void;
+  (e: 'remove', id: string): void;
+  /** 左右滑：-1 = 上一个人，1 = 下一个人（§6.6.2） */
+  (e: 'sibling', direction: number): void;
+}>();
 
 const settings = useSettings();
 const engines = listEngines();
@@ -36,6 +43,9 @@ const confirmRemove = ref(false);
 const voiceOpen = ref(false);
 const query = ref('');
 const voices = ref<Array<{ id: string; name: string; info?: string }>>([]);
+/** 音色库（IndexedDB 里收藏的音色） */
+const libOpen = ref(false);
+const favs = ref<FavoriteVoice[]>([]);
 /** 滑块锁定：锁上就拖不动，防误触 */
 const locked = reactive<Record<string, boolean>>({});
 
@@ -103,6 +113,44 @@ async function loadVoices(): Promise<void> {
   }
 }
 
+/** 从音色库挑一个：只列这家引擎的；被别人独占绑定的不给用（§6.7.3） */
+async function openLibrary(): Promise<void> {
+  libOpen.value = !libOpen.value;
+  if (!libOpen.value) return;
+  const all = await listFavorites();
+  favs.value = all.filter((row) => row.engine === draft.engine);
+  if (!favs.value.length) toast('info', '音色库里还没有这家引擎的音色');
+}
+
+function availableInLibrary(row: FavoriteVoice): boolean {
+  return !row.exclusiveTo || row.exclusiveTo === draft.name.trim();
+}
+
+function pickFromLibrary(row: FavoriteVoice): void {
+  if (!availableInLibrary(row)) {
+    toast('warning', `这个音色被「${row.exclusiveTo}」独占绑定了`);
+    return;
+  }
+  draft.voice = row.voice;
+  if (row.lang) draft.language = row.lang;
+  libOpen.value = false;
+}
+
+/** 顺手收藏当前这个音色（写进音色库） */
+async function favoriteCurrent(): Promise<void> {
+  const voice = draft.voice.trim();
+  if (!voice) {
+    toast('warning', '先填一个音色 ID 再收藏');
+    return;
+  }
+  try {
+    await addFavorite({ engine: draft.engine, voice, name: draft.name || voice, lang: draft.language });
+    toast('success', '已收藏到音色库');
+  } catch (error) {
+    toast('error', error instanceof Error ? error.message : String(error));
+  }
+}
+
 function save(): void {
   if (!draft.name.trim()) {
     toast('warning', '先给它起个名字（要和正文里说话的那个人一致）');
@@ -124,6 +172,28 @@ function askRemove(): void {
     return;
   }
   emit('remove', draft.id);
+}
+
+/* 左右滑动切上一个人 / 下一个人（草稿里改的东西不保存就滑走会丢，所以只在没改过的地方接管） */
+let swipeX = 0;
+let swipeY = 0;
+
+function onTouchStart(event: TouchEvent): void {
+  const touch = event.touches[0];
+  if (!touch) return;
+  swipeX = touch.clientX;
+  swipeY = touch.clientY;
+}
+
+function onTouchEnd(event: TouchEvent): void {
+  const touch = event.changedTouches[0];
+  if (!touch) return;
+  const dx = touch.clientX - swipeX;
+  const dy = touch.clientY - swipeY;
+  if (Math.abs(dx) < 70 || Math.abs(dx) < Math.abs(dy) * 1.6) return;
+  const target = event.target as HTMLElement | null;
+  if (target?.closest('input, textarea, .vv-pick-field, .vv-pick-menu, .vv-range, .vv-picker')) return;
+  emit('sibling', dx < 0 ? 1 : -1);
 }
 
 function setScope(scope: string): void {
@@ -154,7 +224,7 @@ async function translateLine(): Promise<void> {
 </script>
 
 <template>
-  <div class="vv-modal-wrap" @click.self="emit('close')">
+  <div class="vv-modal-wrap" @click.self="emit('close')" @touchstart.passive="onTouchStart" @touchend="onTouchEnd">
     <section class="vv-modal" role="dialog" :aria-label="`角色设置：${draft.name || '新角色'}`">
       <!-- 头：名字 + 作用域下拉 + 关闭，只有一条 -->
       <header class="vv-modal-head">
@@ -235,6 +305,35 @@ async function translateLine(): Promise<void> {
             <button class="vv-btn is-icon" :disabled="busy === 'preview'" title="试听" @click="preview">
               <Icon :name="busy === 'preview' ? 'clock' : 'play'" :size="14" />
             </button>
+            <button class="vv-btn is-icon is-ghost" title="从音色库挑" @click="openLibrary">
+              <Icon name="disc" :size="14" />
+            </button>
+            <button class="vv-btn is-icon is-ghost" title="把这个音色收藏进音色库" @click="favoriteCurrent">
+              <Icon name="plus" :size="14" />
+            </button>
+          </div>
+
+          <!-- 音色库（IndexedDB 里收藏的） -->
+          <div v-if="libOpen" class="vv-picker">
+            <div v-if="favs.length" class="vv-list" style="max-height: 220px; overflow-y: auto">
+              <div
+                v-for="item in favs"
+                :key="item.id"
+                class="vv-list-row"
+                :class="{ 'is-picked': draft.voice === item.voice }"
+                role="button"
+                tabindex="0"
+                @click="pickFromLibrary(item)"
+                @keydown.enter="pickFromLibrary(item)"
+              >
+                <span class="vv-row-main vv-ellipsis">
+                  <b style="font-size: 12.5px; font-weight: 600">{{ item.name }}</b>
+                  <span class="vv-hint"> · {{ item.lang || '未分语种' }}{{ item.exclusiveTo ? ` · 只给 ${item.exclusiveTo}` : '' }}</span>
+                </span>
+                <Icon v-if="draft.voice === item.voice" name="check" :size="13" style="color: var(--vv-accent); flex: none" />
+              </div>
+            </div>
+            <p v-else class="vv-hint">这家引擎在音色库里还没有收藏。</p>
           </div>
           <div v-if="voiceOpen" class="vv-picker">
             <div class="vv-chips">

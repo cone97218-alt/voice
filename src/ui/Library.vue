@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue';
 import { getEngine } from '@/engines';
 import { cacheBlob, cacheClear, cacheList, cacheRemove, cacheSetFavorite, cacheStats } from '@/core/cache';
+import { downloadBlob, makeZip, type ZipEntry } from '@/core/zip';
 import { stopAudio, app, playBlob, toast } from '@/state/app';
 import { useSettings } from '@/state/useSettings';
 import { excerpt, formatBytes, formatTime } from './format';
@@ -103,31 +104,31 @@ async function toggleFavorite(row: Row): Promise<void> {
   }
 }
 
-/** 批量导出：把当前筛选出来的全部下载下来（浏览器会连续弹下载，不打包压缩） */
+/** 批量导出：把当前筛选出来的音频打成一个 zip（几百条也不会刷爆下载列表） */
 async function exportAll(): Promise<void> {
   const list = filtered.value;
   if (!list.length) return;
-  toast('info', `开始导出 ${list.length} 条…`);
-  for (const row of list) {
-    await new Promise<void>((resolve) => {
-      void (async () => {
-        const blob = await cacheBlob(row.key).catch(() => null);
-        if (blob) {
-          const ext = (blob.type.split('/')[1] || 'mp3').replace('mpeg', 'mp3');
-          const url = URL.createObjectURL(blob);
-          const a = document.createElement('a');
-          a.href = url;
-          a.download = `voice-${row.key.slice(0, 8)}.${ext}`;
-          a.click();
-          setTimeout(() => URL.revokeObjectURL(url), 4000);
-        }
-        setTimeout(resolve, 120);
-      })();
-    });
+  toast('info', `正在打包 ${list.length} 条…`);
+  try {
+    const entries: ZipEntry[] = [];
+    for (const row of list) {
+      const blob = await cacheBlob(row.key).catch(() => null);
+      if (!blob) continue;
+      const ext = (blob.type.split('/')[1] || 'mp3').replace('mpeg', 'mp3');
+      const name = `${excerpt(row.meta.text).replace(/[\\/:*?"<>|]/g, '_').slice(0, 24) || 'voice'}-${row.key.slice(0, 6)}.${ext}`;
+      entries.push({ name, data: new Uint8Array(await blob.arrayBuffer()) });
+    }
+    if (!entries.length) {
+      toast('warning', '没有可导出的音频');
+      return;
+    }
+    const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+    downloadBlob(makeZip(entries), `voice-${stamp}.zip`);
+    toast('success', `已打包 ${entries.length} 条`);
+  } catch (error) {
+    toast('error', error instanceof Error ? error.message : String(error));
   }
-  toast('success', '导出完成');
 }
-
 async function remove(row: Row): Promise<void> {
   if (app.playing === row.key) stopAudio();
   await cacheRemove(row.key);

@@ -1812,6 +1812,12 @@
 }
 
 .vv-pick-menu {
+  /* 浮在下拉框下面：**不参与排版**，不会把所在的卡片撑高（v0.2.14 修） */
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  z-index: 25;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -1819,9 +1825,8 @@
   max-height: 260px;
   overflow-y: auto;
   overscroll-behavior: contain;
-  background: var(--vv-recessed);
-  border: 1px solid var(--vv-border);
-  border-radius: var(--vv-radius-btn);
+  background: var(--vv-panel-solid);
+  box-shadow: var(--vv-shadow-card);
   animation: vv-pick-in 0.14s var(--vv-ease);
 }
 
@@ -2105,7 +2110,7 @@
   z-index: 40;
   display: grid;
   place-items: center;
-  padding: 18px;
+  padding: 10px;
   background: var(--vv-veil);
   backdrop-filter: blur(10px) saturate(1.04);
   -webkit-backdrop-filter: blur(10px) saturate(1.04);
@@ -2122,8 +2127,9 @@
 }
 
 .vv-modal {
-  width: min(560px, 100%);
-  height: min(92%, 820px);
+  /* 再放大一档（v0.2.14 用户说肉眼看不出变化）：宽 780、高 97%，四周只留 10px */
+  width: min(780px, calc(100% - 20px));
+  height: min(97%, 1040px);
   min-height: 0;
   display: flex;
   flex-direction: column;

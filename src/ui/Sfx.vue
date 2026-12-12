@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import {
   KIND_TEXT,
   LAYER_TEXT,
@@ -33,6 +33,12 @@ const query = ref('');
 const groupFilter = ref('');
 const kindFilter = ref('');
 const editing = ref('');
+/* 氛围音播放：底子循环 + 点缀随机（§6.9 G3） */
+const bedId = ref('');
+const ambienceOn = ref(false);
+let bedAudio: HTMLAudioElement | null = null;
+let bedUrl = '';
+let dotTimer: ReturnType<typeof setTimeout> | null = null;
 const busy = reactive<Record<string, string>>({});
 
 const groups = computed(() => groupSounds(rows.value));
@@ -135,7 +141,85 @@ async function drop(id: string): Promise<void> {
   await reload();
 }
 
+/** 底子（bed）：一直循环；点缀（dot）：每隔 8–25 秒随机挑一个放一下。 */
+const bedOptions = computed(() => {
+  const beds = rows.value.filter((row) => row.kind === 'ambience' && row.layer === 'bed');
+  const seen = new Set<string>();
+  const out: Array<{ value: string; label: string }> = [];
+  for (const row of beds) {
+    if (seen.has(row.name)) continue;
+    seen.add(row.name);
+    out.push({ value: row.id, label: row.name });
+  }
+  return out;
+});
+
+function stopAmbience(): void {
+  ambienceOn.value = false;
+  if (dotTimer) {
+    clearTimeout(dotTimer);
+    dotTimer = null;
+  }
+  if (bedAudio) {
+    try {
+      bedAudio.pause();
+    } catch {
+      /* ignore */
+    }
+    bedAudio = null;
+  }
+  if (bedUrl) {
+    URL.revokeObjectURL(bedUrl);
+    bedUrl = '';
+  }
+}
+
+function scheduleDot(): void {
+  if (dotTimer) clearTimeout(dotTimer);
+  if (!ambienceOn.value) return;
+  const delay = 8000 + Math.random() * 17000;
+  dotTimer = setTimeout(() => {
+    const dots = rows.value.filter((row) => row.kind === 'ambience' && row.layer === 'dot');
+    if (dots.length) {
+      const pick = dots[Math.floor(Math.random() * dots.length)];
+      try {
+        const url = URL.createObjectURL(pick.blob);
+        const audio = new Audio(url);
+        audio.onended = () => URL.revokeObjectURL(url);
+        void audio.play();
+      } catch {
+        /* 放不出来就算了，别打断底子 */
+      }
+    }
+    scheduleDot();
+  }, delay);
+}
+
+async function startAmbience(): Promise<void> {
+  const bed = rows.value.find((row) => row.id === bedId.value) || rows.value.find((row) => row.kind === 'ambience' && row.layer === 'bed');
+  if (!bed) {
+    toast('warning', '先把一个音效设成「氛围音 · 底子」');
+    return;
+  }
+  bedId.value = bed.id;
+  stopAmbience();
+  bedUrl = URL.createObjectURL(bed.blob);
+  bedAudio = new Audio(bedUrl);
+  bedAudio.loop = true;
+  ambienceOn.value = true;
+  try {
+    await bedAudio.play();
+  } catch (error) {
+    toast('error', error instanceof Error ? error.message : String(error));
+    stopAmbience();
+    return;
+  }
+  scheduleDot();
+  toast('info', `氛围音开始：${bed.name}`);
+}
+
 onMounted(reload);
+onBeforeUnmount(stopAmbience);
 </script>
 
 <template>
@@ -159,6 +243,20 @@ onMounted(reload);
       <input v-model="query" class="vv-input" style="flex: 1 1 auto; min-width: 0" placeholder="搜索音效名" />
       <SheetSelect compact title="按分组筛选" :model-value="groupFilter" :options="groupOptions" @update="groupFilter = $event" />
       <SheetSelect compact title="按类型筛选" :model-value="kindFilter" :options="kindOptions" @update="kindFilter = $event" />
+    </div>
+  </div>
+
+  <!-- 氛围音：底子循环 + 点缀随机 -->
+  <div class="vv-card">
+    <div class="vv-set-row">
+      <div class="vv-set-text"><span>氛围音</span><small>底子一直循环；点缀每隔 8–25 秒随机冒一下</small></div>
+      <SheetSelect compact title="选一个底子" :model-value="bedId" :options="bedOptions" @update="bedId = $event" />
+    </div>
+    <div class="vv-chips is-right" style="padding-top: 8px">
+      <button class="vv-btn is-tiny" :class="{ 'is-ghost': ambienceOn }" @click="ambienceOn ? stopAmbience() : startAmbience()">
+        <Icon :name="ambienceOn ? 'stop' : 'play'" :size="12" />
+        {{ ambienceOn ? '停止氛围音' : '开始氛围音' }}
+      </button>
     </div>
   </div>
 

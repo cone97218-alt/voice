@@ -6,6 +6,7 @@ import { roleLayers, testLineFor, updateSettings, visibleRoles, type RoleBinding
 import { app, playBlob, stopAudio, toast } from '@/state/app';
 import { useSettings } from '@/state/useSettings';
 import RoleEditor from './RoleEditor.vue';
+import SheetSelect from './SheetSelect.vue';
 import Icon from './Icon.vue';
 
 /**
@@ -66,6 +67,25 @@ function openNew(): void {
 
 function openEdit(role: RoleBinding): void {
   editing.value = { role: { ...role }, creating: false };
+}
+
+/** 跳到某个人（顶栏那个下拉） */
+function jumpTo(id: string): void {
+  const role = list.value.find((item) => item.id === id);
+  if (role) openEdit(role);
+}
+
+/** 弹窗里左右滑：切上一个人 / 下一个人（没保存的草稿会丢，这是有意的） */
+function shiftRole(direction: number): void {
+  const current = editing.value;
+  if (!current || current.creating) return;
+  const index = list.value.findIndex((role) => role.id === current.role.id);
+  const next = list.value[index + direction];
+  if (!next) {
+    toast('info', direction < 0 ? '已经是第一个了' : '已经是最后一个了');
+    return;
+  }
+  editing.value = { role: { ...next }, creating: false };
 }
 
 function closeEditor(): void {
@@ -163,6 +183,15 @@ function statusOf(name: string): string {
     <div class="vv-bar">
       <span class="vv-bar-title">角色音色</span>
       <span class="vv-spacer" />
+      <SheetSelect
+        v-if="list.length > 1"
+        compact
+        title="跳到某个人"
+        placeholder="跳到…"
+        :model-value="''"
+        :options="list.map((role) => ({ value: role.id, label: role.name, hint: SCOPE_TEXT[role.scope] }))"
+        @update="jumpTo"
+      />
       <button class="vv-btn is-tiny is-primary" @click="openNew">
         <Icon name="plus" :size="12" />
         添加
@@ -227,6 +256,7 @@ function statusOf(name: string): string {
     :creating="editing.creating"
     @close="closeEditor"
     @save="saveRole"
+    @sibling="shiftRole"
     @remove="removeRole"
   />
 
