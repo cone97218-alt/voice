@@ -621,21 +621,7 @@ function resetAll(): void {
           @change="patch('stripExtra', ($event.target as HTMLTextAreaElement).value)"
         />
       </div>
-      <div v-if="settings.general.stripVoice" class="vv-set-row is-switch">
-        <div class="vv-set-text">
-          <span>保留最近一条做示范</span>
-          <small>最新那条带台词的回复原样发，让模型看到格式；打开后它容易照着这条学</small>
-        </div>
-        <button
-          type="button"
-          class="vv-switch"
-          :class="{ 'is-on': settings.general.voiceExample }"
-          :aria-pressed="settings.general.voiceExample"
-          @click="patch('voiceExample', !settings.general.voiceExample)"
-        >
-          <span />
-        </button>
-      </div>
+      
 
       <div class="vv-set-row is-inline">
         <div class="vv-set-text"><span>走哪条 API</span><small>副 API 便宜；主 API 借酒馆的模型</small></div>
