@@ -5,7 +5,6 @@ import { audition } from '@/core/tts';
 import { parseAliases, testLineFor, type RoleBinding, type RoleScope } from '@/core/settings';
 import { translateText } from '@/core/translate';
 import { addFavorite, listFavorites, type FavoriteVoice } from '@/core/voices';
-import { pickVoice } from '@/core/autoVoice';
 import { app, playBlob, toast } from '@/state/app';
 import { useSettings } from '@/state/useSettings';
 import Icon from './Icon.vue';
@@ -154,28 +153,6 @@ async function favoriteCurrent(): Promise<void> {
   }
 }
 
-/**
- * 自动挑一个：从音色库候选池里按 语种 + 名字/标签 打分挑（照 §7-E9 的"先池子"那一半）。
- * 被独占绑定给别人的音色不会进池子。
- */
-async function autoPick(): Promise<void> {
-  const all = await listFavorites();
-  if (!all.length) {
-    toast('warning', '音色库还是空的，先去音色页收藏几个');
-    return;
-  }
-  const want = [draft.name, draft.alias].filter(Boolean);
-  const picked = pickVoice(all, { name: draft.name, language: draft.language, want });
-  if (!picked) {
-    toast('warning', '池子里没有能用的音色（可能都被独占绑定了）');
-    return;
-  }
-  draft.voice = picked.voice;
-  if (picked.engine !== draft.engine) draft.engine = picked.engine;
-  if (picked.lang) draft.language = picked.lang;
-  toast('success', `挑中了：${picked.name}`);
-}
-
 function save(): void {
   if (!draft.name.trim()) {
     toast('warning', '先给它起个名字（要和正文里说话的那个人一致）');
@@ -249,8 +226,16 @@ async function translateLine(): Promise<void> {
 </script>
 
 <template>
-  <div class="vv-modal-wrap is-plain" @click.self="emit('close')" @touchstart.passive="onTouchStart" @touchend="onTouchEnd">
-    <section class="vv-modal" role="dialog" :aria-label="`角色设置：${draft.name || '新角色'}`">
+  <!--
+    Teleport 到 .vv-root（面板外面）：角色设置要铺满整个圆角面板，
+    但页面内容裹在 .vv-body-inner 里，而它有 `transform: translateY(0)`——
+    transform 会把 position: fixed 的包含块从"整块面板"改成"这一层滚动内容"，
+    于是 100% 高度只能拿到内容的高度，弹窗永远只有"很短的一小节"（用户两次反馈的就是这个）。
+    挪到 .vv-root 下以后，包含块就是宿主视口，尺寸直接照面板那套写（见 main.css .is-plain）。
+  -->
+  <Teleport to=".vv-root">
+    <div class="vv-modal-wrap is-plain" @click.self="emit('close')" @touchstart.passive="onTouchStart" @touchend="onTouchEnd">
+      <section class="vv-modal" role="dialog" :aria-label="`角色设置：${draft.name || '新角色'}`">
       <!-- 头：名字 + 作用域下拉 + 关闭，只有一条 -->
       <header class="vv-modal-head">
         <div class="vv-modal-title">
@@ -313,9 +298,12 @@ async function translateLine(): Promise<void> {
           />
         </div>
 
-        <!-- 声音：手填 + 搜 + 试听 -->
+        <!-- 声音：手动建角色只要这几件事——填 / 搜、收藏、从库里挑 -->
         <div class="vv-set-row is-column">
-          <div class="vv-set-text"><span>声音</span><small>可以手填音色 ID，也可以从引擎里搜</small></div>
+          <div class="vv-set-text">
+            <span>声音</span>
+            <small>手填音色 ID 或从引擎里搜 · ＋ 收藏进库 · ◎ 从库里挑一个</small>
+          </div>
           <div class="vv-chips">
             <input
               class="vv-input"
@@ -335,9 +323,6 @@ async function translateLine(): Promise<void> {
             </button>
             <button class="vv-btn is-icon is-ghost" title="把这个音色收藏进音色库" @click="favoriteCurrent">
               <Icon name="plus" :size="14" />
-            </button>
-            <button class="vv-btn is-icon is-ghost" title="自动挑一个（从音色库里按语种和标签挑）" @click="autoPick">
-              <Icon name="sparkles" :size="14" />
             </button>
           </div>
 
@@ -500,6 +485,7 @@ async function translateLine(): Promise<void> {
           <Icon name="check" :size="15" />
         </button>
       </footer>
-    </section>
-  </div>
+      </section>
+    </div>
+  </Teleport>
 </template>

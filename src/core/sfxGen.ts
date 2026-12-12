@@ -3,6 +3,7 @@ import { HttpError, httpReason, request } from './http';
 import { maskKey } from './keys';
 import { getSettings } from './settings';
 import { parseSounds, soundName } from './sounds';
+import { markUsed } from './used';
 
 /**
  * 现场生成音效（WORK.md §6.9 G7）：**借 ElevenLabs 的 sound-generation**，
@@ -128,6 +129,8 @@ export async function generateSfx(options: SfxGenOptions): Promise<SfxGenResult>
       const bytes = new Uint8Array(await response.arrayBuffer());
       if (!bytes.length) throw new Error('服务没有返回音频');
       const cost = Number(response.headers.get('character-cost'));
+      // 音效走的是 ElevenLabs 这把钥匙，用量页要把它算进"用过"的渠道
+      markUsed('elevenlabs', 'sfx');
       return {
         blob: new Blob([bytes as unknown as BlobPart], { type: 'audio/mpeg' }),
         mime: 'audio/mpeg',

@@ -87,6 +87,11 @@
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
+  /* 手机上浏览器会把小字"自动放大"（text-size-adjust），11px 的胶囊被放大后
+     原来写死的 26px 高度就把字上下切掉（用户 2026-12-12 反馈的"胶囊被截断"）。
+     这里明确不要自动放大；胶囊本身也改成 min-height，两重保险。 */
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
 }
 
 .vv-root[data-mode='light'] {
@@ -1153,13 +1158,17 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 26px;
-  padding: 0 10px;
+  /* 不写死高度（v0.2.30 用户反馈"胶囊上下被截断"）：手写 26px + 行高偏大时，
+     中文/日文字形会被切成上下两半。改成 min-height + 内边距，行高自己撑，
+     字就一定在胶囊里；左右内边距也收窄一点，同样一行能多放一个。 */
+  min-height: 24px;
+  padding: 3px 8px;
   border-radius: 999px;
   background: rgba(var(--vv-ink-rgb), 0.05);
   border: 1px solid rgba(var(--vv-ink-rgb), 0.1);
   color: rgba(var(--vv-ink-rgb), 0.62);
   font-size: 11px;
+  line-height: 1.25;
   cursor: pointer;
   white-space: nowrap;
   transition: background 0.18s ease, border-color 0.18s ease, color 0.18s ease;
@@ -2123,10 +2132,13 @@
 /* 作用域小胶囊：聊天 = 主题色（最窄、最受注意），角色 = 中性，全局 = 最淡 */
 .vv-scope {
   flex: none;
+  display: inline-flex;
+  align-items: center;
   padding: 2px 7px;
   border-radius: 999px;
   border: 1px solid var(--vv-border);
   font-size: 10.5px;
+  line-height: 1.2;
   letter-spacing: 0.04em;
   color: var(--vv-dim);
   white-space: nowrap;
@@ -2738,21 +2750,46 @@
   border-color: var(--vv-accent);
   background: var(--vv-accent-soft);
 }
-/* Role editor: cover the whole panel, no frosted veil (user 2026-12-12 v0.2.28) */
+/* Role editor: cover the whole panel, no frosted veil (user 2026-12-12 v0.2.28)
+   v0.2.30：这块由 RoleEditor.vue 用 <Teleport> 挪到 .vv-root 下（页面内容那层有 transform，
+   会把 fixed 的包含块改成滚动内容，100% 高度只剩"一小节"）。
+   尺寸照抄 .vv-panel 的两套值：桌面居中留 56px 边、手机贴边吃 --vv-vt/--vv-vh。 */
 .vv-modal-wrap.is-plain {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(1120px, calc(100vw - 56px));
+  height: min(90vh, 920px);
+  z-index: 100003;
+  display: block;
+  padding: 0;
   background: transparent;
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
   animation: none;
-  padding: 0;
+}
+
+.vv-root[data-layout='phone'] .vv-modal-wrap.is-plain {
+  top: var(--vv-vt, 0px);
+  left: 0;
+  right: 0;
+  bottom: auto;
+  margin: 0;
+  width: 100%;
+  height: var(--vv-vh, 100dvh);
 }
 
 /* 角色编辑：直接铺满整个圆角面板（用户 2026-12-12：高且宽，不要遮罩） */
 .vv-modal-wrap.is-plain > .vv-modal {
   width: 100%;
   height: 100%;
+  max-height: none;
   border: 0;
   border-radius: var(--vv-radius-panel);
+}
+
+.vv-root[data-layout='phone'] .vv-modal-wrap.is-plain > .vv-modal {
+  border-radius: 0;
 }
 
 /* Favourite editor modal is gone (v0.2.29): the editor is inline in the list now. */

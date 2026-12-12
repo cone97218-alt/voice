@@ -3,6 +3,7 @@ import { toBlob } from './audio';
 import { HttpError, httpReason, request } from './http';
 import { hashKey, hashParts } from './hash';
 import { ledgerVoice } from './ledger';
+import { markUsed } from './used';
 import { maskKey } from './keys';
 import { queue } from './queue';
 import { currentCardId, currentChatId } from './env';
@@ -338,6 +339,8 @@ export async function synthesize(options: SynthOptions): Promise<SynthResult> {
   // 只在新生成时记账（缓存命中不算，否则统计会虚高）
   const decorated = def.decorate ? def.decorate(text, emotion, conn) : text;
   void ledgerVoice(engineId, decorated);
+  // 用量页只给"真用过"的渠道显示余额（用户 2026-12-12 的要求）
+  markUsed(engineId, 'voice');
   void cachePut(key, blob, { engine: engineId, model, voice, text, emotion });
 
   return { blob, engine: engineId, model, voice, fromCache: false, key };
@@ -365,6 +368,8 @@ export async function audition(options: SynthOptions): Promise<Blob> {
       const built0 = def.build(conn, req, keyValue || null);
       const { bytes, built } = await sendHealed(def, engineId, model, built0, options.signal);
       promoteKey(engineId, conn, keyValue || null);
+      // 试听也是真花了额度，同样算"用过这家渠道"
+      markUsed(engineId, 'voice');
       return toBlob(bytes, built.format, built.sampleRate, built.channels);
     } catch (error) {
       if (error instanceof DOMException) throw error;
