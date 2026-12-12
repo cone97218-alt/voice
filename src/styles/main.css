@@ -2463,8 +2463,7 @@
    整条声明失效，聊天里的声波就只剩一行秃文字、四根小柱子是透明的。
    这里给聊天作用域一份只靠 currentColor + 一个强调色的兜底，日夜主题都看得见。 */
 .mes_text .vv-wave,
-.mes_text .vv-sfx,
-.mes .vv-mes-voice {
+.mes_text .vv-sfx {
   --vv-accent: #ff9d7a;
   --vv-accent-line: rgba(255, 157, 122, 0.42);
   --vv-accent-soft: rgba(255, 157, 122, 0.14);
@@ -2553,46 +2552,7 @@
   transition: none;
 }
 
-/* ── 楼层「配音」按钮（v0.2.19，v0.2.21 改成跟着正文颜色走） ───────────── */
-
-.mes .vv-mes-voice {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  margin: 6px 0 0;
-  padding: 2px 9px;
-  border: 1px dashed currentColor;
-  border-radius: 999px;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  font-size: 11px;
-  line-height: 1.6;
-  opacity: 0.55;
-  cursor: pointer;
-  transition: opacity 0.14s ease, color 0.14s ease, border-color 0.14s ease;
-}
-
-.mes .vv-mes-voice:hover {
-  opacity: 1;
-  border-style: solid;
-  border-color: #ff9d7a;
-  color: #ff9d7a;
-}
-
-/* 已经标过的那一楼：强调色描边，一眼能看出不用再点 */
-.mes .vv-mes-voice.is-done {
-  opacity: 0.85;
-  border-style: solid;
-  border-color: rgba(255, 157, 122, 0.5);
-  color: #ff9d7a;
-  background: rgba(255, 157, 122, 0.08);
-}
-
-.mes .vv-mes-voice:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
+/* ── 楼层「配音」按钮已删除（v0.4.0：楼层只留一个 CC 按钮） ───────────── */
 
 /* 标签写歪时的可见提示（挂在楼层尾部）：手机上也要能读完，所以允许折行 */
 .mes .vv-mes-lint {
@@ -2610,59 +2570,24 @@
   word-break: break-word;
 }
 
-/* 「整楼」播放按钮：和「配音」并排，播放中换成强调色 */
-.mes .vv-mes-play {
+/* 「整楼」按钮已删除（v0.4.0）：播放入口在 CC 悬浮卡里 */
+
+/* ── 「更多」里的 CC 入口 + 悬浮卡（v0.3.0，v0.4.0 收成唯一按钮） ──────
+   CC 按钮本身完全交给酒馆原生 `.mes_button` 样式，不再自己写宽高 / 颜色 /
+   透明度——之前写成 24×24 + opacity 0.6 和酒馆其它楼层按钮对不上。
+   这里只给生成配音的进度文字一点样式。 */
+
+.mes .vv-mes-progress {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  margin: 6px 0 0 6px;
-  padding: 2px 9px;
-  border: 1px solid currentColor;
-  border-radius: 999px;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  font-size: 11px;
+  margin: 4px 0 0 6px;
+  padding: 1px 8px;
+  border-radius: 10px;
+  background: rgba(255, 157, 122, 0.12);
+  color: #ff9d7a;
+  font-size: 10.5px;
   line-height: 1.6;
-  opacity: 0.5;
-  cursor: pointer;
-  transition: opacity 0.14s ease, color 0.14s ease, border-color 0.14s ease;
-}
-
-.mes .vv-mes-play:hover {
-  opacity: 1;
-  border-color: #ff9d7a;
-  color: #ff9d7a;
-}
-
-.mes .vv-mes-play.is-playing {
-  opacity: 0.95;
-  border-color: #ff9d7a;
-  background: rgba(255, 157, 122, 0.14);
-  color: #ff9d7a;
-}
-
-/* ── 「更多」里的配音入口 + 悬浮卡（v0.3.0，用户 2026-12-12 要的） ──────
-   这些元素挂在聊天楼层里，**不在 .vv-root 里面**，所以 `--vv-*` 一个都拿不到：
-   颜色 / 字号 / 圆角全部写死，字体用自己的 fallback（和聊天作用域其它按钮一个路子）。 */
-
-.mes .vv-floor-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  border-radius: 7px;
-  color: inherit;
-  opacity: 0.6;
-  cursor: pointer;
-  transition: opacity 0.14s ease, color 0.14s ease, background 0.14s ease;
-}
-
-.mes .vv-floor-btn:hover {
-  opacity: 1;
-  color: #ff9d7a;
-  background: rgba(255, 157, 122, 0.14);
+  white-space: nowrap;
 }
 
 .vv-floor-menu {
@@ -2949,12 +2874,7 @@
   max-width: calc(100vw - 24px) !important;
 }
 
-/* v0.3.4：楼层里不再显示「已标注」按钮（用户用目录插件标注）。
-   v0.3.9：lint 提示重新显示——解析失败时楼层尾部必须有一句看得见的话，
-   不能只在控制台打日志。 */
-.mes .vv-mes-voice {
-  display: none !important;
-}
+/* v0.4.0：楼层只保留一个 CC 按钮（旧的「配音」按钮已删除，升级后残留由 story.ts 清掉）。 */
 
 
 /* v0.3.5：挂在「正文里挂声波按钮」下面的二级设置 */

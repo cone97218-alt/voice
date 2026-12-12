@@ -278,6 +278,9 @@ async function translateLine(): Promise<void> {
       </header>
 
       <div class="vv-modal-body">
+        <p v-if="draft.needsVoice" class="vv-hint" style="color: var(--vv-warn); padding-bottom: 6px">
+          这个角色是标注时自动建的：先给它选一个音色，保存后「待配」标记就会消失。
+        </p>
         <!-- 作用域：一行下拉（v0.2.12 从头部挪进来，避免展开时把头部撑高） -->
         <div class="vv-set-row">
           <div class="vv-set-text">

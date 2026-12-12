@@ -1,10 +1,11 @@
-import { getSTContext, hostDocument, hostWindow, notify } from './env';
-import { activeDialogueFormat, getSettings } from './settings';
+import { currentCardId, getSTContext, hostDocument, hostWindow, notify } from './env';
+import { activeDialogueFormat, getSettings, updateSettings, type RoleBinding } from './settings';
 import { knownFormats, dialogueProblems, parseDialogue, plainDialogue, tagRangeOf, translationShownBefore, type DialogueLine } from './protocol';
 import { findSounds, listSounds, parseSounds, pickSound, variation, type SoundTag } from './sounds';
 import { voiceEffect } from './voiceFx';
 import { cacheHas } from './cache';
 import { findRole, peekKey, synthesize, voiceStatus } from './tts';
+import { listFavorites, genderLabel, ageLabel, type FavoriteVoice } from './voices';
 import { app, toast } from '../state/app';
 
 /**
@@ -251,9 +252,9 @@ function queueRender(delay = 40): void {
 
 function decorateAll(): void {
   if (!enabled()) return;
-  const chat = hostDocument.querySelector('#chat');
-  if (!chat) return;
-  chat.querySelectorAll('.mes_text').forEach((node) => {
+  // 隐藏楼（/hide、is_system）可能不在 #chat 的可见列表里，单独把它们的 .mes_text 也扫一遍
+  const nodes = hostDocument.querySelectorAll('#chat .mes_text, .mes[is_system="true"] .mes_text, .mes.is_system .mes_text');
+  nodes.forEach((node) => {
     const host = node as HTMLElement;
     if (!isStoryTextNode(host)) return;
     decorateNode(host);
@@ -273,7 +274,7 @@ function decorateAll(): void {
  * 提前生成：把这一楼的台词先做出来（优先级 5），**几条一起发**（受队列的引擎并发限制）。
  * 跳过没绑音色的角色，别浪费请求；`generating` 里有的不重复发。
  */
-async function prefetchLines(lines: LineRef[]): Promise<void> {
+async function prefetchLines(lines: LineRef[], onProgress?: (done: number, total: number) => void): Promise<void> {
   if (!prefetchOn() || !lines.length) return;
   const todo: LineRef[] = [];
   for (const line of lines) {
@@ -285,6 +286,7 @@ async function prefetchLines(lines: LineRef[]): Promise<void> {
   if (!todo.length) return;
   const width = Math.max(1, Math.min(4, Number(getSettings().general.concurrency) || 2));
   let cursor = 0;
+  let done = 0;
   const worker = async (): Promise<void> => {
     while (cursor < todo.length) {
       if (!enabled()) return;
@@ -301,6 +303,8 @@ async function prefetchLines(lines: LineRef[]): Promise<void> {
         setState(key, ready.has(key) ? 'ready' : 'ungenerated');
       } finally {
         generating.delete(key);
+        done += 1;
+        onProgress?.(done, todo.length);
       }
     }
   };
@@ -522,34 +526,7 @@ function onClick(event: MouseEvent): void {
   const target = event.target as HTMLElement | null;
   if (!target?.closest) return;
 
-  // 楼层尾部的「整楼」按钮 → 从这一楼开头念下去 / 暂停 / 继续
-  const play = target.closest('.vv-mes-play') as HTMLElement | null;
-  if (play) {
-    event.preventDefault();
-    event.stopPropagation();
-    const mesid = Number(play.dataset.vvMesPlay);
-    if (Number.isInteger(mesid) && mesid >= 0) togglePlayback(mesid);
-    return;
-  }
-
-  // 楼层尾部的「配音」按钮 → 手动标注这一楼
-  const voice = target.closest('.vv-mes-voice') as HTMLButtonElement | null;
-  if (voice) {
-    event.preventDefault();
-    event.stopPropagation();
-    if (voice.disabled) return;
-    const mesid = Number(voice.dataset.vvMesVoice);
-    if (!Number.isInteger(mesid) || mesid < 0) return;
-    const text = String(ctxOf()?.chat?.[mesid]?.mes || '');
-    if (hasTags(text)) {
-      // 已经标过：不再花一次模型调用
-      decorateAll();
-      report('info', '这一楼已经标注过，点声波就能听；要重标用设置里的「整篇重标」');
-      return;
-    }
-    void annotateMessage(mesid);
-    return;
-  }
+  // 楼层尾部的「整楼」按钮已经去掉：播放入口在「更多」里的 CC 悬浮卡上。
 
   // 音效小按钮 → 从音效库里播（氛围音循环 + 点缀）
   const sfx = target.closest('.vv-sfx') as HTMLElement | null;
@@ -638,6 +615,9 @@ function hookEvents(): void {
     'MESSAGE_SWIPED',
     'GENERATION_ENDED',
     'CHARACTER_MESSAGE_RENDERED',
+    // 隐藏 / 取消隐藏之后重新画一遍：这两步有的版本不触发 DOM 变更
+    'MESSAGE_HIDDEN',
+    'MESSAGE_UNHIDDEN',
   ];
   for (const name of names) {
     const value = types[name];
@@ -656,6 +636,12 @@ function hookEvents(): void {
         });
       }
       queueRender(name === 'CHAT_CHANGED' ? 80 : 40);
+      // 隐藏 / 取消隐藏：宿主可能异步重画，稍后再补一次
+      if (name === 'MESSAGE_HIDDEN' || name === 'MESSAGE_UNHIDDEN') {
+        setTimeout(() => {
+          if (enabled()) decorateAll();
+        }, 260);
+      }
     };
     try {
       const off = source.on(value, handler);
@@ -706,6 +692,8 @@ export function detachStory(): void {
   stopAudio();
   clearSfx();
   stopAmbience(0);
+  // 热更新时旧实例的 CC 监听指向已经卸载的 Vue / 旧闭包：连按钮一起清掉，新实例会重新挂
+  hostDocument.querySelectorAll('.vv-floor-btn, .vv-mes-voice, .vv-mes-play, .vv-mes-lint, .vv-mes-progress').forEach((node) => node.remove());
 }
 
 /** 让酒馆按 message.mes 重画每一楼（切开关、换格式之后要重来一遍才干净） */
@@ -740,9 +728,11 @@ export function refreshStory(): void {
     delete (node as HTMLElement).dataset.vvDone;
     delete (node as HTMLElement).dataset.vvSfxMark;
     delete (node as HTMLElement).dataset.vvWarmed;
+    delete (node as HTMLElement).dataset.vvForced;
   });
   if (!now) {
-    hostDocument.querySelectorAll('.vv-mes-voice').forEach((node) => node.remove());
+    removeLegacyFloorButtons();
+    hostDocument.querySelectorAll('.vv-floor-btn').forEach((node) => node.remove());
     // 顶一下重画：有的版本 updateMessageBlock 是异步渲染
     if (flipped || formatChanged) {
       setTimeout(() => {
@@ -774,11 +764,17 @@ function restorePlain(): void {
     span.textContent = el.dataset.vvSfx || '';
     el.replaceWith(span);
   });
-  hostDocument.querySelectorAll('.vv-mes-voice').forEach((node) => node.remove());
+  hostDocument.querySelectorAll('.vv-mes-voice, .vv-mes-play, .vv-floor-btn').forEach((node) => node.remove());
   hostDocument.querySelectorAll('.mes_text').forEach((node) => {
     delete (node as HTMLElement).dataset.vvDone;
     delete (node as HTMLElement).dataset.vvSfxMark;
+    delete (node as HTMLElement).dataset.vvForced;
   });
+}
+
+/** v0.4.0：楼层只留一个 CC 按钮，旧的「配音」「整楼」按钮要清掉（升级后残留在 DOM 里） */
+function removeLegacyFloorButtons(): void {
+  hostDocument.querySelectorAll('.vv-mes-voice, .vv-mes-play').forEach((node) => node.remove());
 }
 
 export function storyStatus(): { enabled: boolean; hooked: boolean; observing: boolean } {
@@ -908,27 +904,36 @@ function queueFor(mesid: number): QueueItem[] {
   return items;
 }
 
+/** 正在标注 / 生成配音的楼层：CC 按钮点开时直接拦住，别叠两次请求 */
+const floorBusy = new Set<number>();
+
+/** CC 按钮的默认提示（楼层里只留这一个按钮） */
+const FLOOR_TITLE = '标注台词 / 标注音效 / 生成配音 / 整楼播放';
+
 function updateSessionPhase(phase: PlayPhase): void {
   if (!session) return;
   session.phase = phase;
   syncPlayButton();
 }
 
-/** 按钮跟着状态写字：整楼 / 生成中… / 暂停 / 继续 */
+/** CC 按钮不写字，用 title / data-vv-playing 表示整楼播放状态 */
 function syncPlayButton(): void {
-  hostDocument.querySelectorAll<HTMLElement>('.vv-mes-play').forEach((button) => {
-    const mesid = Number(button.dataset.vvMesPlay);
+  hostDocument.querySelectorAll<HTMLElement>('.vv-floor-btn').forEach((button) => {
+    const mesid = Number(button.dataset.vvFloor);
     const current = session && session.mesid === mesid ? session : null;
     const phase: PlayPhase = current ? current.phase : 'idle';
-    const label = phase === 'idle' ? '整楼' : phase === 'paused' ? '继续' : phase === 'generating' ? '生成中…' : '暂停';
-    if (button.textContent !== label) button.textContent = label;
-    button.classList.toggle('is-playing', phase === 'playing' || phase === 'generating');
+    button.dataset.vvPlaying = phase;
+    if (button.dataset.vvBusy === '1') return;
     button.title =
       phase === 'idle'
-        ? '从这一楼开头整楼念下去（设置里可打开「旁白」把正文也念出来）'
+        ? button.dataset.vvTagged === '1'
+          ? '这一楼已经标注过：点开可以重标 / 整楼播放'
+          : FLOOR_TITLE
         : phase === 'paused'
-          ? '继续念'
-          : '暂停（再点一次「整楼」就是停在这一句）';
+          ? '整楼播放已暂停：点开可以继续'
+          : phase === 'generating'
+            ? '整楼播放：正在生成下一句…'
+            : '整楼播放中：点开可以暂停';
   });
 }
 
@@ -1154,8 +1159,8 @@ function stripTags(text: string): string {
     .trim();
 }
 
-function messageButton(mesid: number): HTMLButtonElement | null {
-  return hostDocument.querySelector<HTMLButtonElement>(`.vv-mes-voice[data-vv-mes-voice="${mesid}"]`);
+function messageButton(mesid: number): HTMLElement | null {
+  return hostDocument.querySelector<HTMLElement>(`.vv-floor-btn[data-vv-floor="${mesid}"]`);
 }
 
 /* ── 楼层「更多」里的配音入口 + 悬浮菜单（v0.3.0，用户 2026-12-12 要的） ─────
@@ -1170,6 +1175,8 @@ const FLOOR_BTN_SVG = '<i class="fa-solid fa-closed-captioning" aria-hidden="tru
 
 const FLOOR_ICONS: Record<string, string> = {
   annotate: '<i class="fa-solid fa-closed-captioning" aria-hidden="true"></i>',
+  'annotate-voice': '<i class="fa-solid fa-closed-captioning" aria-hidden="true"></i>',
+  'annotate-sound': '<i class="fa-solid fa-volume-low" aria-hidden="true"></i>',
   'annotate-play': '<i class="fa-solid fa-volume-high" aria-hidden="true"></i>',
   play: '<i class="fa-solid fa-play" aria-hidden="true"></i>',
 };
@@ -1186,6 +1193,10 @@ function closeFloorMenu(): void {
 
 /** 悬浮卡：跟着「更多」里那颗按钮走，出了屏幕就翻到里面 */
 function openFloorMenu(mesid: number, anchor: HTMLElement): void {
+  if (floorBusy.has(mesid)) {
+    report('info', '这一楼正在标注 / 生成配音，等它跑完再点');
+    return;
+  }
   closeFloorMenu();
   const box = hostDocument.createElement('div');
   box.id = FLOOR_MENU_ID;
@@ -1197,8 +1208,9 @@ function openFloorMenu(mesid: number, anchor: HTMLElement): void {
     `</button>`;
   box.innerHTML =
     `<div class="vv-floor-head">第 ${mesid + 1} 楼</div>` +
-    item('annotate', '标注台词 / 标注音效', '只做标注，不生成配音') +
-    item('annotate-play', '标注台词并生成配音', '标完立刻生成配音') +
+    item('annotate-voice', '标注台词', '只标注台词，不标注音效') +
+    item('annotate-sound', '标注音效', '只标注音效，不标注台词') +
+    item('annotate-play', '标注台词并生成配音', '标完台词立刻生成配音') +
     item('play', '整楼播放', '从头一句一句往下播放（含音效 / 旁白）');
 
   hostDocument.body.appendChild(box);
@@ -1246,13 +1258,19 @@ async function runFloorAction(mesid: number, action: string): Promise<void> {
     return;
   }
   if (action === 'annotate') {
-    // 只标注：不生成配音（prefetch: false 才是真正的"只标注"）
-    await annotateMessage(mesid, { prefetch: false });
+    await annotateMessage(mesid, { prefetch: false, mode: 'both' });
+    return;
+  }
+  if (action === 'annotate-voice') {
+    await annotateMessage(mesid, { prefetch: false, mode: 'voice' });
+    return;
+  }
+  if (action === 'annotate-sound') {
+    await annotateMessage(mesid, { prefetch: false, mode: 'sound' });
     return;
   }
   if (action === 'annotate-play') {
-    const ok = await annotateMessage(mesid, { prefetch: true });
-    if (ok) report('success', `第 ${mesid + 1} 楼开始生成配音（台词一句句生成，点声波就能听）`);
+    await annotateMessage(mesid, { prefetch: true, progress: true, mode: 'both' });
   }
 }
 
@@ -1261,57 +1279,100 @@ export function floorAction(mesid: number, action: string): Promise<void> {
   return runFloorAction(mesid, action);
 }
 
-/** 每条 AI 楼尾部挂两个小按钮：「配音」（标注）和「整楼」（整楼念） */
+/**
+ * 隐藏楼的兜底：有的版本渲染隐藏楼时**不走 messageFormatter**，
+ * `<tts>` 直接变成未知 HTML 元素（不是文本），`.mes_text` 的 textContent 里
+ * 就完全没有标签，DOM 那条路怎么扫都扫不到。这里按聊天里的原始 `mes`
+ * 自己铺一遍（只在这一种情况下做，不动正常楼层的排版）。
+ */
+function forceRawWaves(host: HTMLElement, raw: string): void {
+  const key = `${raw.length}:${raw.slice(0, 32)}`;
+  if (host.dataset.vvForced === key) return;
+  const lines = parseWithKnownFormats(raw, activeDialogueFormat());
+  if (!lines.length) return;
+  let out = '';
+  let at = 0;
+  for (const line of lines) {
+    const range = tagRangeOf(raw, line);
+    if (range.start < at) continue;
+    out += escapeHtml(raw.slice(at, range.start));
+    if (line.translationFromTag && !translationShownBefore(raw.slice(at, range.start), line.translation)) {
+      out += `“${escapeHtml(line.translation)}” `;
+    }
+    out += waveMarkup({ role: line.role, emotion: line.emotion, text: line.text });
+    at = range.end;
+  }
+  out += escapeHtml(raw.slice(at));
+  host.innerHTML = out;
+  host.dataset.vvForced = key;
+  delete host.dataset.vvDone;
+  decorateSounds(host);
+}
+
+/**
+ * 每条 AI 楼尾部只挂**一个 CC 按钮**（v0.4.0，用户要求）。
+ * 标注台词 / 标注音效 / 标注台词并生成配音 / 整楼播放全部收进它点开的悬浮卡；
+ * 「配音」「整楼」那些小按钮全部去掉，只留解析失败时的文字提示（不是按钮）。
+ */
 function ensureMessageButtons(): void {
   if (!enabled()) return;
+  removeLegacyFloorButtons();
   const chat: any[] = Array.isArray(ctxOf()?.chat) ? ctxOf().chat : [];
-  const list = hostDocument.querySelectorAll('#chat .mes');
+  const seen = new Set<number>();
+  // 隐藏楼（/hide）可能不在 #chat 里面，或没有 .extraMesButtons；两种都兜一下
+  const list = hostDocument.querySelectorAll('#chat .mes, .mes[is_system="true"], .mes.is_system');
   list.forEach((element) => {
     const mesid = Number((element as HTMLElement).getAttribute('mesid'));
-    if (!Number.isInteger(mesid) || mesid < 0) return;
+    if (!Number.isInteger(mesid) || mesid < 0 || seen.has(mesid)) return;
+    seen.add(mesid);
     if (!isAiMessage(mesid)) return;
-    const host = element.querySelector('.mes_text');
+    const host = element.querySelector<HTMLElement>('.mes_text');
     if (!host) return;
-    const tagged = hasTags(String(chat[mesid]?.mes || ''));
+    const raw = String(chat[mesid]?.mes || '');
+    const tagged = hasTags(raw);
 
-    // 「更多」里那颗配音按钮（点开是这个文件上面的悬浮卡）
+    // 「更多」里那颗唯一的按钮（点开是这个文件上面的悬浮卡）
     const extra = element.querySelector('.extraMesButtons');
-    if (extra && !extra.querySelector('.vv-floor-btn')) {
-      const floorBtn = hostDocument.createElement('div');
-      floorBtn.className = 'mes_button vv-floor-btn';
-      floorBtn.dataset.vvFloor = String(mesid);
-      floorBtn.title = '标注台词 / 标注音效 / 生成配音 / 整楼播放';
-      floorBtn.setAttribute('role', 'button');
-      floorBtn.setAttribute('tabindex', '0');
-      floorBtn.innerHTML = FLOOR_BTN_SVG;
-      floorBtn.addEventListener('click', (event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        openFloorMenu(mesid, floorBtn);
-      });
-      extra.appendChild(floorBtn);
+    let floorBtn = element.querySelector('.vv-floor-btn') as HTMLElement | null;
+    if (!floorBtn) {
+      const holder = extra || host.parentElement;
+      if (holder) {
+        floorBtn = hostDocument.createElement('div');
+        floorBtn.className = 'mes_button vv-floor-btn';
+        floorBtn.dataset.vvFloor = String(mesid);
+        floorBtn.title = FLOOR_TITLE;
+        floorBtn.setAttribute('role', 'button');
+        floorBtn.setAttribute('tabindex', '0');
+        floorBtn.innerHTML = FLOOR_BTN_SVG;
+        floorBtn.addEventListener('click', (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          openFloorMenu(mesid, floorBtn!);
+        });
+        holder.appendChild(floorBtn);
+      }
+    }
+    if (floorBtn) {
+      floorBtn.dataset.vvTagged = tagged ? '1' : '';
+      if (floorBtn.dataset.vvBusy !== '1') {
+        floorBtn.title = tagged
+          ? '这一楼已经标注过：点开可以重标 / 整楼播放'
+          : FLOOR_TITLE;
+      }
     }
 
-    // 整楼播放按钮（有没有标记都能点：只看旁白也算内容）
-    const playFound = element.querySelector('.vv-mes-play') as HTMLButtonElement | null;
-    if (!playFound) {
-      const play = hostDocument.createElement('button');
-      play.type = 'button';
-      play.className = 'vv-mes-play';
-      play.dataset.vvMesPlay = String(mesid);
-      play.textContent = '整楼';
-      play.title = '从这一楼开头整楼念下去（设置里可打开「旁白」把正文也念出来）';
-      host.parentElement?.insertBefore(play, host.nextSibling);
+    // 隐藏楼可能被酒馆当 HTML 渲染，标签没进 textContent：按原始 mes 自己铺一遍
+    const hiddenFloor = element.getAttribute('is_system') === 'true' || element.classList.contains('is_system');
+    if (
+      tagged &&
+      hiddenFloor &&
+      !host.querySelector('.vv-wave[data-vv-play]') &&
+      !HAS_TAG.test(host.textContent || '')
+    ) {
+      forceRawWaves(host, raw);
     }
-
-    const found = element.querySelector('.vv-mes-voice') as HTMLButtonElement | null;
-    const label = tagged ? '已标注' : '标注台词';
-    const title = tagged
-      ? '这一楼已经标注过：点声波就能听；要重新标用设置里的「整篇重标」'
-      : '标注台词 / 标注音效：让模型把标记写进正文，然后就能一句句点着听';
 
     // 标签写歪了就在楼层尾上挂一句原因（手机上 title 看不见，所以要有可见的字）
-    const raw = String(chat[mesid]?.mes || '');
     const problems = tagged ? dialogueProblems(raw, parseWithKnownFormats(raw, activeDialogueFormat())) : [];
     const lint = element.querySelector('.vv-mes-lint') as HTMLElement | null;
     if (problems.length) {
@@ -1328,22 +1389,6 @@ function ensureMessageButtons(): void {
     } else if (lint) {
       lint.remove();
     }
-    if (found) {
-      // 已经挂上了：只同步文案和状态，不再插入一次
-      if (!found.disabled) {
-        if (found.textContent !== label) found.textContent = label;
-        if (found.title !== title) found.title = title;
-        found.classList.toggle('is-done', tagged);
-      }
-      return;
-    }
-    const button = hostDocument.createElement('button');
-    button.type = 'button';
-    button.className = tagged ? 'vv-mes-voice is-done' : 'vv-mes-voice';
-    button.dataset.vvMesVoice = String(mesid);
-    button.textContent = label;
-    button.title = title;
-    host.parentElement?.insertBefore(button, host.nextSibling);
   });
 }
 
@@ -1368,7 +1413,7 @@ async function writeBack(ctx: any, mesid: number, message: any, text: string): P
 }
 
 function refreshFloorDom(mesid: number, text: string): HTMLElement | null {
-  const host = hostDocument.querySelector<HTMLElement>(`#chat .mes[mesid="${mesid}"] .mes_text`);
+  const host = hostDocument.querySelector<HTMLElement>(`.mes[mesid="${mesid}"] .mes_text`);
   if (!host) return null;
   // 酒馆重画时如果原样吐出了标记文字，就保住它自己的排版（斜体、引用都还在）；
   // 如果标记被当 HTML 吃掉了，就只能铺纯文本，否则正文就丢了。
@@ -1376,13 +1421,212 @@ function refreshFloorDom(mesid: number, text: string): HTMLElement | null {
   if (!kept) host.textContent = text;
   delete host.dataset.vvDone;
   delete host.dataset.vvSfxMark;
+  delete host.dataset.vvForced;
   decorateNode(host);
   decorateSounds(host);
   return host;
 }
 
-/** 手动配音：标这一楼 → 写回楼层 → 立刻 decorate（点了就能播） */
-async function annotateMessage(mesid: number, options: { auto?: boolean; force?: boolean; prefetch?: boolean } = {}): Promise<boolean> {
+/* ── 标注后补角色 / 自动挑音色（v0.4.0） ─────────────────────────────── */
+
+/** 现有角色里最常用的引擎（新角色默认用它） */
+function mostUsedEngine(): string {
+  const count = new Map<string, number>();
+  for (const role of getSettings().roles) {
+    const engine = String(role.engine || '').trim();
+    if (engine) count.set(engine, (count.get(engine) || 0) + 1);
+  }
+  return [...count.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || 'fish';
+}
+
+function setRoleById(rows: RoleBinding[], id: string, patch: Partial<RoleBinding>): void {
+  const index = rows.findIndex((row) => row.id === id);
+  if (index >= 0) rows[index] = { ...rows[index], ...patch };
+}
+
+function speakerProfile(name: string, lines: DialogueLine[], story: string): string {
+  const said = lines.filter((line) => line.role === name).map((line) => line.text).slice(-6);
+  const mentions = String(story || '')
+    .split(/[。！？!?\n]/)
+    .map((part) => part.trim())
+    .filter((part) => part.length > 2 && part.includes(name))
+    .slice(-6);
+  const parts = [`名字：${name}`];
+  if (said.length) parts.push(`TA 说过的话：\n${said.map((line) => `- ${line}`).join('\n').slice(0, 800)}`);
+  if (mentions.length) parts.push(`剧情里提到 TA 的地方：\n${mentions.map((line) => `- ${line}`).join('\n').slice(0, 1200)}`);
+  return parts.join('\n\n');
+}
+
+/** 自动挑音色：给还没音色的角色从收藏库里让 AI 挑一个并写回角色 */
+async function autoPickRoles(
+  names: string[],
+  lines: DialogueLine[],
+  story: string,
+  channel: 'sub' | 'main',
+): Promise<{ picked: string[]; note: string }> {
+  if (!names.length) return { picked: [], note: '' };
+  let favorites: FavoriteVoice[] = [];
+  try {
+    favorites = await listFavorites();
+  } catch {
+    favorites = [];
+  }
+  if (!favorites.length) return { picked: [], note: '音色库是空的：先去配音页收藏几个音色，再开自动挑' };
+  const picked: string[] = [];
+  let lastError = '';
+  for (const name of names) {
+    const route = findRole(name);
+    if (!route || route.voice) continue;
+    let pool = favorites.filter((voice) => !voice.exclusiveTo || voice.exclusiveTo === name);
+    const language = String(route.language || '').toLowerCase();
+    const primary = language.split(/[-_]/)[0];
+    const sameLang = pool.filter((voice) => {
+      const lang = String(voice.lang || '').toLowerCase();
+      return !language || !lang || lang === language || (primary && lang.startsWith(primary));
+    });
+    if (sameLang.length) pool = sameLang;
+    if (!pool.length) continue;
+    const candidates = pool.slice(0, 60).map((voice) => ({
+      label: [
+        `[${voice.engine}]`,
+        voice.name || voice.voice,
+        voice.lang,
+        genderLabel(voice.gender),
+        ageLabel(voice.age),
+        voice.tags.join('、'),
+        voice.note,
+      ]
+        .filter(Boolean)
+        .join(' · '),
+    }));
+    try {
+      const { pickVoiceWithAI } = await import('./model');
+      const choice = await pickVoiceWithAI(name, speakerProfile(name, lines, story), candidates, { channel });
+      if (!choice) continue;
+      const voice = pool[choice.index];
+      if (!voice) continue;
+      const settings = getSettings();
+      const rows = [...settings.roles];
+      const current = findRole(name);
+      if (!current) continue;
+      setRoleById(rows, current.id, {
+        engine: voice.engine,
+        voice: voice.voice,
+        model: '',
+        autoVoice: true,
+        autoReason: `自动挑音色：${voice.name || voice.voice}${choice.reason ? `（${choice.reason}）` : ''}`,
+        needsVoice: false,
+      });
+      updateSettings({ roles: rows });
+      picked.push(name);
+    } catch (error) {
+      lastError = error instanceof Error ? error.message : String(error);
+    }
+  }
+  return { picked, note: lastError ? `自动挑音色失败：${lastError}` : '' };
+}
+
+/**
+ * 标注后把说话但没登记的人补进配音页：
+ * - 没有角色 → 建一条（缺音色，标 `待配音` 提醒）；
+ * - 有角色但没音色 → 也标 `待配音`；
+ * - 开了「自动挑音色」→ 再调一次 AI，从收藏库里挑一个写回去。
+ */
+async function ensureSpeakerRoles(
+  speakers: string[],
+  lines: DialogueLine[],
+  story: string,
+  channel: 'sub' | 'main',
+): Promise<{ created: number; missing: string[]; picked: string[]; note: string }> {
+  const names = [...new Set(speakers.map((name) => String(name || '').trim()).filter((name) => name && !name.includes('{{')))];
+  if (!names.length) return { created: 0, missing: [], picked: [], note: '' };
+  const settings = getSettings();
+  const rows = [...settings.roles];
+  const engine = mostUsedEngine();
+  const cardId = currentCardId();
+  const scope: RoleBinding['scope'] = cardId ? 'role' : 'global';
+  let created = 0;
+  const missing: string[] = [];
+  for (const name of names) {
+    const route = findRole(name);
+    if (!route) {
+      rows.push({
+        id: `role_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+        name,
+        alias: '',
+        scope,
+        cardId: scope === 'role' ? cardId : '',
+        chatId: '',
+        engine,
+        model: '',
+        voice: '',
+        language: settings.general.defaultLanguage || 'zh',
+        volume: 1,
+        speed: 1,
+        testLine: '',
+        testEmotion: '',
+        useTestLine: false,
+        needsVoice: true,
+      });
+      created += 1;
+      missing.push(name);
+    } else if (!route.voice) {
+      setRoleById(rows, route.id, { needsVoice: true });
+      missing.push(name);
+    }
+  }
+  if (created || missing.length) updateSettings({ roles: rows });
+  let picked: string[] = [];
+  let note = '';
+  if (missing.length && settings.general.autoVoice === true) {
+    const result = await autoPickRoles(missing, lines, story, channel);
+    picked = result.picked;
+    note = result.note;
+  }
+  return { created, missing, picked, note };
+}
+
+/* ── 生成配音进度（楼层尾部一行字，不是按钮） ───────────────────────── */
+
+const progressTimers = new Map<number, ReturnType<typeof setTimeout>>();
+
+function progressNode(mesid: number): HTMLElement | null {
+  return hostDocument.querySelector<HTMLElement>(`.vv-mes-progress[data-vv-progress="${mesid}"]`);
+}
+
+function setGenProgress(mesid: number, done: number, total: number, finished = false): void {
+  const host = hostDocument.querySelector<HTMLElement>(`.mes[mesid="${mesid}"] .mes_text`);
+  let chip = progressNode(mesid);
+  if (!host) return;
+  if (!chip) {
+    chip = hostDocument.createElement('span');
+    chip.className = 'vv-mes-progress';
+    chip.dataset.vvProgress = String(mesid);
+    host.parentElement?.insertBefore(chip, host.nextSibling);
+  }
+  chip.textContent = finished ? `生成配音完成 ${done}/${total}` : `生成配音 ${done}/${total}`;
+  const old = progressTimers.get(mesid);
+  if (old) clearTimeout(old);
+  if (finished) {
+    progressTimers.set(mesid, setTimeout(() => {
+      progressNode(mesid)?.remove();
+      progressTimers.delete(mesid);
+    }, 5000));
+  }
+}
+
+function clearGenProgress(mesid: number): void {
+  const timer = progressTimers.get(mesid);
+  if (timer) clearTimeout(timer);
+  progressTimers.delete(mesid);
+  progressNode(mesid)?.remove();
+}
+
+
+async function annotateMessage(
+  mesid: number,
+  options: { auto?: boolean; force?: boolean; prefetch?: boolean; progress?: boolean; mode?: 'voice' | 'sound' | 'both' } = {},
+): Promise<boolean> {
   const ctx = ctxOf();
   const message = ctx?.chat?.[mesid];
   if (!message) {
@@ -1396,59 +1640,72 @@ async function annotateMessage(mesid: number, options: { auto?: boolean; force?:
     if (!options.auto) decorateAll();
     return true;
   }
+  if (floorBusy.has(mesid)) return false;
   const storyText = options.force ? stripTags(raw) : raw;
   if (!storyText.trim()) {
     report('warning', '这一楼去掉标注标记之后没有正文了，跳过');
     return false;
   }
 
+  const channel = getSettings().general.storyChannel === 'main' ? 'main' : 'sub';
+  const mode = options.mode || 'both';
+  const modeText = mode === 'voice' ? '台词' : mode === 'sound' ? '音效' : '台词 / 音效';
+  clearGenProgress(mesid);
   const button = messageButton(mesid);
   if (button) {
-    button.disabled = true;
-    button.textContent = '标注中…';
+    button.dataset.vvBusy = '1';
+    button.title = `正在标注${modeText}…`;
+  }
+  floorBusy.add(mesid);
+  if (!options.auto && !batchQuiet) {
+    report('info', options.prefetch ? `第 ${mesid + 1} 楼：正在标注台词…标完会生成配音` : `第 ${mesid + 1} 楼：正在标注${modeText}…`);
   }
   try {
     const { annotateReply } = await import('./model');
-    // v0.3.0：提示词（含音效白名单、朗读规则、风格）全部由「提示词」页那几块拼，这里不再自己拼
-    const result = await annotateReply(storyText, {
-      channel: getSettings().general.storyChannel === 'main' ? 'main' : 'sub',
-    });
+    const result = await annotateReply(storyText, { channel, format: activeDialogueFormat(), mode });
     await writeBack(ctx, mesid, message, result.text);
     const host = refreshFloorDom(mesid, result.text);
-    if (button) {
-      button.disabled = false;
-      button.textContent = '已标注';
-      button.classList.add('is-done');
-      button.title = '这一楼已经标注过：点声波就能听；要重新标用设置里的「整篇重标」';
+    const parsed = parseWithKnownFormats(result.text, activeDialogueFormat());
+    const roles = mode === 'sound'
+      ? { created: 0, missing: [] as string[], picked: [] as string[], note: '' }
+      : await ensureSpeakerRoles(result.speakers, parsed, storyText, channel);
+    const waves = parsed.filter((line) => !!line.role).length;
+    const sfxCount = host ? host.querySelectorAll('.vv-sfx').length : result.sounds;
+
+    if (!batchQuiet) {
+      const bits = [`${mesid + 1} 楼标注好了：${waves} 句台词${sfxCount ? ` · ${sfxCount} 个音效` : ''}`];
+      if (roles.created) bits.push(`新建 ${roles.created} 个角色（待配音）`);
+      if (roles.picked.length) bits.push(`自动挑好了 ${roles.picked.join('、')} 的音色`);
+      else if (roles.missing.length && getSettings().general.autoVoice !== true) bits.push(`${roles.missing.join('、')} 还没音色，去配音页配一下`);
+      report(roles.missing.length && !roles.picked.length ? 'warning' : 'success', bits.join(' · '));
+      if (result.unmatched) report('warning', `有 ${result.unmatched} 句没能在正文里精确找到，已跳过（原句必须一字不差）`);
+      if (roles.note) report('warning', roles.note);
     }
-    if (host) {
-      const lines: LineRef[] = [...host.querySelectorAll<HTMLElement>('.vv-wave[data-vv-play]')].map((node) => ({
-        role: node.dataset.vvRole || '',
-        emotion: node.dataset.vvEmotion || '',
-        text: node.dataset.vvText || '',
-      }));
-      const waves = lines.length;
-      const sfxCount = host.querySelectorAll('.vv-sfx').length;
-      if (!batchQuiet) {
-        if (waves || sfxCount) {
-          report('success', `第 ${mesid + 1} 楼标注好了：${waves} 句台词${sfxCount ? ` · ${sfxCount} 个音效` : ''}`);
-        } else {
-          report('warning', '标完没读出任何台词：格式可能和设置里的台词格式对不上，楼层尾部有具体原因');
-        }
+
+    if (mode !== 'sound' && options.prefetch !== false && parsed.length && (autoTtsOn() || !options.auto)) {
+      const refs: LineRef[] = parsed.map((line) => ({ role: line.role, emotion: line.emotion, text: line.text }));
+      const ready = refs.filter((line) => voiceStatus(line.role).ready).length;
+      if (options.progress && ready && prefetchOn()) {
+        clearGenProgress(mesid);
+        setGenProgress(mesid, 0, ready);
+        await prefetchLines(refs, (done, total) => setGenProgress(mesid, done, total));
+        setGenProgress(mesid, ready, ready, true);
+      } else {
+        void prefetchLines(refs);
       }
-      // 手动点的：顺手把台词提前做出来（自动模式下看「自动生成配音」开关）
-      if (lines.length && options.prefetch !== false && (autoTtsOn() || !options.auto)) void prefetchLines(lines);
     }
     return true;
   } catch (error) {
     const message2 = error instanceof Error ? error.message : String(error);
     console.warn('[voice] 标注失败', message2);
-    if (button) {
-      button.disabled = false;
-      button.textContent = hasTags(String(message.mes || '')) ? '已标注' : '标注台词';
-    }
     report('error', `标注失败：${message2}`);
     return false;
+  } finally {
+    floorBusy.delete(mesid);
+    if (button) {
+      button.dataset.vvBusy = '';
+      button.title = hasTags(String(message.mes || '')) ? '这一楼已经标注过：点开可以重标 / 整楼播放' : FLOOR_TITLE;
+    }
   }
 }
 

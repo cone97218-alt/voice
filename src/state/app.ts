@@ -31,6 +31,9 @@ export function normalizePage(tab?: string): PageId {
       return 'audio';
     case 'engines':
       return 'engines';
+    case 'prompts':
+    case 'prompt':
+      return 'prompts';
     default:
       return 'dub';
   }

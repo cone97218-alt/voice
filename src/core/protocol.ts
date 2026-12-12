@@ -538,7 +538,246 @@ function legacyLines(message: string): DialogueLine[] {
   return out;
 }
 
-/* ── 诊断 ──────────────────────────────────────────────────────────── */
+/* ── 只输出台词行的计划（v0.4.0，照小手机 voice-plan 的思路） ────────────
+   模型不再复述整楼正文，只回「原句 ⇒ 配音格式」和「原句 ⇒ <sfx>…</sfx>」两种行；
+   代码拿原句去正文里**精确匹配**再插回去。这样原文长、废话多都不会被改写。 */
+
+const QUOTE_OPEN = '“"「『‘\'';
+const QUOTE_CLOSE = '”"」』’\'';
+
+/** 按格式把一段示例填出来（给提示词用） */
+export function formatExample(format: string, values: Record<string, string>): string {
+  return String(format || '').replace(/\{(译文|角色|情绪|文本)\}/g, (_all, key: string) => values[key] ?? `{${key}}`);
+}
+
+export interface PlanRow {
+  /** 正文里的原句（不带引号） */
+  said: string;
+  /** 这一句的配音标签（可能没有） */
+  voice?: string;
+  /** 锚在这一句后面的音效 / 氛围音标签 */
+  audio?: string[];
+}
+
+function bareSaid(value: string): string {
+  return String(value || '')
+    .replace(new RegExp(`^[\\s${QUOTE_OPEN}]+|[\\s${QUOTE_CLOSE}]+$`, 'g'), '')
+    .trim();
+}
+
+/**
+ * 解析模型的计划行：
+ * - `原句 ⇒ <tts>角色|情绪|原文</tts>`
+ * - `原句 ⇒ <sfx>名字|轻</sfx>`
+ * - 一行里同时写了配音和音效也认。
+ */
+export function parsePlanRows(reply: string, format: string): PlanRow[] {
+  const rows: PlanRow[] = [];
+  for (const raw of String(reply ?? '').split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || /^无[。.]?$/.test(line)) continue;
+    const arrow = line.match(/^\s*(?:[-*•·]|\d+[.、)）])?\s*(.+?)\s*(?:⇒|=>|→|➡)\s*(.+?)\s*$/);
+    if (!arrow) continue;
+    const said = bareSaid(arrow[1]);
+    if (!said) continue;
+    const right = arrow[2];
+    const tts = right.match(/<(?:i-)?tts\b[^>]*>[\s\S]*?<\/(?:i-)?tts>/i)?.[0] || '';
+    const audio = [...right.matchAll(/<(sfx|ambience)\b[^>]*>[\s\S]*?<\/\1\s*>/gi)].map((match) => match[0]);
+    // 配音标签必须能被当前格式（或自由格式）读出来，否则不拿它去覆盖原文
+    if (tts && !parseDialogue(tts, format).length && !parseDialogue(tts, FREE_FORMAT).length) continue;
+    if (!tts && !audio.length) continue;
+    const row: PlanRow = { said };
+    if (tts) row.voice = tts;
+    if (audio.length) row.audio = audio;
+    rows.push(row);
+  }
+  return rows;
+}
+
+/** 原句在原文里的位置：先精确找，再去掉句末标点找，最后用「整句引号内容」匹配 */
+function findPhrase(source: string, said: string, from: number): [number, number] | null {
+  const text = String(said || '').trim();
+  if (!text) return null;
+  const tries = [text, text.replace(/[。！？!?…~～，,、]+$/, '')].filter(Boolean);
+  for (const needle of tries) {
+    for (let at = source.indexOf(needle, from); at >= 0; at = source.indexOf(needle, at + 1)) {
+      let a = at;
+      let b = at + needle.length;
+      if (QUOTE_OPEN.includes(source[a - 1] || '\0') && QUOTE_CLOSE.includes(source[b] || '\0')) {
+        a -= 1;
+        b += 1;
+      } else if (QUOTE_OPEN.includes(source[a - 1] || '\0') && QUOTE_CLOSE.includes(source[b + 1] || '\0') && /[。！？!?…~～，,]/.test(source[b] || '')) {
+        a -= 1;
+        b += 2;
+      }
+      // 不要落到一个已经存在的标签里面
+      if (insideTag(source, a)) continue;
+      return [a, b];
+    }
+  }
+  // 引号里的内容（去掉空白后完全一样）也算匹配，但必须唯一
+  const compact = text.replace(/\s+/g, '');
+  let found: [number, number] | null = null;
+  for (const match of source.matchAll(/[“「『"]([^”」』"\n]+)[”」』"]/g)) {
+    const a = match.index || 0;
+    const b = a + match[0].length;
+    if (match[1].replace(/\s+/g, '') !== compact) continue;
+    if (insideTag(source, a)) continue;
+    if (found) return null;
+    found = [a, b];
+  }
+  if (found && found[0] >= from) return found;
+  return found && found[0] < from ? null : found;
+}
+
+/** 这个位置是不是在 `<tts>…</tts>` 里面 */
+function insideTag(source: string, at: number): boolean {
+  const before = source.slice(0, at);
+  const open = Math.max(before.lastIndexOf('<tts'), before.lastIndexOf('<i-tts'), before.lastIndexOf('<TTS'));
+  if (open < 0) return false;
+  const close = Math.max(before.lastIndexOf('</tts>'), before.lastIndexOf('</i-tts>'));
+  return open > close;
+}
+
+function tagEndAt(source: string, at: number): number {
+  const before = source.slice(0, at);
+  const open = Math.max(before.lastIndexOf('<tts'), before.lastIndexOf('<i-tts'));
+  if (open < 0) return at;
+  let end = -1;
+  for (const token of ['</tts>', '</i-tts>']) {
+    const close = source.indexOf(token, open);
+    if (close >= 0 && (end < 0 || close + token.length < end)) end = close + token.length;
+  }
+  return end >= 0 ? end : at;
+}
+
+/**
+ * 把模型给的标签补成**当前台词格式的完整写法**。
+ * 模型有时只回 `<tts>角色|情绪|原文</tts>`（省掉标签前面那句译文），
+ * 直接替换会把读者要看的中文吃掉；这里用解析出的字段按格式重拼一遍。
+ */
+function voicedOf(format: string, raw: string): { text: string; line: DialogueLine } | null {
+  const line = parseDialogue(raw, format)[0] || parseDialogue(raw, FREE_FORMAT)[0] || null;
+  if (!line) return null;
+  if (isFreeFormat(format)) return { text: raw, line };
+  const filled = formatExample(format, {
+    译文: line.translation || line.text,
+    角色: line.role,
+    情绪: line.emotion,
+    文本: line.text,
+  });
+  return { text: filled, line };
+}
+
+export interface PlanResult {
+  text: string;
+  /** 插进去的配音句数 */
+  voices: number;
+  /** 插进去的音效 / 氛围音标签数 */
+  sounds: number;
+  /** 计划里出现的说话人 */
+  speakers: string[];
+  /** 计划里有、但正文里没匹配上的原句数 */
+  unmatched: number;
+}
+
+/**
+ * 把计划插回正文：
+ * 1. 配音行先把原文那句（连引号）换成模型给的标签；
+ * 2. 音效行再按原句找位置，若落在 `<tts>` 里就放到 tag 结束之后（不会破坏标签）。
+ */
+export function applyPlan(
+  source: string,
+  reply: string,
+  format: string,
+  options: { voices?: boolean; sounds?: boolean } = {},
+): PlanResult {
+  const allowVoices = options.voices !== false;
+  const allowSounds = options.sounds !== false;
+  const rows = parsePlanRows(reply, format).filter((row) => (row.voice ? allowVoices : true) && (row.audio ? allowSounds : true));
+  const voiceRows = allowVoices ? rows.filter((row) => !!row.voice) : [];
+  const audioRows = allowSounds ? rows.filter((row) => !!row.audio?.length) : [];
+  const speakers = new Set<string>();
+  const taken: Array<[number, number]> = [];
+  const voiceSpans: Array<{ start: number; end: number; text: string; said: string; newEnd?: number }> = [];
+  let cursor = 0;
+  let unmatched = 0;
+
+  for (const row of voiceRows) {
+    const found = findPhrase(source, row.said, cursor) || findPhrase(source, row.said, 0);
+    if (!found) {
+      unmatched += 1;
+      continue;
+    }
+    const [start, end] = found;
+    if (taken.some(([a, b]) => start < b && end > a)) {
+      unmatched += 1;
+      continue;
+    }
+    const voiced = voicedOf(format, row.voice!);
+    if (!voiced) {
+      unmatched += 1;
+      continue;
+    }
+    if (voiced.line.role) speakers.add(voiced.line.role);
+    const replacement = isFreeFormat(format) ? `${source.slice(start, end)}${voiced.text}` : voiced.text;
+    taken.push([start, end]);
+    voiceSpans.push({ start, end, text: replacement, said: row.said });
+    if (end >= cursor) cursor = end;
+  }
+
+  let text = '';
+  let at = 0;
+  for (const span of voiceSpans.sort((a, b) => a.start - b.start)) {
+    text += source.slice(at, span.start) + span.text;
+    span.newEnd = text.length;
+    at = span.end;
+  }
+  text += source.slice(at);
+  // 上面把原文换成了新文本，行号会变：记下每段替换后的位置，音效按新文本重新找锚点
+  const insertedVoices = voiceSpans.length;
+
+  // 音效：在新文本里找原句；落在标签里就挪到标签结束之后
+  const inserts: Array<[number, string]> = [];
+  for (const row of audioRows) {
+    const tags = row.audio || [];
+    if (!tags.length) continue;
+    const spoken = voiceSpans.find((span) => span.said === row.said);
+    let pos = spoken?.newEnd ?? -1;
+    if (pos < 0) {
+      const found = findPhrase(text, row.said, 0);
+      pos = found ? found[1] : -1;
+      if (pos >= 0) {
+        const close = tagEndAt(text, pos);
+        if (insideTag(text, pos)) pos = close;
+        // 到句末标点之后再插，读起来自然
+        const tail = /^[。！？!?…~～，,、”"」』]?/.exec(text.slice(pos))?.[0] || '';
+        if (tail) pos += tail.length;
+      }
+    }
+    if (pos < 0) {
+      // 没有锚点的氛围音只能放最前面；没有锚点的 sfx 丢掉（乱放比不放更糟）
+      if (tags.some((tag) => /^<ambience/i.test(tag))) {
+        const head = text.match(/^\s*/)?.[0].length || 0;
+        inserts.push([head, tags.filter((tag) => /^<ambience/i.test(tag)).join('') + '\n']);
+      }
+      continue;
+    }
+    inserts.push([pos, tags.join('')]);
+  }
+
+  const sounds = inserts.reduce((sum, [, tag]) => sum + (tag.match(/<(?:sfx|ambience)\b/gi) || []).length, 0);
+  let out = '';
+  let from = 0;
+  for (const [pos, tag] of inserts.sort((a, b) => a[0] - b[0])) {
+    if (pos < from) continue;
+    out += text.slice(from, pos) + tag;
+    from = pos;
+  }
+  out += text.slice(from);
+  return { text: out, voices: insertedVoices, sounds, speakers: [...speakers], unmatched };
+}
+
 
 /**
  * 哪些标签没被当成台词读出来，以及为什么（给楼层下面的提示和自检用）。

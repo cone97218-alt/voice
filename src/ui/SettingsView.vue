@@ -575,6 +575,22 @@ function resetAll(): void {
 
       <div class="vv-set-row is-switch">
         <div class="vv-set-text">
+          <span>自动挑音色（自动挑选配音）</span>
+          <small>标注完成后，让 AI 按角色从配音页的音色库里挑一个音色；没挑到会留「待配」标记</small>
+        </div>
+        <button
+          type="button"
+          class="vv-switch"
+          :class="{ 'is-on': settings.general.autoVoice }"
+          :aria-pressed="settings.general.autoVoice"
+          @click="patch('autoVoice', !settings.general.autoVoice)"
+        >
+          <span />
+        </button>
+      </div>
+
+      <div class="vv-set-row is-switch">
+        <div class="vv-set-text">
           <span>整楼播放时把正文也念出来（旁白）</span>
           <small>台词之间的叙述按段落念；默认关。打开后点楼层的「整楼」会连旁白一起念</small>
         </div>

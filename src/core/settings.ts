@@ -1,4 +1,4 @@
-﻿import { hostWindow, notify } from './env';
+import { hostWindow, notify } from './env';
 import { DEFAULT_FORMAT, builtinVoiceFormat, compileFormat } from './protocol';
 
 /**
@@ -73,6 +73,12 @@ export interface RoleBinding {
   /** 自定义试听台词的**情绪**（只用于试听，跟台词一起存） */
   testEmotion: string;
   useTestLine: boolean;
+  /** 标注时自动建的角色、还没选音色（配音页显示「待配」标记） */
+  needsVoice?: boolean;
+  /** 音色是 AI 自动挑的（可以随时手动换） */
+  autoVoice?: boolean;
+  /** 自动挑音色的理由（界面上给一句说明） */
+  autoReason?: string;
 }
 
 /**
@@ -121,8 +127,10 @@ export interface GeneralSettings {
   storyPrefetch: boolean;
   /** 回复完成后自动标配音效标记（拓展一） */
   storyAuto: boolean;
-  /** 标完之后自动请求 TTS（拓展二） */
+  /** 标注完成后自动生成配音（拓展二） */
   storyAutoTts: boolean;
+  /** 标注完成后让 AI 按角色从音色库挑一个音色（用户 2026-12-13 要的） */
+  autoVoice: boolean;
   /** 整楼播放时把台词之间的正文也念出来（旁白） */
   storyNarration: boolean;
   /** 旁白用谁：浏览器自带朗读（免费）还是「旁白」这个人绑定 */
@@ -251,6 +259,7 @@ export function defaultSettings(): Settings {
       storyPrefetch: true,
       storyAuto: false,
       storyAutoTts: false,
+      autoVoice: false,
       storyNarration: false,
       narrationMode: 'system',
       sfxVolume: 0.8,
@@ -259,7 +268,7 @@ export function defaultSettings(): Settings {
       storyChannel: 'sub',
       stripVoice: true,
       voiceExample: false,
-  stripExtra: '<details>\n<thinking>',
+      stripExtra: '<details>\n<thinking>',
       autoUpdate: false,
       lastUpdateCheck: 0,
       customCss: '',
@@ -346,6 +355,7 @@ export function normalize(value: Partial<Settings> | null | undefined): Settings
   general.storyPrefetch = general.storyPrefetch !== false;
   general.storyAuto = general.storyAuto === true;
   general.storyAutoTts = general.storyAutoTts === true;
+  general.autoVoice = general.autoVoice === true;
   general.storyNarration = general.storyNarration === true;
   general.narrationMode = general.narrationMode === 'role' ? 'role' : 'system';
   general.sfxVolume = Math.min(1, Math.max(0, Number(general.sfxVolume) || 0));
@@ -426,6 +436,9 @@ function normalizeRole(raw: any): RoleBinding {
     testLine: String(raw?.testLine || ''),
     testEmotion: String(raw?.testEmotion || ''),
     useTestLine: raw?.useTestLine === true,
+    needsVoice: raw?.needsVoice === true,
+    autoVoice: raw?.autoVoice === true,
+    autoReason: String(raw?.autoReason || ''),
   };
 }
 

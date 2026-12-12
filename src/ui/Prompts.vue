@@ -39,6 +39,9 @@ const loadingPreview = ref(false);
 const enabledCount = computed(() => blocks.filter((block) => block.enabled).length);
 const RULE_IDS = Object.keys(RULE_TITLES) as RuleId[];
 
+/** 预览用的一小段样文：让用户看到 system 里的在场角色和 user 里的正文都真的发出去了 */
+const PREVIEW_STORY = '夜色很深。\n“雨还没停。”郁森轻声说。\n电话那头传来林晚的声音：“我马上到。”';
+
 const VARIABLES: Array<[string, string]> = [
   ['台词格式', '当前设置里的台词格式（<tts> 或 <i-tts> 那套）'],
   ['朗读规则', '按在场角色的引擎自动拼好的情绪 / 声音标签写法'],
@@ -109,8 +112,8 @@ async function refreshPreview(): Promise<void> {
   loadingPreview.value = true;
   try {
     const { promptVars } = await import('@/core/prompts');
-    const vars: PromptVars = await promptVars();
-    const out = previewAnnotation([...blocks], vars);
+    const vars: PromptVars = await promptVars(PREVIEW_STORY);
+    const out = previewAnnotation([...blocks], vars, PREVIEW_STORY);
     previewSystem.value = out.system;
     previewUser.value = out.user;
   } catch (error) {

@@ -1,4 +1,4 @@
-﻿<script setup lang="ts">
+<script setup lang="ts">
 import { computed, reactive, ref } from 'vue';
 import { audition, voiceStatus } from '@/core/tts';
 import { currentCardId, currentCharacterName, currentChatId } from '@/core/env';
@@ -136,6 +136,10 @@ function saveRole(next: RoleBinding): void {
     // 归属标识在保存时补齐：选「聊天档」就绑到当前聊天，选「角色档」就绑到当前角色卡
     cardId: next.scope === 'role' ? next.cardId || currentCardId() : '',
     chatId: next.scope === 'chat' ? next.chatId || currentChatId() : '',
+    // 手动配了音色就清掉「待配」；换了音色就不再算自动挑的
+    needsVoice: !next.voice,
+    autoVoice: next.voice === current.role.voice ? next.autoVoice === true : false,
+    autoReason: next.voice === current.role.voice ? next.autoReason || '' : '',
   };
 
   // 同一个档位里不允许同名（不同档可以同名——那正是作用域存在的意义）
@@ -347,6 +351,8 @@ function statusOf(name: string): string {
         </span>
       </span>
       <span class="vv-scope" :class="`is-${role.scope}`">{{ SCOPE_TEXT[role.scope] }}</span>
+      <span v-if="role.needsVoice" class="vv-badge is-warn" title="标注时自动建的角色，去给它选一个音色">待配</span>
+      <span v-else-if="role.autoVoice" class="vv-badge" title="音色是 AI 自动挑的，不满意可以换">自动挑的</span>
       <span v-if="!statusOf(role.name)" class="vv-badge is-ok"><Icon name="check" :size="10" />可以出声</span>
       <button
         class="vv-btn is-tiny is-icon"

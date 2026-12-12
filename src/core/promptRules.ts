@@ -142,26 +142,47 @@ export interface SpeakerRule {
 }
 
 /**
- * 拼「各说话者的朗读规则」：**只发在场的角色**（§7-D9）。
- * 没登记的角色只写规则、不写名字（否则模型会把已登记但没出场的角色当演员）。
+ * 拼「各说话者的朗读规则」：
+ * - 没有特别指定的角色走**默认引擎**的写法（只写一次，不重复按人贴）；
+ * - 某个角色单独用了别的引擎 / 模型时，再补一段「TA 的专门写法」。
+ * 角色名字不写进默认段（名单在 `{{角色表}}` 里，只有名字 + 语种）。
  */
-export function rulesFor(speakers: SpeakerRule[], options: { nameless?: boolean; rules?: RuleTable } = {}): string {
+export function rulesFor(
+  speakers: SpeakerRule[],
+  options: { nameless?: boolean; rules?: RuleTable; defaultEngine?: string } = {},
+): string {
   const table = options.rules || loadRules();
-  if (!speakers.length) return '';
+  const list = speakers.filter((speaker) => speaker?.name || speaker?.engine);
+  const defaultEngine = String(options.defaultEngine || '').trim() || mostCommonEngine(list) || 'fish';
+  const defaultModel = list.find((speaker) => String(speaker.engine || '').toLowerCase() === defaultEngine.toLowerCase())?.model || '';
+  const defaultId = ruleIdFor(defaultEngine, defaultModel);
   const byRule = new Map<RuleId, string[]>();
-  for (const speaker of speakers) {
+  for (const speaker of list) {
     const id = ruleIdFor(speaker.engine, speaker.model);
-    const list = byRule.get(id) || [];
+    if (id === defaultId) continue;
+    const names = byRule.get(id) || [];
     const label = options.nameless ? '' : speaker.name;
-    if (label && !list.includes(label)) list.push(label);
-    byRule.set(id, list);
+    if (label && !names.includes(label)) names.push(label);
+    byRule.set(id, names);
   }
   const blocks: string[] = [];
+  const defaultBody = table[defaultId] || '';
+  if (defaultBody) blocks.push(`【默认写法 · ${RULE_TITLES[defaultId]}】\n${defaultBody}`);
   for (const [id, names] of byRule) {
     const body = table[id] || '';
     if (!body) continue;
-    const head = names.length ? `【${names.join('、')}】` : '【未登记的角色】';
+    const head = names.length ? `【${names.join('、')} 的专门写法 · ${RULE_TITLES[id]}】` : `【专门写法 · ${RULE_TITLES[id]}】`;
     blocks.push(`${head}\n${body}`);
   }
-  return fillPrompt(table.wrapper, { 规则: blocks.join('\n\n') });
+  return blocks.length ? fillPrompt(table.wrapper, { 规则: blocks.join('\n\n') }) : '';
+}
+
+/** 说话人里最常用的引擎；没有就返回空（调用方回落 fish） */
+function mostCommonEngine(speakers: SpeakerRule[]): string {
+  const count = new Map<string, number>();
+  for (const speaker of speakers) {
+    const engine = String(speaker.engine || '').trim();
+    if (engine) count.set(engine, (count.get(engine) || 0) + 1);
+  }
+  return [...count.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || '';
 }
