@@ -400,7 +400,14 @@ export const fishEngine: EngineDef<FishConn> = {
       if (!response.ok) {
         status = response.status;
         detail = await response.text().catch(() => '');
-        // 400/404/405/422：换一种写法再试；其它（401/403/429/5xx）就此打住
+        // 权限问题：换写法也没用（三种写法都要同一个 scope），直接把话说清楚
+        if (response.status === 403 && /billing:read|scope/i.test(detail)) {
+          throw new Error(
+            '这把 Fish 密钥没有「billing:read」权限，查不了余额——**不影响配音**。' +
+              '想查余额：去 Fish 后台给这把密钥勾上 billing:read；不想加就忽略这个按钮。',
+          );
+        }
+        // 400/404/405/422：换一种写法再试；其它（401/429/5xx）就此打住
         if ([400, 404, 405, 422].includes(response.status)) continue;
         break;
       }

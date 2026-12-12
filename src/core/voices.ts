@@ -28,6 +28,8 @@ export interface FavoriteVoice {
   tags: string[];
   /** 语种代码：zh / en / ja …，空 = 未分类 */
   lang: string;
+  /** 用户自己分的组（自由文字，空 = 不分组） */
+  group?: string;
   /** 独占绑定到某个角色名；空 = 谁都能用 */
   exclusiveTo: string;
   /** 参考音频（§6.7.4：它是"音色"的属性，不是人物属性）；只存着，接引擎要等参考音频通道 */
@@ -50,6 +52,7 @@ function normalize(raw: any): FavoriteVoice {
     note: String(raw?.note || ''),
     tags: Array.isArray(raw?.tags) ? raw.tags.map((tag: unknown) => String(tag)).filter(Boolean) : [],
     lang: String(raw?.lang || ''),
+    group: String(raw?.group || ''),
     exclusiveTo: String(raw?.exclusiveTo || ''),
     refAudioName: raw?.refAudioName ? String(raw.refAudioName) : undefined,
     refAudio: raw?.refAudio instanceof Blob ? raw.refAudio : undefined,
@@ -128,7 +131,7 @@ export function randomPool(rows: FavoriteVoice[]): FavoriteVoice[] {
   return rows.filter((row) => !row.exclusiveTo);
 }
 
-/** 按语种分组（音色库默认这么显示）：先按语种堆，语种内按收藏时间。 */
+/** 按语种分组（保留给"选中某语种时显示 ZH 表头"用）：先按语种堆，语种内按收藏时间。 */
 export function groupByLang(rows: FavoriteVoice[]): Array<{ lang: string; rows: FavoriteVoice[] }> {
   const map = new Map<string, FavoriteVoice[]>();
   for (const row of rows) {
@@ -140,4 +143,26 @@ export function groupByLang(rows: FavoriteVoice[]): Array<{ lang: string; rows: 
   return [...map.entries()]
     .map(([lang, list]) => ({ lang, rows: list }))
     .sort((a, b) => (a.lang === '' ? 1 : b.lang === '' ? -1 : a.lang.localeCompare(b.lang)));
+}
+
+/** 音色库里出现过的引擎（筛选下拉用） */
+export function voiceEngines(rows: FavoriteVoice[]): string[] {
+  return [...new Set(rows.map((row) => row.engine).filter(Boolean))].sort();
+}
+
+/** 音色库里出现过的语种 */
+export function voiceLangs(rows: FavoriteVoice[]): string[] {
+  return [...new Set(rows.map((row) => row.lang).filter(Boolean))].sort();
+}
+
+/** 音色库里出现过的标签（按出现次数排，常用的靠前） */
+export function voiceTags(rows: FavoriteVoice[]): string[] {
+  const count = new Map<string, number>();
+  for (const row of rows) for (const tag of row.tags) count.set(tag, (count.get(tag) || 0) + 1);
+  return [...count.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([tag]) => tag);
+}
+
+/** 音色库里出现过的自定义分组 */
+export function voiceGroups(rows: FavoriteVoice[]): string[] {
+  return [...new Set(rows.map((row) => String(row.group || '')).filter(Boolean))].sort();
 }

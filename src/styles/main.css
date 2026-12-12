@@ -2662,6 +2662,46 @@
   opacity: 0.8;
 }
 
+/* voice favourite editor card (pops up right after favouriting) */
+.vv-fav-editor {
+  width: min(520px, calc(100% - 24px));
+  max-height: min(88%, 760px);
+  display: flex;
+  flex-direction: column;
+  background: var(--vv-panel-solid);
+  border: 1px solid var(--vv-border);
+  border-radius: var(--vv-radius-panel);
+  box-shadow: var(--vv-shadow-panel);
+  overflow: hidden;
+  animation: vv-modal-in 0.22s var(--vv-ease);
+}
+
+.vv-fav-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 4px 16px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.vv-fav-foot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--vv-line);
+}
+
+.vv-chips.is-nowrap {
+  flex-wrap: nowrap;
+}
+
+.vv-chips.is-nowrap > .vv-input {
+  min-width: 0;
+}
 /* No scrollbars anywhere (user request, v0.2.26): keep scrolling, hide the bar. */
 .vv-root,
 .vv-root * {
