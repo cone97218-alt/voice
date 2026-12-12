@@ -33,13 +33,11 @@
   --vv-border: rgba(255, 255, 255, 0.08);
   --vv-line: rgba(255, 255, 255, 0.07);
   --vv-scrim: rgba(4, 4, 8, 0.62);
-  /* 面纱：切换卡 / 弹层底下那层遮罩。旧版是纯黑 18%，顶栏被压出一块灰（用户原话「很丑」）。
-     现在是「只糊、不压黑」：底色几乎透明（4%），全靠 16px 模糊把底下的内容糊开，
-     颜色的深浅不再由它决定 —— 所以顶栏不会再多出一层阴影。 */
-  --vv-veil: rgba(6, 6, 10, 0.04);
+  /* 面纱：切换卡 / 弹层底下那层**整屏**遮罩（不是只盖顶栏）。
+     两层一起上：一层淡压暗（深 16% / 浅 8%，整屏均匀，所以不会在顶栏单独留一道边）
+     + 16px 全屏模糊。旧版是纯黑 18% 且只有模糊没有尺寸保障，看起来像"只有顶栏被压灰"。 */
+  --vv-veil: rgba(6, 6, 10, 0.16);
   --vv-veil-blur: 16px;
-  /* 触屏没有模糊可依靠，改用这一档稍深的面纱分层（见 @media (pointer: coarse)） */
-  --vv-veil-solid: rgba(6, 6, 10, 0.15);
   /* 左上角光晕：深浅两套各自给浓度（见 .vv-ambient i:nth-child(1)）。
      深色底是近黑，一点点功率就够；浅色底是奶油色，同一个值上去会被吃掉大半。 */
   --vv-glow-rgb: 255, 168, 130;
@@ -101,8 +99,7 @@
   --vv-border: rgba(38, 32, 28, 0.1);
   --vv-line: rgba(38, 32, 28, 0.08);
   --vv-scrim: rgba(54, 42, 32, 0.32);
-  --vv-veil: rgba(74, 56, 42, 0.03);
-  --vv-veil-solid: rgba(74, 56, 42, 0.1);
+  --vv-veil: rgba(74, 56, 42, 0.08);
   /* 浅底上暖光对比度天然更低，但一味加浓度会变成一块脏橙：
      改用更浅更淡的暖色（少一点红、多一点白），浓度也比深色只高一点，靠面积而不是靠浓度。 */
   --vv-glow-rgb: 255, 214, 190;
@@ -1410,13 +1407,11 @@
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
   }
-  /* 触屏上的面纱：手机是主场，全屏模糊照样给（用户明确要「全屏模糊遮罩」），
-     只是半径收小一档（16 → 12px）、面纱多加一点色，小屏上更好分得清卡片和底。
-     面板本身在触屏关掉了 backdrop-filter（见上一条），那和这一层无关：
-     这里模糊的是面板里的内容，不是面板的底色。 */
+  /* 触屏上的面纱：手机是主场，整屏模糊照样给（用户明确要「全屏模糊遮罩」），
+     只是半径收小一档（16 → 12px）省点合成开销。面板本身在触屏关掉了 backdrop-filter
+     （见上一条），那和这一层无关：这里模糊的是面板里的内容，不是面板的底色。 */
   .vv-root .vv-menu,
   .vv-root .vv-sheet-wrap {
-    background: var(--vv-veil-solid);
     backdrop-filter: blur(12px) saturate(1.04);
     -webkit-backdrop-filter: blur(12px) saturate(1.04);
   }
@@ -1478,15 +1473,21 @@
 .vv-menu {
   pointer-events: auto;
   position: fixed;
-  inset: 0;
+  /* 面纱必须**整屏**：从左上角到右下角全盖住，不是只糊住顶栏。
+     所以不吃 inset:0（那吃的是 layout viewport，手机上可能比可见区高、或者带偏移），
+     直接吃面板同一套宿主尺寸 --vv-vt / --vv-vh，和可见屏幕严丝合缝。 */
+  left: 0;
+  right: 0;
+  top: var(--vv-vt, 0px);
+  height: var(--vv-vh, 100dvh);
   z-index: 100003;
   display: grid;
   place-items: start center;
   padding: 62px 16px 16px;
-  /* 只模糊、几乎不压黑：以前是 rgba(0,0,0,0.18) 一整块灰，顶栏被压出一层脏阴影 */
+  /* 一层很淡的压暗 + 全屏模糊：压得住整屏，又不像盖了块灰布（旧版是纯黑 18%） */
   background: var(--vv-veil);
-  backdrop-filter: blur(var(--vv-veil-blur)) saturate(1.08);
-  -webkit-backdrop-filter: blur(var(--vv-veil-blur)) saturate(1.08);
+  backdrop-filter: blur(var(--vv-veil-blur)) saturate(1.06);
+  -webkit-backdrop-filter: blur(var(--vv-veil-blur)) saturate(1.06);
 }
 
 .vv-menu-card {
@@ -1568,15 +1569,18 @@
 .vv-sheet-wrap {
   pointer-events: auto;
   position: fixed;
-  inset: 0;
+  /* 和切换卡同一层整屏面纱（尺寸也跟着宿主可见区走，理由见 .vv-menu） */
+  left: 0;
+  right: 0;
+  top: var(--vv-vt, 0px);
+  height: var(--vv-vh, 100dvh);
   z-index: 100004;
   display: grid;
   place-items: center;
   padding: 20px;
-  /* 和切换卡同一层「面纱」：只模糊不压黑（原来盖的是一整块 rgba(0,0,0,0.22)） */
   background: var(--vv-veil);
-  backdrop-filter: blur(var(--vv-veil-blur)) saturate(1.08);
-  -webkit-backdrop-filter: blur(var(--vv-veil-blur)) saturate(1.08);
+  backdrop-filter: blur(var(--vv-veil-blur)) saturate(1.06);
+  -webkit-backdrop-filter: blur(var(--vv-veil-blur)) saturate(1.06);
 }
 
 .vv-sheet {
