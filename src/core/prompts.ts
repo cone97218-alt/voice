@@ -1,4 +1,4 @@
-import { activeDialogueFormat, getSettings } from './settings';
+﻿import { activeDialogueFormat, getSettings } from './settings';
 import { fillPrompt, loadRules, rulesFor } from './promptRules';
 import { listSounds } from './sounds';
 
@@ -164,7 +164,7 @@ export function loadBlocks(): PromptBlock[] {
     if (!Array.isArray(parsed) || !parsed.length) return DEFAULT_BLOCKS.map((block) => ({ ...block }));
     // v1 的数据没有这些块（id 对不上、也没有 {{音效清单}} 之类），直接换出厂内容
     const ids = new Set(DEFAULT_BLOCKS.map((block) => block.id));
-    if (!parsed.some((block: any) => ids.has(String(block?.id)))) return DEFAULT_BLOCKS.map((block) => ({ ...block }));
+    if (parsed.filter((block: any) => ids.has(String(block?.id))).length < 4) return DEFAULT_BLOCKS.map((block) => ({ ...block }));
     return parsed.map(normalize);
   } catch {
     return DEFAULT_BLOCKS.map((block) => ({ ...block }));
