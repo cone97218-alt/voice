@@ -73,6 +73,17 @@ export async function cachePut(key: string, blob: Blob, meta: CacheMeta): Promis
   }
 }
 
+/** 这条已经有了吗（不取 blob，只点亮"可播放"状态用；比 cacheGet 轻得多） */
+export async function cacheHas(key: string): Promise<boolean> {
+  if (!cacheEnabled() || !key) return false;
+  try {
+    const row = await idbGet<CacheRow>(STORE_AUDIO, key);
+    return !!row?.blob;
+  } catch {
+    return false;
+  }
+}
+
 /** 超出上限就按最旧的删。 */
 export async function trim(): Promise<number> {
   const limit = cacheLimitBytes() || MAX_BYTES;

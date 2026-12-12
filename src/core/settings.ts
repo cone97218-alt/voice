@@ -123,6 +123,15 @@ export interface GeneralSettings {
   storyAuto: boolean;
   /** 标完之后自动请求 TTS（拓展二） */
   storyAutoTts: boolean;
+  /** 整楼播放时把台词之间的正文也念出来（旁白） */
+  storyNarration: boolean;
+  /** 旁白用谁：浏览器自带朗读（免费）还是「旁白」这个人绑定 */
+  narrationMode: 'system' | 'role';
+  /** 音效 / 氛围音的音量（0–1，播放端增益） */
+  sfxVolume: number;
+  ambienceVolume: number;
+  /** 声波按钮的律动动画（省电/看不惯可以关掉） */
+  waveMotion: boolean;
   /** 调模型走哪条通道：柏宝绘副 API / 酒馆主 API */
   storyChannel: 'sub' | 'main';
   /**
@@ -236,6 +245,11 @@ export function defaultSettings(): Settings {
       storyPrefetch: true,
       storyAuto: false,
       storyAutoTts: false,
+      storyNarration: false,
+      narrationMode: 'system',
+      sfxVolume: 0.8,
+      ambienceVolume: 0.5,
+      waveMotion: true,
       storyChannel: 'sub',
       stripVoice: true,
       voiceExample: false,
@@ -325,6 +339,11 @@ export function normalize(value: Partial<Settings> | null | undefined): Settings
   general.storyPrefetch = general.storyPrefetch !== false;
   general.storyAuto = general.storyAuto === true;
   general.storyAutoTts = general.storyAutoTts === true;
+  general.storyNarration = general.storyNarration === true;
+  general.narrationMode = general.narrationMode === 'role' ? 'role' : 'system';
+  general.sfxVolume = Math.min(1, Math.max(0, Number(general.sfxVolume) || 0));
+  general.ambienceVolume = Math.min(1, Math.max(0, Number(general.ambienceVolume) || 0));
+  general.waveMotion = general.waveMotion !== false;
   general.storyChannel = general.storyChannel === 'main' ? 'main' : 'sub';
   general.stripVoice = general.stripVoice !== false;
   general.voiceExample = general.voiceExample === true;

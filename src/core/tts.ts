@@ -389,6 +389,13 @@ function promoteKey(engineId: string, conn: Record<string, any>, used: string | 
   updateConnection(engineId, { current: index });
 }
 
+/** 现在哪些钥匙还在"被拒"冷却里（界面显示用；过期的不算） */
+export function refusedKeys(engineId: string): string[] {
+  const set = refusedOf(engineId);
+  const now = Date.now();
+  return [...set.entries()].filter(([, until]) => until > now).map(([key]) => key);
+}
+
 /** 换密钥（界面上「用这个」）：写入设置并解除它的被拒状态。 */
 export function useKey(engineId: string, index: number): void {
   const conn = getSettings().connections[engineId];

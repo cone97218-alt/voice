@@ -12,7 +12,7 @@ import { bootstrapEngines } from '@/engines';
 import { compileFormat, parseDialogue, renderDialogue, dialogueProblems, builtinVoiceFormat, DEFAULT_FORMAT } from '@/core/protocol';
 import { DEFAULT_RULES, RULE_TITLES, loadRules, rulesFor, saveRules, type RuleId } from '@/core/promptRules';
 import { annotateRecent, cancelBatch, type BatchProgress } from '@/core/story';
-import { downloadBackup, importAll } from '@/core/backup';
+import { downloadBackup, importAll, importIPhonie } from '@/core/backup';
 import { applyUpdate, checkUpdate, rememberCheck } from '@/core/update';
 
 /**
@@ -85,6 +85,28 @@ async function doImportAll(event: Event): Promise<void> {
     const result = await importAll(file, { merge: true });
     backupNote.value = `导入完成（备份来自 v${result.version}）：${result.audio} 条音频 · ${result.sounds} 个音效 · ${result.voices} 个音色。已经是同一份的会跳过。`;
     toast('success', '全量备份导入完成');
+    bootstrapEngines();
+  } catch (error) {
+    backupNote.value = '';
+    toast('error', `导入失败：${error instanceof Error ? error.message : String(error)}`);
+  } finally {
+    backupBusy.value = '';
+  }
+}
+
+/** 从小手机的 .json 备份搬：角色 / 音色 / 音效 / 能对上的设置 */
+async function doImportPhone(event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = '';
+  if (!file) return;
+  if (backupBusy.value) return;
+  backupBusy.value = 'import';
+  backupNote.value = '正在从小手机备份里搬…';
+  try {
+    const result = await importIPhonie(file);
+    backupNote.value = result.note;
+    toast('success', '小手机备份导入完成');
     bootstrapEngines();
   } catch (error) {
     backupNote.value = '';
@@ -545,6 +567,79 @@ function resetAll(): void {
 
       <div class="vv-set-row is-switch">
         <div class="vv-set-text">
+          <span>整楼播放时把正文也念出来（旁白）</span>
+          <small>台词之间的叙述按段落念；默认关。打开后点楼层的「整楼」会连旁白一起念</small>
+        </div>
+        <button
+          type="button"
+          class="vv-switch"
+          :class="{ 'is-on': settings.general.storyNarration }"
+          :aria-pressed="settings.general.storyNarration"
+          @click="patch('storyNarration', !settings.general.storyNarration)"
+        >
+          <span />
+        </button>
+      </div>
+
+      <div v-if="settings.general.storyNarration" class="vv-set-row is-inline">
+        <div class="vv-set-text"><span>旁白用谁</span><small>系统朗读免费、不占额度；用角色就走「旁白」这个人的绑定</small></div>
+        <SheetSelect
+          title="旁白的声音"
+          :model-value="settings.general.narrationMode"
+          :options="[
+            { value: 'system', label: '浏览器自带朗读', hint: '免费；手机上的声音取决于系统' },
+            { value: 'role', label: '名叫「旁白」的角色', hint: '去配音页建一个叫「旁白」的人并绑音色' },
+          ]"
+          @update="(value) => patch('narrationMode', value)"
+        />
+      </div>
+
+      <div class="vv-set-row">
+        <div class="vv-set-text"><span>音效音量</span><small>{{ Math.round(settings.general.sfxVolume * 100) }}%</small></div>
+        <div class="vv-range">
+          <input
+            type="range"
+            min="0"
+            max="1"
+            step="0.05"
+            :value="settings.general.sfxVolume"
+            @input="patch('sfxVolume', Number(($event.target as HTMLInputElement).value))"
+          />
+        </div>
+      </div>
+
+      <div class="vv-set-row">
+        <div class="vv-set-text"><span>氛围音音量</span><small>{{ Math.round(settings.general.ambienceVolume * 100) }}%</small></div>
+        <div class="vv-range">
+          <input
+            type="range"
+            min="0"
+            max="1"
+            step="0.05"
+            :value="settings.general.ambienceVolume"
+            @input="patch('ambienceVolume', Number(($event.target as HTMLInputElement).value))"
+          />
+        </div>
+      </div>
+
+      <div class="vv-set-row is-switch">
+        <div class="vv-set-text">
+          <span>声波律动动画</span>
+          <small>关掉后声波柱子不动（省电；手机上滑动更顺）</small>
+        </div>
+        <button
+          type="button"
+          class="vv-switch"
+          :class="{ 'is-on': settings.general.waveMotion }"
+          :aria-pressed="settings.general.waveMotion"
+          @click="patch('waveMotion', !settings.general.waveMotion)"
+        >
+          <span />
+        </button>
+      </div>
+
+      <div class="vv-set-row is-switch">
+        <div class="vv-set-text">
           <span>发给模型时去掉旧配音标签</span>
           <small>旧楼层只发中文译文，标签和原文都不发：省上下文，模型也不会照着旧楼层学格式</small>
         </div>
@@ -672,6 +767,11 @@ function resetAll(): void {
           <Icon name="upload" :size="12" />
           导入全量备份
           <input type="file" accept=".zip,application/zip" style="display: none" @change="doImportAll" />
+        </label>
+        <label class="vv-btn is-tiny">
+          <Icon name="upload" :size="12" />
+          导入小手机备份
+          <input type="file" accept=".json,application/json" style="display: none" @change="doImportPhone" />
         </label>
       </div>
       <p v-if="backupNote" class="vv-hint">{{ backupNote }}</p>

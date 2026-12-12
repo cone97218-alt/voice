@@ -2475,6 +2475,34 @@
   background: #ff9d7a;
 }
 
+/* 未绑定音色 / 暂停：两种情况都要和"未生成"区分开 */
+.mes_text .vv-wave[data-vv-state='unbound'] {
+  border-style: dotted;
+  border-color: currentColor;
+  background: transparent;
+  color: inherit;
+  opacity: 0.42;
+}
+
+.mes_text .vv-wave[data-vv-state='unbound'] .vv-wave-bars i {
+  background: currentColor;
+}
+
+.mes_text .vv-wave[data-vv-state='paused'] {
+  border-color: rgba(255, 157, 122, 0.5);
+  background: rgba(255, 157, 122, 0.1);
+  color: #ff9d7a;
+}
+
+/* 关掉律动动画：柱子不动（省电 / 看不惯） */
+.mes_text .vv-wave.is-still .vv-wave-bars i,
+.mes_text .vv-wave.is-still .vv-wave-bars i:nth-child(2),
+.mes_text .vv-wave.is-still .vv-wave-bars i:nth-child(3),
+.mes_text .vv-wave.is-still .vv-wave-bars i:nth-child(4) {
+  animation: none !important;
+  transition: none;
+}
+
 /* ── 楼层「配音」按钮（v0.2.19，v0.2.21 改成跟着正文颜色走） ───────────── */
 
 .mes .vv-mes-voice {
@@ -2514,6 +2542,55 @@
 .mes .vv-mes-voice:disabled {
   opacity: 0.45;
   cursor: default;
+}
+
+/* 标签写歪时的可见提示（挂在楼层尾部） */
+.mes .vv-mes-lint {
+  display: inline-flex;
+  align-items: center;
+  margin: 4px 0 0 6px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: rgba(215, 128, 116, 0.16);
+  color: #d78074;
+  font-size: 10.5px;
+  line-height: 1.6;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 「整楼」播放按钮：和「配音」并排，播放中换成强调色 */
+.mes .vv-mes-play {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: 6px 0 0 6px;
+  padding: 2px 9px;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 11px;
+  line-height: 1.6;
+  opacity: 0.5;
+  cursor: pointer;
+  transition: opacity 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.mes .vv-mes-play:hover {
+  opacity: 1;
+  border-color: #ff9d7a;
+  color: #ff9d7a;
+}
+
+.mes .vv-mes-play.is-playing {
+  opacity: 0.95;
+  border-color: #ff9d7a;
+  background: rgba(255, 157, 122, 0.14);
+  color: #ff9d7a;
 }
 
 /* ── 正文里的音效小按钮 ─────────────────────────────────────────────── */

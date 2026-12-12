@@ -1,5 +1,5 @@
 import { getSTContext } from './env';
-import { getSettings } from './settings';
+import { activeDialogueFormat, getSettings } from './settings';
 import { fillPrompt, loadRules, type RuleId } from './promptRules';
 
 /**
@@ -125,7 +125,25 @@ export function saveBlocks(blocks: PromptBlock[]): void {
   }
 }
 
-/** 把 `{{朗读规则}}` 填成真正的规则（只填在**启用**的块里） */
+/** 末尾那一句：插件加的规则只加不减（照小手机 KEEP_REPLY） */
+export const KEEP_REPLY =
+  '【以上是插件补充的写法】这些规则只管台词、插图这些内容怎么写，不改变回复的其他部分：预设和角色卡要求的思考过程、状态栏、选项、变量更新等内容，照常按它们原来的要求完整输出，不要省略。';
+
+/**
+ * 在场的人 + 各自的台词语言，拼成 `{{语言}}`：
+ * `默认台词语言：zh；柏宝：zh；林晚：ja` —— 只写这场戏里真的会说话的人。
+ */
+function languageLine(): string {
+  const general = getSettings().general;
+  const roles = getSettings().roles.filter((role) => role.name && role.name.trim());
+  const parts = [`默认台词语言：${general.defaultLanguage || 'zh'}`];
+  for (const role of roles.slice(0, 24)) {
+    parts.push(`${role.name}：${role.language || general.defaultLanguage || 'zh'}`);
+  }
+  return parts.join('；');
+}
+
+/** 把 `{{朗读规则}}` / `{{台词格式}}` / `{{语言}}` 填成真正的规则（只填在**启用**的块里） */
 export function renderBlock(block: PromptBlock, rules?: Record<RuleId, string>): string {
   const table = rules || loadRules();
   const rulesText = [
@@ -133,10 +151,15 @@ export function renderBlock(block: PromptBlock, rules?: Record<RuleId, string>):
     table.s1 && `【Fish S1】${table.s1}`,
     table.drama && `【Fish Drama】${table.drama}`,
     table.mini && `【MiniMax】${table.mini}`,
+    table.eleven && `【ElevenLabs】${table.eleven}`,
   ]
     .filter(Boolean)
     .join('\n\n');
-  return fillPrompt(block.text, { 朗读规则: rulesText, 台词格式: getSettings().general.dialogueFormat });
+  return fillPrompt(block.text, {
+    朗读规则: rulesText,
+    台词格式: activeDialogueFormat(),
+    语言: languageLine(),
+  });
 }
 
 export interface PlannedPrompt {
@@ -152,15 +175,23 @@ const ROLE_CODE: Record<PromptBlock['role'], number> = { system: 0, user: 1, ass
 
 /** 拼成「要注入的提示词计划」（和酒馆 setExtensionPrompt 的参数对齐） */
 export function planPrompts(blocks: PromptBlock[]): PlannedPrompt[] {
-  return blocks
+  const plan = blocks
     .filter((block) => block.enabled && block.text.trim())
     .map((block, index) => ({
       key: `stvoice.prompt.${String(index).padStart(4, '0')}`,
       text: renderBlock(block),
-      position: POSITION_CODE[block.position],
+      position: POSITION_CODE[block.position] as number,
       depth: block.position === 'in_chat' ? block.depth : 0,
-      role: ROLE_CODE[block.role],
+      role: ROLE_CODE[block.role] as number,
     }));
+  // 末尾跟一句"规则只加不减"（照小手机的 KEEP_REPLY）：别把预设/角色卡要的状态栏、选项、思考过程挤掉
+  if (plan.length) {
+    const last = plan[plan.length - 1];
+    if (!last.text.includes('插件补充的写法')) last.text = `${last.text}\n\n${KEEP_REPLY}`;
+  } else {
+    plan.push({ key: 'stvoice.prompt.0000', text: KEEP_REPLY, position: 2, depth: 0, role: 0 });
+  }
+  return plan;
 }
 
 /** 清掉我们自己的插槽（position = -1 才是"删掉"，用空串会留一堆空条目） */

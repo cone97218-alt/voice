@@ -5,7 +5,7 @@ import { audition, cancel, synthesize, voiceStatus, type SynthOptions, type Synt
 import { ledgerDays, ledgerTotal } from './core/ledger';
 import { listEngines, registerEngine, getEngine, type EngineDef } from './engines';
 import { playBlob, stopAudio, toast, app } from './state/app';
-import { annotateNow, annotateRecent, cancelBatch, decorateNow, type BatchProgress } from './core/story';
+import { annotateNow, annotateRecent, cancelBatch, decorateNow, playbackPhase, stopPlayback, togglePlayback, storyQueue, type BatchProgress } from './core/story';
 import { chatSoundNames, generateSfx, missingSoundNames, sfxGenReason, type SfxGenOptions, type SfxGenResult } from './core/sfxGen';
 import { listSounds } from './core/sounds';
 
@@ -92,6 +92,14 @@ export interface VoiceApi {
     cancelBatch: () => void;
     /** 重跑一次注入，返回这次插进去的声波数 */
     decorate: () => number;
+    /** 整楼念（台词 + 可选旁白）；再调一次就是暂停/继续 */
+    play: (mesid: number) => void;
+    /** 停掉整楼播放 */
+    stop: () => void;
+    /** 现在在播哪一楼、什么状态 */
+    phase: (mesid?: number) => string;
+    /** 这一楼能念的内容（台词 / 旁白切段），给第三方预览用 */
+    queue: (mesid: number) => Array<{ role: string; text: string; kind: string }>;
   };
 
   /** 音效：现场生成 + 正文里用到但库里没有的名字 */
@@ -263,6 +271,10 @@ export function createApi(openPanel: (options?: OpenOptions) => void, closePanel
       annotateRecent: (count = 0, force = false) => annotateRecent(count, undefined, force),
       cancelBatch: () => cancelBatch(),
       decorate: () => decorateNow(),
+      play: (mesid) => togglePlayback(mesid),
+      stop: () => stopPlayback(false),
+      phase: (mesid) => playbackPhase(mesid),
+      queue: (mesid) => storyQueue(mesid).map((item) => ({ role: item.role, text: item.text, kind: item.kind })),
     },
 
     sfx: {

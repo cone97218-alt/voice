@@ -1,5 +1,6 @@
 import { BUILD, VERSION } from './build';
 import { getSettings, updateSettings, type Settings } from './settings';
+import { compileFormat } from './protocol';
 import { idbAll, idbClear, idbPut, STORE_AUDIO, STORE_SOUNDS, STORE_VOICES } from './idb';
 import { loadBlocks, saveBlocks, type PromptBlock } from './prompts';
 import { loadRules, saveRules, type RuleId } from './promptRules';
@@ -209,4 +210,209 @@ export async function wipeLocal(): Promise<void> {
   await idbClear(STORE_AUDIO).catch(() => undefined);
   await idbClear(STORE_SOUNDS).catch(() => undefined);
   await idbClear(STORE_VOICES).catch(() => undefined);
+}
+
+/* ── 从小手机（ST-iPhonie）的备份搬过来 ───────────────────────────────
+   小手机导出的是一份 `.json`：`{app:'ST-iPhonie', kind:'backup', data:{settings, sounds, favorites, keys, …}}`，
+   二进制写成 `{"$blob":{type,data:<base64>}}`。字段名和我们的不完全一样，
+   这里做一张**宽容映射表**：两边的键都认，遇到认不出的就跳过并在结果里报数。 */
+
+interface IPhoneBackup {
+  app?: string;
+  kind?: string;
+  version?: string;
+  data?: Record<string, any>;
+}
+
+export interface IPhoneImportResult {
+  roles: number;
+  sounds: number;
+  voices: number;
+  keys: number;
+  settings: boolean;
+  note: string;
+}
+
+/** 把 `{"$blob":{type,data}}` 还原成 Blob（其它东西原样返回） */
+function reviveBlobs(value: any): any {
+  if (Array.isArray(value)) return value.map(reviveBlobs);
+  if (!value || typeof value !== 'object') return value;
+  if (value.$blob && typeof value.$blob === 'object' && typeof value.$blob.data === 'string') {
+    try {
+      const binary = atob(value.$blob.data);
+      const bytes = new Uint8Array(binary.length);
+      for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
+      return new Blob([bytes as unknown as BlobPart], { type: String(value.$blob.type || 'audio/mpeg') });
+    } catch {
+      return null;
+    }
+  }
+  const out: Record<string, any> = {};
+  for (const [key, item] of Object.entries(value)) out[key] = reviveBlobs(item);
+  return out;
+}
+
+/** 小手机的引擎 id → 我们的引擎 id */
+function mapEngine(raw: unknown): string {
+  const id = String(raw || '').trim();
+  if (['fish', 'minimax', 'elevenlabs', 'mimo', 'doubao'].includes(id)) return id;
+  if (id === 'mini') return 'minimax';
+  if (id === 'eleven') return 'elevenlabs';
+  return id.startsWith('ch_') || id.startsWith('custom') ? '' : 'fish';
+}
+
+function pickBlob(row: any): Blob | null {
+  for (const key of ['blob', 'audio', 'file', 'data']) {
+    const value = row?.[key];
+    if (value instanceof Blob) return value;
+  }
+  return null;
+}
+
+/**
+ * 导入小手机导出的 `.json` 备份：角色（routes）、音色（favorites）、音效（sounds）、
+ * 以及能对上的设置项（短标签、默认语言、音量、正文配音开关）。
+ * 密钥如果在备份里是加密的（`{sealed:…}`）就跳过，让用户重新填。
+ */
+export async function importIPhonie(file: Blob): Promise<IPhoneImportResult> {
+  const text = await file.text();
+  let parsed: IPhoneBackup;
+  try {
+    parsed = JSON.parse(text) as IPhoneBackup;
+  } catch {
+    throw new Error('这个文件不是 JSON：小手机的备份应该是 .json');
+  }
+  if (String(parsed?.app || '') !== 'ST-iPhonie' || parsed?.kind !== 'backup') {
+    throw new Error('这不是小手机（ST-iPhonie）的备份文件');
+  }
+  const data = (parsed.data || {}) as Record<string, any>;
+  const settings = (data.settings || {}) as Record<string, any>;
+  const result: IPhoneImportResult = { roles: 0, sounds: 0, voices: 0, keys: 0, settings: false, note: '' };
+
+  // 1) 设置（只搬能对上的）
+  const general = (settings.general || {}) as Record<string, any>;
+  const currentGeneral = { ...getSettings().general };
+  const patch: Record<string, unknown> = { ...currentGeneral };
+  if (typeof general.shortTags === 'boolean') patch.shortTags = general.shortTags;
+  if (typeof general.defaultLanguage === 'string' && general.defaultLanguage) patch.defaultLanguage = general.defaultLanguage;
+  if (typeof general.voiceEnabled === 'boolean') patch.storyVoice = general.voiceEnabled;
+  if (typeof general.stripVoice === 'boolean') patch.stripVoice = general.stripVoice;
+  if (typeof general.voiceExample === 'boolean') patch.voiceExample = general.voiceExample;
+  if (typeof general.cacheEnabled === 'boolean') patch.cacheEnabled = general.cacheEnabled;
+  if (Number.isFinite(Number(general.sfxVolume))) patch.sfxVolume = Math.min(1, Math.max(0, Number(general.sfxVolume)));
+  if (Number.isFinite(Number(general.ambienceVolume))) patch.ambienceVolume = Math.min(1, Math.max(0, Number(general.ambienceVolume)));
+  const preset = Array.isArray(settings.presets) ? settings.presets.find((item: any) => item?.format) : null;
+  if (preset?.format) {
+    const check = compileFormat(String(preset.format));
+    if (check.ok) patch.dialogueFormat = check.format;
+  }
+  updateSettings({ general: patch as any });
+  result.settings = true;
+
+  // 2) 角色（routes）→ 我们的角色绑定
+  const routes = Array.isArray(settings.routes) ? settings.routes : [];
+  if (routes.length) {
+    const rows = [...getSettings().roles];
+    for (const route of routes) {
+      const name = String(route?.name || '').trim();
+      if (!name) continue;
+      const engine = mapEngine(route?.engine);
+      if (!engine) continue;
+      if (rows.some((row) => row.name === name && row.scope === 'global')) continue;
+      rows.push({
+        id: `role_ip_${Math.random().toString(36).slice(2, 8)}`,
+        name,
+        alias: Array.isArray(route?.alias) ? route.alias.join('、') : String(route?.alias || ''),
+        scope: 'global',
+        cardId: '',
+        chatId: '',
+        engine,
+        model: String(route?.model || ''),
+        voice: String(route?.voice || ''),
+        language: String(route?.language || currentGeneral.defaultLanguage || 'zh'),
+        volume: Number(route?.volume) > 0 ? Math.min(2, Number(route.volume)) : 1,
+        speed: Number(route?.speed) > 0 ? Math.min(2, Number(route.speed)) : 1,
+        testLine: String(route?.testLine || ''),
+        testEmotion: '',
+        useTestLine: false,
+      });
+      result.roles += 1;
+    }
+    updateSettings({ roles: rows });
+  }
+
+  // 3) 音色（favorites）→ 我们的音色收藏
+  const favorites = Array.isArray(data.favorites) ? data.favorites : [];
+  for (const raw of favorites) {
+    const row = reviveBlobs(raw) as Record<string, any>;
+    const engine = mapEngine(row?.engine);
+    const voice = String(row?.voice || row?.id || '').trim();
+    if (!engine || !voice) continue;
+    await idbPut<FavoriteVoice>(STORE_VOICES, {
+      id: `${engine}:${voice}`,
+      engine,
+      voice,
+      source: String(row?.source || ''),
+      name: String(row?.name || voice),
+      note: String(row?.note || ''),
+      tags: Array.isArray(row?.tags) ? row.tags.map(String) : [],
+      lang: String(row?.lang || row?.language || ''),
+      exclusiveTo: String(row?.exclusiveTo || ''),
+      at: Number(row?.at) || Date.now(),
+    });
+    result.voices += 1;
+  }
+
+  // 4) 音效（sounds）→ 我们的音效库
+  const sounds = Array.isArray(data.sounds) ? data.sounds : [];
+  for (const raw of sounds) {
+    const row = reviveBlobs(raw) as Record<string, any>;
+    const blob = pickBlob(row);
+    const name = String(row?.name || '').trim();
+    if (!name || !blob) continue;
+    const type = String(row?.type || row?.kind || 'sfx');
+    const kind = /ambience/.test(type) ? 'ambience' : 'sfx';
+    const layer = kind === 'ambience' ? (/dot/.test(type) ? 'dot' : 'bed') : '';
+    const strength = /重/.test(String(row?.strength || '')) ? '重' : /轻/.test(String(row?.strength || '')) ? '轻' : '';
+    await idbPut<SoundRow>(STORE_SOUNDS, {
+      id: `snd_ip_${Math.random().toString(36).slice(2, 10)}`,
+      name,
+      group: String(row?.group || ''),
+      kind,
+      layer,
+      strength,
+      mime: blob.type || 'audio/mpeg',
+      size: blob.size,
+      seconds: Number(row?.seconds) || 0,
+      source: /eleven/i.test(String(row?.source || '')) ? 'eleven' : '',
+      describe: String(row?.describe || ''),
+      at: Number(row?.at) || Date.now(),
+      blob,
+    });
+    result.sounds += 1;
+  }
+
+  // 5) 密钥（小手机可以加密导出；加密的就跳过）
+  const keys = data.keys;
+  if (Array.isArray(keys) && keys.length) {
+    const connections: Record<string, any> = { ...getSettings().connections };
+    for (const item of keys) {
+      const engine = mapEngine(item?.engine);
+      const key = String(item?.key || item?.value || '').trim();
+      if (!engine || !key) continue;
+      const conn = connections[engine] || { keys: [] };
+      const list = Array.isArray(conn.keys) ? [...conn.keys] : [];
+      if (!list.includes(key)) list.push(key);
+      connections[engine] = { ...conn, keys: list };
+      result.keys += 1;
+    }
+    updateSettings({ connections });
+  } else if (keys && typeof keys === 'object') {
+    result.note = '这次备份里的密钥是加密的（小手机的「加密密钥」选项），需要在新设备上重新填一次；其它内容都搬过来了。';
+  }
+
+  if (!result.note) {
+    result.note = `搬过来了：${result.roles} 个角色绑定 · ${result.voices} 个音色收藏 · ${result.sounds} 个音效${result.keys ? ` · ${result.keys} 把密钥` : ''}。`;
+  }
+  return result;
 }

@@ -11,6 +11,7 @@ import {
   type CustomChannel,
 } from '@/core/settings';
 import { httpReason, request } from '@/core/http';
+import { refusedKeys } from '@/core/tts';
 import { toast } from '@/state/app';
 import { useSettings } from '@/state/useSettings';
 import Field from './Field.vue';
@@ -264,11 +265,18 @@ async function probe(id: string): Promise<void> {
   }
 }
 
-function keyRows(id: string): Array<{ key: string; index: number; tail: string; current: boolean }> {
+function keyRows(id: string): Array<{ key: string; index: number; tail: string; current: boolean; refused: boolean }> {
   const conn = connOf(id);
   const keys: string[] = Array.isArray(conn.keys) ? conn.keys : [];
   const current = Number(conn.current) || 0;
-  return keys.map((key, index) => ({ key, index, tail: keyTail(cleanKey(key)), current: index === current }));
+  const refused = new Set(refusedKeys(id));
+  return keys.map((key, index) => ({
+    key,
+    index,
+    tail: keyTail(cleanKey(key)),
+    current: index === current,
+    refused: refused.has(key),
+  }));
 }
 
 function modelOf(id: string, fallback: string): string {
@@ -432,13 +440,14 @@ const relayApiOptions: PickOption[] = [
                 v-for="row in keyRows(pickId)"
                 :key="row.index"
                 class="vv-chip"
-                :class="{ 'is-on': row.current }"
-                :title="row.current ? '正在用这把' : '点一下改用这把'"
+                :class="{ 'is-on': row.current, 'is-warn': row.refused }"
+                :title="row.refused ? '这把刚被服务拒过（冷却中，10 分钟后自动恢复）' : row.current ? '正在用这把' : '点一下改用这把'"
                 @click="!row.current && useThisKey(pickId, row.index)"
               >
                 <Icon name="key" :size="11" />
                 •••• {{ row.tail }}
                 <b v-if="row.current" style="font-weight: 600">在用</b>
+                <b v-else-if="row.refused" style="font-weight: 600; color: #d78074">被拒</b>
                 <span class="vv-chip-x" title="删除这把" @click.stop="removeKey(pickId, row.index)">
                   <Icon name="close" :size="10" />
                 </span>

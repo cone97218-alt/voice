@@ -51,7 +51,7 @@
 
 **接手顺序**：读 §6 准则 → 读 §7 清单里带 `◐` 的条目 → 读 §3.2 目录 → 动手。
 
-**当前版本**：`0.2.23`（2026-12-12 引擎层照小手机重写、热更新、全量备份迁移）。
+**当前版本**：`0.2.24`（2026-12-12 整楼播放 / 旁白 / 音效跟读 / 注入事件 / 相册联动 / 小手机备份迁移）。
 
 ---
 
@@ -83,6 +83,28 @@
 | 16 | 对外接口补两块 | `STVoice.story`（annotate / annotateRecent / cancelBatch / decorate）和 `STVoice.sfx`（reason / generate / names / missing），第三方脚本可以自己做「配音」按钮或批量标。 | `api.ts` |
 
 构建：`npx vue-tsc --noEmit` 0 error；`npm run build` 通过（bundle 307.4 KiB，build `42b695bf69374668`）。
+### 2026-12-12 · 整楼播放 / 旁白 / 音效跟读 / 注入事件 / 相册只接 voice / 小手机备份迁移（v0.2.24）
+
+> 用户要求：把 §11.9 剩下的都写掉、一次给；并说明"相册和 voice 都是自己写的，把相册里原来接小手机的接口改成接我们的"；另外要迁移旧数据，字段得对得上。
+
+| # | 做了什么 | 细节 | 落地 |
+|---|---|---|---|
+| 1 | **整楼播放器** | 楼层尾部新增「整楼」按钮：队列 = 台词（+可选旁白），一句播完自动下一句；再点一次 = **暂停**，暂停中再点 = **继续**（继续时如果这一句已经生成好就直接接着播，没生成好就等它生成完）；播完自动归位。单句点声波会先把整楼停下，不会两条音轨打架。 | `core/story.ts` |
+| 2 | **旁白（整篇朗读的正文部分）** | 设置里可开「整楼播放时把正文也念出来」；台词之间的叙述按句末标点打包成 ≤220 字的小段，**只念正文不念标签**（图片/手机消息/代码块/音效标记都剔掉）。旁白可以用浏览器自带 `speechSynthesis`（免费、不落缓存），也可以走配音页里名叫「旁白」的那个人。 | `core/story.ts`、`ui/SettingsView.vue` |
+| 3 | **音效跟读** | 每一句台词开始播之前，把"上一句结束 → 本句开始"之间的 `<sfx>` / `<ambience>` 标记放掉；氛围音当底子循环，`<ambience>停</ambience>` 立刻淡出。音效和台词**各走一条音轨**，不互相掐断。 | `core/story.ts` |
+| 4 | **8 态 + 缓存现算** | 声波除了原来五态，补 `unbound`（没绑音色，点它会提示去选）、`paused`；`ready` 不再只看内存 Set：楼层渲染后用 `peekKey() + cacheHas()` 从**音频缓存**点亮（刷新页面、换聊天也认得出来），并且每层楼只查一次。 | `core/story.ts`、`core/cache.ts` |
+| 5 | **注入改成事件驱动** | 订阅 `CHAT_CHANGED / MESSAGE_EDITED / MESSAGE_UPDATED / MESSAGE_DELETED / MESSAGE_SWIPED / GENERATION_ENDED / CHARACTER_MESSAGE_RENDERED`，统一 40ms 节流重画；换聊天会停播、停氛围音、清掉状态灯。 | `core/story.ts` |
+| 6 | **多格式回退** | 读楼时按「当前格式 → 内置默认 → 自由正文 → 旧属性格式」逐个试，换过格式的老楼层也能读出来。 | `core/story.ts` |
+| 7 | **标签写歪了看得见** | 楼层尾部挂一个红色小条：`⚠ N 处标签没认出来：<第一个原因>`（手机上 `title` 看不见，所以要有可见的字）；修好后自动消失。 | `core/story.ts`、`styles/main.css` |
+| 8 | **提示词补齐** | `{{语言}}` 现在会填「默认台词语言 + 在场每个人各自的语言」；朗读规则把 ElevenLabs 那段也带上；末尾统一追加 **KEEP_REPLY**（"插件规则只加不减"，别把状态栏/选项/思考过程挤掉）。 | `core/prompts.ts` |
+| 9 | **音量 / 律动** | 设置里加「音效音量」「氛围音音量」两根推子（播放端增益，不影响缓存）和「声波律动动画」开关。 | `core/settings.ts`、`ui/SettingsView.vue` |
+| 10 | **密钥被拒可见** | 引擎页密钥池里，刚被服务拒过的钥匙标红写「被拒」（冷却 10 分钟自动恢复），不再只有"在用 / 不在用"两种。 | `core/tts.ts`、`ui/Engines.vue` |
+| 11 | **相册只接 voice** | 相册（ST-BaiBai-Album v0.15.55）删掉 `window.stIphonie` 回退：留声的后端只认 `window.STVoice`；台本里「打开小手机」改成「去 voice 配角色」（`STVoice.open({tab:'dub'})`）；文案里的"小手机"全改成 voice。 | 相册仓库 `src/core/tts.ts`、`src/ui/VoiceView.vue` |
+| 12 | **小手机备份能直接搬进来** | 设置 → 数据 → 「导入小手机备份」：读 ST-iPhonie 导出的 `.json`（`{app:'ST-iPhonie',kind:'backup',data:{…}}`，二进制是 `{"$blob":{type,data}}`），**宽容映射**成我们的数据结构：`routes → 角色绑定`（`mini→minimax`、`eleven→elevenlabs`）、`favorites → 音色收藏`、`sounds → 音效库`（`ambience|bed/dot → kind/layer`、`light/heavy|轻/重 → strength`、ElevenLabs 来源 → `source:'eleven'`）、`settings.general` 里能对上的开关（短标签/默认语言/音量/正文配音/去掉旧标签…）、旧预设的台词格式（编译得过才用）。密钥若是加密导出会明确说"需要重新填"，其余照搬。 | `core/backup.ts`、`ui/SettingsView.vue` |
+| 13 | **对外接口补播放** | `STVoice.story` 新增 `play(mesid)` / `stop()` / `phase(mesid?)` / `queue(mesid)`，第三方（相册）也能驱动整楼播放。 | `api.ts` |
+
+构建：`npx vue-tsc --noEmit` 0 error；`npm run build` 通过（bundle 362.7 KiB，build `795787cfe77e45fc`）。相册 `0.15.55` 也已构建并推送（typecheck 0 error）。
+
 ### 2026-12-12 · 引擎层照小手机重写 + 热更新 + 全量备份迁移（v0.2.23）
 
 > 用户要求：把剩下的一次解决，只做"对照小手机核实"，不用我测试；顺便加**热更新**开关，并问"能不能复用旧 iPhone 里的密钥/音色/音效/已生成音频"。
@@ -1952,24 +1974,23 @@ _最后核对：2026-12-12，对照代码逐条核过。此后每次改代码都
 4. `Fish` 还缺：参考音频（`references` ≤10 条，替代音色）、发音词典（references / inline）、`features` 行、订阅通道（MCP）。
 5. 密钥仍然存在 localStorage 的 settings 里（小手机是独立 IndexedDB + 迁移 + 待写兜底），配额满会整份设置写不进去；界面上也还看不到"这把被拒过"。
 
-**播放层**
-8. **整条播放**（队列 + 一句播完自动下一句 + 播放中预读下一句 + 暂停/继续/停止 + 中断续播）；我们只有单句。
-9. 状态是 **8 态**不是 5 态：还有 `unbound`（没配音色，点击去选）、`paused`、`waiting`；`ready/played` 应从**缓存**现算（小手机 `lineState()` = 请求哈希 + `cache.has`），我们现在靠内存 Set，刷新页面全灭。
+**播放层** —— ✅ v0.2.24 已对齐：整楼播放（队列 + 播完自动下一句 + 暂停/继续/停止）、旁白（系统朗读 / 「旁白」角色、≤220 字切段、剔掉图片与音效标签）、`unbound`/`paused` 两态、`ready` 从**缓存**现算、音效在"上一句结束→本句开始"之间播。**还差**：
+8. 播放中**预读下一句**（现在是一句生成完才播下一句，没有 ahead 预生成）；中断后从断点**续播**（现在停下就从头再来）；进度显示（第 n/m 句）。
+9. `waiting` 态（等用户去选音色）没有：现在 `unbound` 只会提示，不会停在那一句等你选完继续。
 10. 单条"太长"自动切半重试（最多递归 4 层再拼回）；我们直接报"超过 20000 字"。
-11. **整篇朗读**：旁白也念（台词之间的正文切 ≤220 字）、旁白可用系统 `speechSynthesis` 或名叫「旁白」的角色绑定、跳过小剧场/状态栏/代码/图片标签、顺序播放 + 进度 + 断点续播；我们完全没有。
-12. 声波用真电平驱动，我们纯 CSS 动画。
+11. 整篇朗读还缺：跳过小剧场/状态栏/`<details>` 的**可配置排除表**（现在是硬编码一小串）、`<content>/<正文>` 只读其中的 body 规则、系统朗读的语速档与声音选择。
+12. 声波用真电平驱动（`decodeAudioData` + 峰值回落），我们纯 CSS 动画（只是能关掉）。
 
-**音效层**
-13. 音效跟着朗读走：无语音时按"每 14 字/秒"的节奏放、有语音时在"上一句结束→本句开始"之间放；bed/dot 的 crossfade 与 pan；切聊天恢复新聊天的氛围音。我们只有手点 ♪ + 一个底子循环。
-14. 缺声音要带 `type/count/describe` 并给三个动作（上传 / 让 ElevenLabs 做 / 不要了）；生成参数要 `0=自动`、上限 30s、influence、`count 1–4`、loop、按 tier 灰格式、积分估算（40/秒）、"留下"式 takes。
-15. 心声 / 电话的播放期音效链，且情绪里的「心声/电话」在送引擎前要剥掉（否则影响音色与缓存）。
+**音效层** —— 部分：音效已跟朗读走、`<ambience>停</ambience>` 有淡出、bed/dot 会挑名字下的版本。**还差**：
+13. bed 的**无缝 crossfade**（现在是 loop + 停下淡出）；dot 的随机 pan；切聊天自动恢复新聊天最后的氛围音；"无语音朗读"时按字数节奏播（现在只有配音路径会播）。
+14. 缺声音要带 `type/count/describe` 并给三个动作（上传 / 让 ElevenLabs 做 / 不要了）；生成参数还差 `count 1–4`、按 tier 灰格式、积分估算（40/秒）、"留下"式 takes。
+15. 心声 / 电话的播放期音效链（`voice-fx` 的滤波/混响），且情绪里的「心声/电话」在送引擎前要剥掉。
 
-**注入层**
-16. 事件驱动重画：`CHAT_CHANGED` / `EDITED` / `UPDATED` / `DELETED` / `GENERATION_ENDED` / `CHARACTER_MESSAGE_RENDERED` + 40ms 节流 + 只认自己插的节点；我们只有 `MESSAGE_RECEIVED`/`SWIPED` + `document.body` 级 observer。
-17. `knownFormats()` 多格式回退：读楼时应该"当前格式 → 内置默认 → 旧格式"逐个试，我们只试当前格式。
-18. 每楼 lint 出口（把 `dialogueProblems()` 的结果显示出来）；`{{语言}}`（只列在场角色）、错误/正确示例、按角色取引擎规则、末尾 `KEEP_REPLY`。
-19. 前端美化卡两段式注入（先放私用区标记 → 卡片正则 → 再把标记换成声波），我们现在撞上美化卡会漏。
-20. `voice-plan` 的"只插不改"：模型回「原句 ⇒ 台词」再按锚点插回（匹配不到就丢）；我们是"整楼重写 + 抽查 3 句"。还有 `scope`（状态栏/小剧场里的引号话不该当台词）。
+**注入层** —— ✅ v0.2.24 已对齐：事件驱动 + 40ms 节流、`knownFormats` 多格式回退、每楼 lint 出口（红色小条）、`{{语言}}`、`KEEP_REPLY`。**还差**：
+16. 前端美化卡的两段式注入（私用区标记 → 卡片正则 → 换声波）：现在撞上美化卡会漏掉那一楼的声波。
+17. `voice-plan` 的"只插不改"（模型回「原句 ⇒ 台词」再按锚点插回，匹配不到就丢）+ `scope`（状态栏/小剧场里的引号话不该当台词）；我们现在是"整楼重写 + 抽查 3 句"。
+18. 提示词里"错误示例 / 正确示例"占位符（`{{错误示例}}`/`{{正确示例}}`），以及按在场角色只取各自引擎的规则段（现在四段全发）。
+19. 预设多套（小手机可以存多份台词格式+注入位置），我们只有一套格式 + 一组块。（匹配不到就丢）；我们是"整楼重写 + 抽查 3 句"。还有 `scope`（状态栏/小剧场里的引号话不该当台词）。
 
 **UI 层**
 21. 角色：每引擎一套 `bindings`（切引擎再切回来音色/模型/语速都恢复）、语速「跟随引擎/自定义」、按角色卡分组 + 拖排序、多选批量、左滑行内动作、待配音 pending 流程（v0.2.22 已加搜索与计数 chips）。
@@ -1992,3 +2013,16 @@ v0.2.23 起做法：
 ⚠ 前提：旧设备上的 voice 版本要能导出（v0.2.23 才有全量备份）。如果旧 iPhone 上还是更老的版本，两条路：
 - 先在旧 iPhone 上用「热更新 → 现在更新」升到最新版（设置 → 数据），再导出；
 - 或者老版本也能导的：设置 → 导出设置（json，含密钥/角色）+ 音效页逐个导入音频 + 音频页「导出」（zip，只有音频）。
+
+**如果旧 iPhone 上用的是小手机（ST-iPhonie）**：v0.2.24 起设置 → 数据里多了一个「**导入小手机备份**」，直接读小手机导出的 `.json`，字段映射如下（都是宽容映射，缺的字段跳过、有的就搬）：
+
+| 小手机 | 我们 | 说明 |
+|---|---|---|
+| `data.settings.routes[]` | `roles[]` | `name/alias/voice/model/language/speed/volume/testLine` 照搬；`engine` 的 `mini→minimax`、`eleven→elevenlabs`；作用域默认落「全局」 |
+| `data.settings.presets[0].format` | `general.dialogueFormat` | 只有编译得过才用（`<tts>` 和 `<i-tts>` 都认） |
+| `data.settings.general.*` | `general.*` | `shortTags / defaultLanguage / voiceEnabled→storyVoice / stripVoice / voiceExample / cacheEnabled / sfxVolume / ambienceVolume` |
+| `data.favorites[]` | 音色库（IDB `voices`） | `id = engine:voice`；`note/tags/lang/exclusiveTo` 照搬；参考音频（`$blob`）也解出来 |
+| `data.sounds[]` | 音效库（IDB `sounds`） | `type` 里的 `ambience`/`bed`/`dot` → `kind`/`layer`；`strength` 的 `light/heavy` 或 `轻/重` 都认；ElevenLabs 来源 → `source:'eleven'`；`seconds/describe/group` 照搬 |
+| `data.keys[]` | 引擎连接里的 `keys` | 明文数组才搬；**加密导出**（`{sealed:…}`）会明确提示"需要在新设备重新填一次" |
+
+旧的**音频缓存**不搬（缓存 key 是各家自己的请求哈希，跨脚本对不上）：搬过来之后第一次播放会重新生成，之后照常进缓存。
