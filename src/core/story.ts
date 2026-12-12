@@ -1183,9 +1183,9 @@ function openFloorMenu(mesid: number, anchor: HTMLElement): void {
     `</button>`;
   box.innerHTML =
     `<div class="vv-floor-head">第 ${mesid + 1} 楼</div>` +
-    item('annotate', '标注台词', '只让文字模型标格式，不生成语音') +
-    item('annotate-play', '标注台词并生成配音', '标完立刻把这楼的台词生成出来') +
-    item('play', '整楼播放', '从头一句一句往下播（含音效 / 旁白）');
+    item('annotate', '标注台词', '只标注台词与音效，不请求生成配音') +
+    item('annotate-play', '标注台词并生成配音', '标注完立刻请求生成配音') +
+    item('play', '整楼播放', '从头一句一句往下播放（含音效 / 旁白）');
 
   hostDocument.body.appendChild(box);
   const rect = anchor.getBoundingClientRect();
@@ -1266,7 +1266,7 @@ function ensureMessageButtons(): void {
       const floorBtn = hostDocument.createElement('div');
       floorBtn.className = 'mes_button vv-floor-btn';
       floorBtn.dataset.vvFloor = String(mesid);
-      floorBtn.title = '配音：标注本楼 / 标注并配音 / 整楼播放';
+      floorBtn.title = '配音：标注台词 / 标注台词并生成配音 / 整楼播放';
       floorBtn.setAttribute('role', 'button');
       floorBtn.setAttribute('tabindex', '0');
       floorBtn.innerHTML = FLOOR_BTN_SVG;
