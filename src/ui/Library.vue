@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import { getEngine } from '@/engines';
-import { cacheBlob, cacheClear, cacheList, cacheRemove, cacheStats } from '@/core/cache';
+import { cacheBlob, cacheClear, cacheList, cacheRemove, cacheSetFavorite, cacheStats } from '@/core/cache';
 import { stopAudio, app, playBlob, toast } from '@/state/app';
 import { useSettings } from '@/state/useSettings';
 import { excerpt, formatBytes, formatTime } from './format';
@@ -22,6 +22,8 @@ type Row = Awaited<ReturnType<typeof cacheList>>[number];
 const rows = ref<Row[]>([]);
 const stats = ref({ count: 0, bytes: 0, limitBytes: 0 });
 const filter = ref('');
+/** 全部 / 只看收藏 */
+const onlyFavorite = ref(false);
 const search = ref('');
 const loading = ref(false);
 const confirmClear = ref(false);
@@ -30,6 +32,7 @@ const settings = useSettings();
 const filtered = computed(() => {
   const q = search.value.trim().toLowerCase();
   return rows.value.filter((row) => {
+    if (onlyFavorite.value && !row.favorite) return false;
     if (filter.value && row.meta.engine !== filter.value) return false;
     if (!q) return true;
     const meta = row.meta || ({} as Row['meta']);
@@ -90,6 +93,41 @@ function download(row: Row): void {
   })();
 }
 
+/** 收藏 / 取消收藏：只动标记，不删音频 */
+async function toggleFavorite(row: Row): Promise<void> {
+  try {
+    await cacheSetFavorite(row.key, !row.favorite);
+    await reload();
+  } catch (error) {
+    toast('error', error instanceof Error ? error.message : String(error));
+  }
+}
+
+/** 批量导出：把当前筛选出来的全部下载下来（浏览器会连续弹下载，不打包压缩） */
+async function exportAll(): Promise<void> {
+  const list = filtered.value;
+  if (!list.length) return;
+  toast('info', `开始导出 ${list.length} 条…`);
+  for (const row of list) {
+    await new Promise<void>((resolve) => {
+      void (async () => {
+        const blob = await cacheBlob(row.key).catch(() => null);
+        if (blob) {
+          const ext = (blob.type.split('/')[1] || 'mp3').replace('mpeg', 'mp3');
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `voice-${row.key.slice(0, 8)}.${ext}`;
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(url), 4000);
+        }
+        setTimeout(resolve, 120);
+      })();
+    });
+  }
+  toast('success', '导出完成');
+}
+
 async function remove(row: Row): Promise<void> {
   if (app.playing === row.key) stopAudio();
   await cacheRemove(row.key);
@@ -147,9 +185,17 @@ onMounted(reload);
         :options="[{ value: '', label: '全部引擎' }, ...engines.map((id) => ({ value: String(id), label: nameOf(String(id)) }))]"
         @update="(value) => (filter = value)"
       />
+      <button class="vv-btn is-tiny" :class="{ 'is-ghost': !onlyFavorite }" :title="onlyFavorite ? '看全部' : '只看收藏'" @click="onlyFavorite = !onlyFavorite">
+        <Icon name="check" :size="12" />
+        {{ onlyFavorite ? '只看收藏' : '全部' }}
+      </button>
       <button class="vv-btn is-tiny" :disabled="loading" @click="reload">
         <Icon name="refresh" :size="12" />
         刷新
+      </button>
+      <button class="vv-btn is-tiny" :disabled="!filtered.length" title="导出当前筛选出来的全部音频" @click="exportAll">
+        <Icon name="download" :size="12" />
+        导出全部
       </button>
       <button class="vv-btn is-tiny is-ghost is-danger" :disabled="!stats.count" @click="clearAll">
         {{ confirmClear ? '再点一次确认清空' : '清空' }}
@@ -177,6 +223,9 @@ onMounted(reload);
       </span>
       <span class="vv-hint vv-mono" style="white-space: nowrap">{{ formatBytes(row.size) }}</span>
       <span class="vv-hint" style="white-space: nowrap">{{ formatTime(row.at) }}</span>
+      <button class="vv-btn is-tiny is-icon is-ghost" :class="{ 'is-on': row.favorite }" :title="row.favorite ? '取消收藏' : '收藏'" @click="toggleFavorite(row)">
+        <Icon :name="row.favorite ? 'check' : 'plus'" :size="12" />
+      </button>
       <button class="vv-btn is-tiny is-icon is-ghost" title="下载" @click="download(row)">
         <Icon name="download" :size="12" />
       </button>

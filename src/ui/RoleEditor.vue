@@ -3,6 +3,7 @@ import { computed, reactive, ref } from 'vue';
 import { getEngine, listEngines } from '@/engines';
 import { audition } from '@/core/tts';
 import { parseAliases, testLineFor, type RoleBinding, type RoleScope } from '@/core/settings';
+import { translateText } from '@/core/translate';
 import { playBlob, toast } from '@/state/app';
 import { useSettings } from '@/state/useSettings';
 import Icon from './Icon.vue';
@@ -30,6 +31,7 @@ const engines = listEngines();
 const draft = reactive<RoleBinding>({ ...props.role });
 
 const busy = ref<'' | 'preview' | 'voices'>('');
+const translating = ref(false);
 const confirmRemove = ref(false);
 const voiceOpen = ref(false);
 const query = ref('');
@@ -127,6 +129,28 @@ function askRemove(): void {
 function setScope(scope: string): void {
   draft.scope = scope as RoleScope;
 }
+
+/**
+ * 一键翻译：把现在这句台词翻成这个人的台词语言。
+ * 用的是公共翻译接口（core/translate.ts），不走 AI 模型——就一句话，没必要。
+ */
+async function translateLine(): Promise<void> {
+  const source = draft.testLine.trim() || previewText.value;
+  if (!source) {
+    toast('warning', '先写点文字再翻译');
+    return;
+  }
+  translating.value = true;
+  try {
+    draft.testLine = await translateText(source, draft.language);
+    draft.useTestLine = true;
+    toast('success', `已翻成 ${draft.language || '默认语言'}`);
+  } catch (error) {
+    toast('error', error instanceof Error ? error.message : String(error));
+  } finally {
+    translating.value = false;
+  }
+}
 </script>
 
 <template>
@@ -140,18 +164,21 @@ function setScope(scope: string): void {
             {{ scopeText }}档 · 试听：{{ previewText }}
           </span>
         </div>
-        <SheetSelect
-          title="作用域"
-          :model-value="draft.scope"
-          :options="SCOPE_OPTIONS"
-          @update="setScope"
-        />
         <button class="vv-round" type="button" title="关闭" aria-label="关闭" @click="emit('close')">
           <Icon name="close" :size="15" />
         </button>
       </header>
 
       <div class="vv-modal-body">
+        <!-- 作用域：一行下拉（v0.2.12 从头部挪进来，避免展开时把头部撑高） -->
+        <div class="vv-set-row">
+          <div class="vv-set-text">
+            <span>作用域</span>
+            <small>{{ SCOPE_OPTIONS.find((item) => item.value === draft.scope)?.hint }}</small>
+          </div>
+          <SheetSelect title="作用域" :model-value="draft.scope" :options="SCOPE_OPTIONS" @update="setScope" />
+        </div>
+
         <!-- 名字 / 别名 / 台词语言 -->
         <div class="vv-set-row">
           <div class="vv-set-text">
@@ -314,6 +341,12 @@ function setScope(scope: string): void {
               placeholder="雨还没停。再坐一会儿吧。"
               @input="draft.testLine = ($event.target as HTMLTextAreaElement).value"
             />
+            <div class="vv-chips is-right">
+              <button class="vv-btn is-tiny" :disabled="translating" title="翻成这个人的台词语言（用公共翻译接口，不烧 token）" @click="translateLine">
+                <Icon :name="translating ? 'clock' : 'refresh'" :size="12" />
+                {{ translating ? '翻译中' : '译成台词语言' }}
+              </button>
+            </div>
           </div>
           <div class="vv-set-row">
             <div class="vv-set-text"><span>情绪</span><small>各家写法不同，见引擎页；留空 = 不指定</small></div>

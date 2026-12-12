@@ -5,8 +5,9 @@ import Roles from './Roles.vue';
 import Library from './Library.vue';
 import SettingsView from './SettingsView.vue';
 import Usage from './Usage.vue';
+import Voices from './Voices.vue';
+import Sfx from './Sfx.vue';
 import PageMenu from './PageMenu.vue';
-import Placeholder from './Placeholder.vue';
 import Icon from './Icon.vue';
 import { formatBytes } from './format';
 import { app, rememberUi, stopAudio } from '@/state/app';
@@ -19,6 +20,7 @@ import { voiceStatus } from '@/core/tts';
 import { BUILD, VERSION } from '@/core/build';
 import { hostWindow } from '@/core/env';
 import { PAGES } from './pages';
+import type { PageId } from '@/state/app';
 
 /**
  * 面板外壳：顶栏 + 内容区 + 弹层 + 轻提示。
@@ -39,8 +41,8 @@ const root = ref<HTMLElement | null>(null);
 
 const VIEWS = {
   dub: Roles,
-  voices: Placeholder,
-  sfx: Placeholder,
+  voices: Voices,
+  sfx: Sfx,
   engines: Engines,
   audio: Library,
 } as const;
@@ -101,6 +103,34 @@ function close(): void {
   app.menuOpen = false;
   app.sheet = '';
   stopAudio();
+}
+
+/* ── 左右滑动切页（准则 §6.13 的手势） ─────────────────────────────────
+   在内容区横向滑：往左滑去下一页、往右滑回上一页。
+   开关 / 滑块 / 下拉 / 文本域上的横滑不接管（那是它们自己的手势）。 */
+const PAGE_ORDER: PageId[] = ['dub', 'voices', 'sfx', 'audio', 'engines'];
+let swipeX = 0;
+let swipeY = 0;
+
+function onTouchStart(event: TouchEvent): void {
+  const touch = event.touches[0];
+  if (!touch) return;
+  swipeX = touch.clientX;
+  swipeY = touch.clientY;
+}
+
+function onTouchEnd(event: TouchEvent): void {
+  const touch = event.changedTouches[0];
+  if (!touch) return;
+  const dx = touch.clientX - swipeX;
+  const dy = touch.clientY - swipeY;
+  if (Math.abs(dx) < 72 || Math.abs(dx) < Math.abs(dy) * 1.6) return;
+  const target = event.target as HTMLElement | null;
+  if (target?.closest('input, textarea, select, .vv-range, .vv-pick-field, .vv-pick-menu, .vv-seg, .vv-json')) return;
+  if (app.picker > 0) return;
+  const index = PAGE_ORDER.indexOf(app.page);
+  const next = PAGE_ORDER[Math.min(PAGE_ORDER.length - 1, Math.max(0, index + (dx < 0 ? 1 : -1)))];
+  if (next && next !== app.page) app.page = next;
 }
 
 function onScrim(event: MouseEvent): void {
@@ -262,7 +292,7 @@ onBeforeUnmount(() => {
           </div>
         </header>
 
-        <div class="vv-body">
+        <div class="vv-body" @touchstart.passive="onTouchStart" @touchend="onTouchEnd">
           <component :is="view" v-bind="currentPage.soon ? placeholderProps : {}" />
         </div>
       </section>

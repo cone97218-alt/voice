@@ -28,10 +28,10 @@
   --vv-text-strong: #ffffff;
   --vv-dim: rgba(255, 255, 255, 0.52);
 
-  --vv-panel-bg: rgba(19, 19, 25, 0.9);
+  --vv-panel-bg: rgba(19, 19, 25, 0.88);
   --vv-panel-solid: #14141a;
   --vv-border: rgba(255, 255, 255, 0.08);
-  --vv-line: rgba(255, 255, 255, 0.07);
+  --vv-line: rgba(255, 255, 255, 0.08);
   --vv-scrim: rgba(4, 4, 8, 0.62);
   /* 面纱：切换卡 / 弹层底下那层**整屏**遮罩（不是只盖顶栏）。
      两层一起上：一层淡压暗（深 16% / 浅 8%，整屏均匀，所以不会在顶栏单独留一道边）
@@ -49,10 +49,11 @@
   --vv-card: rgba(255, 255, 255, 0.035);
   --vv-card-hover: rgba(255, 255, 255, 0.06);
 
-  --vv-accent: #ff8259;
-  --vv-accent-rgb: 255, 130, 89;
-  --vv-accent-soft: rgba(255, 130, 89, 0.14);
-  --vv-accent-line: rgba(255, 130, 89, 0.34);
+  /* 主题色复刻相册：深色 #ff9d7a、浅色 #c8613a（v0.2.12） */
+  --vv-accent: #ff9d7a;
+  --vv-accent-rgb: 255, 157, 122;
+  --vv-accent-soft: rgba(255, 157, 122, 0.13);
+  --vv-accent-line: rgba(255, 157, 122, 0.3);
   --vv-strong-bg: rgba(255, 255, 255, 0.94);
   --vv-strong-text: #1a1414;
 
@@ -60,8 +61,8 @@
   --vv-ok-soft: rgba(126, 196, 154, 0.14);
   --vv-danger: #ff9a92;
   --vv-danger-soft: rgba(255, 154, 146, 0.12);
-  --vv-warn: #e0a566;
-  --vv-warn-soft: rgba(224, 165, 102, 0.13);
+  --vv-warn: #d78074;
+  --vv-warn-soft: rgba(190, 82, 70, 0.12);
 
   --vv-radius-panel: 26px;
   --vv-radius-card: 14px;
@@ -91,10 +92,10 @@
 .vv-root[data-mode='light'] {
   color-scheme: light;
   /* 浅色下的主题色必须更深：奶油底上浅橙几乎没有对比（用户 2026-12-12 要求，深橙 / 偏红） */
-  --vv-accent: #c2410c;
-  --vv-accent-rgb: 194, 65, 12;
-  --vv-accent-soft: rgba(194, 65, 12, 0.12);
-  --vv-accent-line: rgba(194, 65, 12, 0.34);
+  --vv-accent: #c8613a;
+  --vv-accent-rgb: 200, 97, 58;
+  --vv-accent-soft: rgba(200, 97, 58, 0.12);
+  --vv-accent-line: rgba(200, 97, 58, 0.26);
   --vv-ink-rgb: 38, 32, 28;
   --vv-text: #2b2521;
   --vv-text-strong: #161210;
@@ -119,8 +120,8 @@
   --vv-ok-soft: rgba(63, 138, 95, 0.11);
   --vv-danger: #b83a2f;
   --vv-danger-soft: rgba(184, 58, 47, 0.09);
-  --vv-warn: #a2701f;
-  --vv-warn-soft: rgba(162, 112, 31, 0.1);
+  --vv-warn: #a23f34;
+  --vv-warn-soft: rgba(162, 63, 52, 0.09);
   --vv-shadow-panel:
     0 40px 110px -40px rgba(80, 55, 35, 0.32),
     0 0 0 1px rgba(255, 255, 255, 0.6) inset;
@@ -865,7 +866,7 @@
 }
 
 .vv-root input[type='range']::-webkit-slider-runnable-track {
-  height: 4px;
+  height: 6px;
   border: 0;
   border-radius: 999px;
   background: rgba(var(--vv-ink-rgb), 0.14);
@@ -874,19 +875,19 @@
 .vv-root input[type='range']::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 16px;
-  height: 16px;
-  margin-top: -6px;
+  width: 14px;
+  height: 14px;
+  margin-top: -4px;
   border: 0;
   border-radius: 50%;
   background: var(--vv-accent);
-  box-shadow: 0 0 0 3px rgba(var(--vv-accent-rgb), 0.18), 0 2px 6px rgba(0, 0, 0, 0.22);
+  box-shadow: 0 0 0 2px rgba(var(--vv-accent-rgb), 0.16), 0 2px 6px rgba(0, 0, 0, 0.2);
   transition: transform 0.14s var(--vv-ease), box-shadow 0.14s var(--vv-ease);
 }
 
 .vv-root input[type='range']:hover::-webkit-slider-thumb {
   transform: scale(1.06);
-  box-shadow: 0 0 0 5px rgba(var(--vv-accent-rgb), 0.2), 0 2px 8px rgba(0, 0, 0, 0.24);
+  box-shadow: 0 0 0 4px rgba(var(--vv-accent-rgb), 0.18), 0 2px 8px rgba(0, 0, 0, 0.22);
 }
 
 .vv-root input[type='range']:active::-webkit-slider-thumb {
@@ -894,19 +895,19 @@
 }
 
 .vv-root input[type='range']::-moz-range-track {
-  height: 4px;
+  height: 6px;
   border: 0;
   border-radius: 999px;
   background: rgba(var(--vv-ink-rgb), 0.14);
 }
 
 .vv-root input[type='range']::-moz-range-thumb {
-  width: 16px;
-  height: 16px;
+  width: 14px;
+  height: 14px;
   border: 0;
   border-radius: 50%;
   background: var(--vv-accent);
-  box-shadow: 0 0 0 3px rgba(var(--vv-accent-rgb), 0.18);
+  box-shadow: 0 0 0 2px rgba(var(--vv-accent-rgb), 0.16);
 }
 
 /* 锁上之后：不再跟手，视觉上退后一层 */
@@ -1460,7 +1461,7 @@
 }
 
 .vv-toast.is-warning {
-  border-color: rgba(224, 165, 102, 0.45);
+  border-color: rgba(190, 82, 70, 0.45);
 }
 
 .vv-toast.is-warning .vv-toast-icon {
@@ -1787,66 +1788,52 @@
 /* 并排在一行里时（一行里 label 在左、控件在右）。
    注意别用 flex-basis 定尺寸：窄屏下 .vv-set-row 会变成竖排，flex-basis 会变成"高度"，
    下拉框就会被拉成一根 260px 高的柱子（v0.2.8 的 bug）。这里一律用 width。 */
-.vv-set-row > .vv-pick {
+.vv-set-row > .vv-pick-field {
   /* 标题 + 下拉框 = 一整行：下拉吃满剩下的宽度（用户 2026-12-12 定的通用规则） */
   flex: 1 1 auto;
-  width: auto;
   min-width: 0;
   max-width: 100%;
-  min-height: 36px;
 }
 
-.vv-set-row.is-column > .vv-pick,
-.vv-chips > .vv-pick {
+.vv-set-row.is-column > .vv-pick-field,
+.vv-chips > .vv-pick-field {
   flex: 1 1 auto;
-  width: auto;
+  width: 100%;
   min-width: 0;
 }
 
-/* 弹出的选择卡：面板内的整屏层 */
-.vv-pick-wrap {
-  position: fixed;
-  inset: 0;
-  z-index: 30;
-  display: grid;
-  place-items: end center;
-  background: var(--vv-veil);
-}
-
-.vv-pick-card {
-  width: min(520px, 100%);
-  max-height: min(72%, 520px);
+/* 就地展开的选择列：跟着触发行走，撑开所在的行 */
+.vv-pick-field {
+  position: relative;
   display: flex;
   flex-direction: column;
-  padding: 6px 6px max(10px, env(safe-area-inset-bottom));
-  background: var(--vv-panel-solid);
-  border: 1px solid var(--vv-border);
-  border-bottom: 0;
-  border-radius: var(--vv-radius-panel) var(--vv-radius-panel) 0 0;
-  box-shadow: var(--vv-shadow-panel);
+  gap: 6px;
+  min-width: 0;
 }
 
-.vv-pick-head {
-  flex: none;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 4px 4px 6px 12px;
-  font-size: 12px;
-  letter-spacing: 0.04em;
-  color: var(--vv-dim);
-  border-bottom: 1px solid var(--vv-line);
-}
-
-.vv-pick-list {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
+.vv-pick-menu {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: 6px 0 2px;
+  padding: 4px;
+  max-height: 260px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--vv-recessed);
+  border: 1px solid var(--vv-border);
+  border-radius: var(--vv-radius-btn);
+  animation: vv-pick-in 0.14s var(--vv-ease);
+}
+
+@keyframes vv-pick-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 
 .vv-pick-item {
@@ -1854,9 +1841,9 @@
   align-items: center;
   gap: 10px;
   width: 100%;
-  padding: 11px 12px;
+  padding: 10px 10px;
   border: 0;
-  border-radius: var(--vv-radius-btn);
+  border-radius: calc(var(--vv-radius-btn) - 2px);
   background: transparent;
   color: var(--vv-text);
   font: inherit;
@@ -1866,7 +1853,7 @@
 }
 
 .vv-pick-item:hover:not(:disabled) {
-  background: rgba(var(--vv-ink-rgb), 0.05);
+  background: rgba(var(--vv-ink-rgb), 0.06);
 }
 
 .vv-pick-item.is-on {
@@ -1891,13 +1878,15 @@
   font-size: 13px;
   font-weight: 600;
   color: inherit;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .vv-pick-text small {
   font-size: 11px;
   color: var(--vv-dim);
 }
-
 /* 分段控件：引擎页的参数分组不是折叠条，是一排分段（iOS 那种胶囊） */
 .vv-seg {
   display: flex;
@@ -1977,7 +1966,7 @@
   min-width: 0;
 }
 
-.vv-set-row.is-inline > .vv-pick {
+.vv-set-row.is-inline > .vv-pick-field {
   flex: 1 1 auto;
   min-width: 0;
   max-width: 62%;
@@ -2197,7 +2186,7 @@
   white-space: nowrap;
 }
 
-.vv-modal-head .vv-pick {
+.vv-modal-head .vv-pick-field {
   flex: 0 0 auto;
   width: auto;
   min-width: 92px;
@@ -2227,4 +2216,21 @@
 .vv-modal-head .vv-round {
   width: 36px;
   height: 36px;
+}
+/* 请求预览：等宽小字，能横向滚，不把面板撑破 */
+.vv-json {
+  margin: 8px 0 0;
+  padding: 10px 12px;
+  max-height: 220px;
+  overflow: auto;
+  font-family: var(--vv-mono);
+  font-size: 10.5px;
+  line-height: 1.7;
+  color: rgba(var(--vv-ink-rgb), 0.78);
+  background: var(--vv-recessed);
+  border: 1px solid var(--vv-border);
+  border-radius: var(--vv-radius-btn);
+  white-space: pre-wrap;
+  word-break: break-all;
+  user-select: text;
 }

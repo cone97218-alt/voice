@@ -3,6 +3,7 @@ import { computed, reactive, ref } from 'vue';
 import { defaultsOf, getEngine, listEngines } from '@/engines';
 import { cleanKey, keyTail, parseKeys } from '@/core/keys';
 import { updateConnection } from '@/core/settings';
+import { httpReason, request } from '@/core/http';
 import { toast } from '@/state/app';
 import { useSettings } from '@/state/useSettings';
 import Field from './Field.vue';
@@ -73,9 +74,10 @@ const shell = computed(() => !def.value || pick.value?.soon === true);
 const drafts = reactive<Record<string, string>>({});
 const balances = reactive<Record<string, string>>({});
 const busy = reactive<Record<string, string>>({});
-/** 参数分段：'' = 用第一组 */
-const segment = ref('');
-/** 折叠区（密钥 / 中转）：默认全收起，配一次管很久的东西不占地方 */
+/** 测通结果 / 请求预览开关 */
+const probes = reactive<Record<string, string>>({});
+const previews = reactive<Record<string, boolean>>({});
+/** 折叠区（密钥 / 中转 / 参数分组）：默认全收起，配一次管很久的东西不占地方 */
 const open = reactive<Record<string, boolean>>({});
 
 function isOpen(key: string): boolean {
@@ -86,12 +88,17 @@ function toggle(key: string): void {
   open[key] = !isOpen(key);
 }
 
+/** 参数分组：第一条默认展开，其余收起；点过的以用户为准 */
+function groupOpen(id: string, index: number): boolean {
+  const picked = open[`g:${id}`];
+  return typeof picked === 'boolean' ? picked : index === 0;
+}
+
+function toggleGroup(id: string, index: number): void {
+  open[`g:${id}`] = !groupOpen(id, index);
+}
+
 const groups = computed(() => def.value?.groups || []);
-const activeGroup = computed(() => {
-  const list = groups.value;
-  if (!list.length) return null;
-  return list.find((group) => group.id === segment.value) || list[0];
-});
 
 function connOf(id: string): Record<string, any> {
   return settings.value.connections[id] || {};
@@ -150,6 +157,60 @@ async function checkBalance(id: string): Promise<void> {
     balances[id] = result.text;
   } catch (error) {
     balances[id] = error instanceof Error ? error.message : String(error);
+  } finally {
+    busy[id] = '';
+  }
+}
+
+/** 密钥打码：预览里不能把真 key 露出来 */
+function maskIn(text: string, conn: Record<string, any>): string {
+  let out = text;
+  for (const key of (conn.keys || []) as string[]) {
+    if (key) out = out.split(key).join(`••••${keyTail(cleanKey(key))}`);
+  }
+  return out;
+}
+
+/** 这一家现在会发出去的请求（预览用；密钥已打码） */
+function previewOf(id: string): string {
+  const target = getEngine(id);
+  if (!target) return '';
+  try {
+    const conn = connOf(id);
+    const key = conn.keys?.[Number(conn.current) || 0] || null;
+    const built = target.build(conn, { text: '（这里是要念的台词）', voice: '（音色 ID）', model: conn.model || target.defaultModel }, key);
+    const shown = {
+      url: built.url,
+      method: built.method,
+      headers: built.headers,
+      body: built.body ? maskIn(String(built.body), conn) : undefined,
+      format: built.format,
+    };
+    return maskIn(JSON.stringify(shown, null, 2), conn);
+  } catch (error) {
+    return `拼不出请求：${error instanceof Error ? error.message : String(error)}`;
+  }
+}
+
+/**
+ * 测通：发一个最小请求探一下通不通。
+ * 判读照 WORK.md §6.8：**有回应就算通**（400/422 说明地址和鉴权链路是活的），
+ * 只有网络层失败（跨域 / DNS / 超时）才算不通。不扣费（400 不会被计费）。
+ */
+async function probe(id: string): Promise<void> {
+  const target = getEngine(id);
+  if (!target) return;
+  busy[id] = 'probe';
+  try {
+    const conn = connOf(id);
+    const key = conn.keys?.[Number(conn.current) || 0] || null;
+    const built = target.build(conn, { text: '测试', voice: 'probe', model: conn.model || target.defaultModel }, key);
+    const response = await request(built.url, { method: built.method, headers: built.headers, body: built.body });
+    probes[id] = response.ok
+      ? '通了：服务器直接返回了音频'
+      : `通了：服务器回了 ${response.status}（${httpReason(response.status)}）—— 说明地址和鉴权链路是活的`;
+  } catch (error) {
+    probes[id] = `不通：${error instanceof Error ? error.message : String(error)}（多半是地址不对 / 跨域被拦 / 没有网络）`;
   } finally {
     busy[id] = '';
   }
@@ -228,9 +289,21 @@ const relayApiOptions: PickOption[] = [
           <Icon name="wallet" :size="13" />
           {{ busy[pickId] === 'balance' ? '查询中' : '查余额' }}
         </button>
+        <button class="vv-btn is-tiny is-icon is-ghost" title="测通：发一个最小请求看链路通不通" :disabled="busy[pickId] === 'probe'" @click="probe(pickId)">
+          <Icon :name="busy[pickId] === 'probe' ? 'clock' : 'alert'" :size="13" />
+        </button>
+        <button
+          class="vv-btn is-tiny is-icon is-ghost"
+          :title="previews[pickId] ? '收起请求预览' : '请求预览：看会发出去什么'"
+          @click="previews[pickId] = !previews[pickId]"
+        >
+          <Icon name="copy" :size="13" />
+        </button>
       </div>
 
       <p v-if="balances[pickId]" class="vv-hint">{{ balances[pickId] }}</p>
+      <p v-if="probes[pickId]" class="vv-hint">{{ probes[pickId] }}</p>
+      <pre v-if="previews[pickId]" class="vv-json">{{ previewOf(pickId) }}</pre>
 
       <div class="vv-set-row">
         <div class="vv-set-text"><span>模型</span></div>
@@ -323,37 +396,31 @@ const relayApiOptions: PickOption[] = [
       </template>
     </div>
 
-    <!-- 参数：分段切换，不是一页上的折叠条 -->
+    <!-- 参数：三个分组，一个框里的三条折叠条（用户 2026-12-12 改） -->
     <div class="vv-card">
-      <div v-if="groups.length > 1" class="vv-seg" role="tablist">
+      <template v-for="(group, index) in groups" :key="group.id">
         <button
-          v-for="group in groups"
-          :key="group.id"
+          class="vv-group-head"
           type="button"
-          role="tab"
-          class="vv-seg-item"
-          :class="{ 'is-on': activeGroup?.id === group.id }"
-          :aria-selected="activeGroup?.id === group.id"
-          @click="segment = group.id"
+          :aria-expanded="groupOpen(group.id, index)"
+          @click="toggleGroup(group.id, index)"
         >
-          {{ group.title }}
+          <Icon name="chevronDown" :size="13" class="vv-chevron" :class="{ 'is-closed': !groupOpen(group.id, index) }" />
+          <span>{{ group.title }}</span>
+          <i />
+          <span class="vv-hint">{{ group.fields.length }} 项</span>
         </button>
-      </div>
-      <div v-else-if="groups.length === 1" class="vv-section" style="margin: 0 0 4px">
-        <span>{{ groups[0].title }}</span>
-        <i />
-      </div>
-
-      <div v-if="activeGroup" class="vv-set-group">
-        <Field
-          v-for="field in activeGroup.fields"
-          :key="field.key"
-          :field="field"
-          :model-value="field.key in connOf(pickId) ? connOf(pickId)[field.key] : connOf(pickId).params?.[field.key]"
-          @update="(value) => patch(pickId, field.key, value)"
-        />
-      </div>
-      <p v-else class="vv-hint">这家引擎没有可调的参数。</p>
+        <div v-if="groupOpen(group.id, index)" class="vv-set-group">
+          <Field
+            v-for="field in group.fields"
+            :key="field.key"
+            :field="field"
+            :model-value="field.key in connOf(pickId) ? connOf(pickId)[field.key] : connOf(pickId).params?.[field.key]"
+            @update="(value) => patch(pickId, field.key, value)"
+          />
+        </div>
+      </template>
+      <p v-if="!groups.length" class="vv-hint">这家引擎没有可调的参数。</p>
     </div>
 
     <p class="vv-hint" style="text-align: center; padding: 6px 0 0">

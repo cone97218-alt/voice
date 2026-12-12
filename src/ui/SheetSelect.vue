@@ -8,15 +8,11 @@ import Icon from './Icon.vue';
 /**
  * 自绘下拉（WORK.md §6.3）：**不用原生 `<select>`**。
  *
- * 原生 select 在手机上是系统样式，和面板完全断裂，所以这里自己做：
- * 行内一个触发按钮（左说明由外面的 `.vv-set-row` 负责），点开从**底部弹出选择卡**，
- * 一条一行，当前项打勾。点卡片外面 / Esc 关闭。
- *
- * 版式约束：卡片的 `position: fixed` 是相对 `.vv-panel` 的（面板有 backdrop-filter，
- * 是 fixed 的包含块），所以它天然盖住整个面板、也不会超出面板——桌面端就是"面板内的底部弹层"。
- *
- * Esc 的顺序：App.vue 的 Esc 负责关「弹层 → 切换卡 → 面板」，这里靠 `app.picker` 计数
- * 让 App 先让路，本组件再自己关（见 App.vue 的 onKey）。
+ * v0.2.12 改过一次定位方式：之前用 `position: fixed` 弹"底部选择卡"，
+ * 结果在选择卡嵌进设置弹层时，fixed 的包含块是弹层那一层整屏遮罩，
+ * 卡片会被算到屏幕底部甚至跑到面板外面（用户截图：选择卡飘在界面最上方）。
+ * 现在改成**就地展开**：点开后在触发按钮正下方展开一列，撑开所在的行，
+ * 永远跟着自己的容器走，在设置弹层、角色弹窗、引擎页里都不会错位。
  */
 
 const props = withDefaults(
@@ -79,47 +75,40 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <button
-    type="button"
-    class="vv-pick"
-    :class="{ 'is-compact': compact, 'is-open': open, 'is-disabled': disabled }"
-    :disabled="disabled"
-    :aria-expanded="open"
-    :aria-label="title || placeholder"
-    @click="toggle"
-  >
-    <span class="vv-pick-label">{{ label }}</span>
-    <Icon name="chevronDown" :size="13" class="vv-pick-arrow" :class="{ 'is-open': open }" />
-  </button>
+  <div class="vv-pick-field" :class="{ 'is-open': open }">
+    <button
+      type="button"
+      class="vv-pick"
+      :class="{ 'is-compact': compact, 'is-open': open, 'is-disabled': disabled }"
+      :disabled="disabled"
+      :aria-expanded="open"
+      :aria-label="title || placeholder"
+      @click="toggle"
+    >
+      <span class="vv-pick-label">{{ label }}</span>
+      <Icon name="chevronDown" :size="13" class="vv-pick-arrow" :class="{ 'is-open': open }" />
+    </button>
 
-  <Transition name="vv-fade">
-    <div v-if="open" class="vv-pick-wrap" role="dialog" @click.self="close">
-      <div class="vv-pick-card">
-        <div class="vv-pick-head">
-          <span>{{ title || '请选择' }}</span>
-          <button class="vv-round" type="button" aria-label="关闭" @click="close">
-            <Icon name="close" :size="14" />
-          </button>
-        </div>
-        <div class="vv-pick-list">
-          <button
-            v-for="option in options"
-            :key="option.value"
-            type="button"
-            class="vv-pick-item"
-            :class="{ 'is-on': String(option.value) === String(modelValue), 'is-off': option.disabled }"
-            :disabled="option.disabled"
-            @click="pick(option)"
-          >
-            <span class="vv-pick-text">
-              <strong>{{ option.label }}</strong>
-              <small v-if="option.hint">{{ option.hint }}</small>
-            </span>
-            <span v-if="option.badge" class="vv-badge">{{ option.badge }}</span>
-            <Icon v-if="String(option.value) === String(modelValue)" name="check" :size="14" />
-          </button>
-        </div>
-      </div>
+    <!-- 就地展开：跟着自己的行走，不玩 fixed -->
+    <div v-if="open" class="vv-pick-menu" role="listbox">
+      <button
+        v-for="option in options"
+        :key="option.value"
+        type="button"
+        role="option"
+        class="vv-pick-item"
+        :class="{ 'is-on': String(option.value) === String(modelValue), 'is-off': option.disabled }"
+        :aria-selected="String(option.value) === String(modelValue)"
+        :disabled="option.disabled"
+        @click="pick(option)"
+      >
+        <span class="vv-pick-text">
+          <strong>{{ option.label }}</strong>
+          <small v-if="option.hint">{{ option.hint }}</small>
+        </span>
+        <span v-if="option.badge" class="vv-badge">{{ option.badge }}</span>
+        <Icon v-if="String(option.value) === String(modelValue)" name="check" :size="13" />
+      </button>
     </div>
-  </Transition>
+  </div>
 </template>

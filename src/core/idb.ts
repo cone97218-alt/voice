@@ -4,15 +4,18 @@
  * 为什么不用库：这个脚本要能被第三方直接 import，多一个依赖就多一个版本冲突的风险；
  * 而且这里只需要 60 行。
  *
- * 两个表：
- * - `audio`  音频缓存 { key, blob, meta, at, size }
+ * 三个表（v0.2.12 起 DB_VERSION = 2，加了 `voices`）：
+ * - `audio`  音频缓存 { key, blob, meta, at, size, favorite? }
  * - `ledger` 账本    { id, day, engine, lines, chars, at }
+ * - `voices` 音色库  { id, engine, voice, name, note, tags, lang, exclusiveTo, at }
  */
 
 const DB_NAME = 'st-voice';
-const DB_VERSION = 1;
+const DB_VERSION = 3;
 export const STORE_AUDIO = 'audio';
 export const STORE_LEDGER = 'ledger';
+export const STORE_VOICES = 'voices';
+export const STORE_SOUNDS = 'sounds';
 
 let opening: Promise<IDBDatabase> | null = null;
 
@@ -35,6 +38,16 @@ function open(): Promise<IDBDatabase> {
       if (!db.objectStoreNames.contains(STORE_LEDGER)) {
         const store = db.createObjectStore(STORE_LEDGER, { keyPath: 'id' });
         store.createIndex('day', 'day');
+      }
+      // v2：音色库（收藏的音色，含标签 / 语种 / 独占绑定）
+      if (!db.objectStoreNames.contains(STORE_VOICES)) {
+        const store = db.createObjectStore(STORE_VOICES, { keyPath: 'id' });
+        store.createIndex('at', 'at');
+      }
+      // v3：音效库（导入的音频文件，同名多版本）
+      if (!db.objectStoreNames.contains(STORE_SOUNDS)) {
+        const store = db.createObjectStore(STORE_SOUNDS, { keyPath: 'id' });
+        store.createIndex('name', 'name');
       }
     };
     request.onsuccess = () => resolve(request.result);

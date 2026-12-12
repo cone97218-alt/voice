@@ -1,6 +1,6 @@
 {
   "name": "st-voice",
-  "version": "0.2.11",
+  "version": "0.2.13",
   "private": true,
   "type": "module",
   "description": "voice — 独立的语音端（酒馆助手脚本：TTS 引擎 / 音色 / 缓存 / 账本）",

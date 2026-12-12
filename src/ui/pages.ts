@@ -18,8 +18,8 @@ export interface PageDef {
 
 export const PAGES: PageDef[] = [
   { id: 'dub', label: '配音', icon: 'users', hint: '要配的人' },
-  { id: 'voices', label: '音色', icon: 'mic', hint: '人的声音从哪来', soon: true },
-  { id: 'sfx', label: '音效', icon: 'volume', hint: '场景的声音', soon: true },
+  { id: 'voices', label: '音色', icon: 'mic', hint: '人的声音从哪来' },
+  { id: 'sfx', label: '音效', icon: 'volume', hint: '场景的声音' },
   { id: 'audio', label: '音频', icon: 'disc', hint: '已经生成的东西' },
   { id: 'engines', label: '引擎', icon: 'plug', hint: '渠道与密钥' },
 ];

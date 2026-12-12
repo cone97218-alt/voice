@@ -1,0 +1,138 @@
+import { idbAll, idbDelete, idbGet, idbPut, STORE_VOICES } from './idb';
+
+/**
+ * 音色库（WORK.md §6.7）：**全部数据放 IndexedDB**（用户 2026-12-12 定），
+ * 不塞进 localStorage 的设置里——收藏会越攒越多，还会带标签和备注。
+ *
+ * 一条记录 = 一个收藏的音色：
+ * ```ts
+ * { id, engine, voice, name, note, tags[], lang, exclusiveTo, at }
+ * ```
+ * - `id` = `${engine}:${voice}`（同一个音色在同一家引擎里唯一；不同引擎同 ID 分开存）
+ * - `name` 用户自己取的名字，空就用引擎给的原名
+ * - `tags` 自由标签（性别 / 年龄 / 风格…），界面上按标签筛
+ * - `lang` 语种代码，音色库**默认按语种分组**
+ * - `exclusiveTo` 独占绑定到某个人（角色名）；绑了之后不进随机库（§6.7.3）
+ */
+
+export interface FavoriteVoice {
+  id: string;
+  engine: string;
+  /** 引擎那边的音色 ID（请求里发这个） */
+  voice: string;
+  /** 引擎给的原始名字 */
+  source?: string;
+  /** 用户自己取的名字 */
+  name: string;
+  note: string;
+  tags: string[];
+  /** 语种代码：zh / en / ja …，空 = 未分类 */
+  lang: string;
+  /** 独占绑定到某个角色名；空 = 谁都能用 */
+  exclusiveTo: string;
+  at: number;
+}
+
+export function favoriteId(engine: string, voice: string): string {
+  return `${engine}:${voice}`;
+}
+
+function normalize(raw: any): FavoriteVoice {
+  return {
+    id: String(raw?.id || favoriteId(String(raw?.engine || ''), String(raw?.voice || ''))),
+    engine: String(raw?.engine || ''),
+    voice: String(raw?.voice || ''),
+    source: String(raw?.source || ''),
+    name: String(raw?.name || ''),
+    note: String(raw?.note || ''),
+    tags: Array.isArray(raw?.tags) ? raw.tags.map((tag: unknown) => String(tag)).filter(Boolean) : [],
+    lang: String(raw?.lang || ''),
+    exclusiveTo: String(raw?.exclusiveTo || ''),
+    at: Number(raw?.at) || Date.now(),
+  };
+}
+
+export async function listFavorites(): Promise<FavoriteVoice[]> {
+  try {
+    const rows = await idbAll<FavoriteVoice>(STORE_VOICES);
+    return rows.map(normalize).sort((a, b) => b.at - a.at);
+  } catch {
+    return [];
+  }
+}
+
+export async function getFavorite(engine: string, voice: string): Promise<FavoriteVoice | undefined> {
+  try {
+    const row = await idbGet<FavoriteVoice>(STORE_VOICES, favoriteId(engine, voice));
+    return row ? normalize(row) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** 收藏一个音色；已经收藏过就原样返回（不覆盖用户改过的名字和标签）。 */
+export async function addFavorite(input: {
+  engine: string;
+  voice: string;
+  source?: string;
+  name?: string;
+  lang?: string;
+}): Promise<FavoriteVoice> {
+  const id = favoriteId(input.engine, input.voice);
+  const existing = await getFavorite(input.engine, input.voice);
+  if (existing) return existing;
+  const row: FavoriteVoice = {
+    id,
+    engine: input.engine,
+    voice: input.voice,
+    source: input.source || '',
+    name: input.name || input.source || input.voice,
+    note: '',
+    tags: [],
+    lang: input.lang || '',
+    exclusiveTo: '',
+    at: Date.now(),
+  };
+  await idbPut(STORE_VOICES, row);
+  return row;
+}
+
+export async function saveFavorite(row: FavoriteVoice): Promise<void> {
+  await idbPut(STORE_VOICES, { ...row, at: row.at || Date.now() });
+}
+
+export async function removeFavorite(id: string): Promise<void> {
+  await idbDelete(STORE_VOICES, id);
+}
+
+/** 标签/备注/语种/独占绑定的局部更新。 */
+export async function patchFavorite(id: string, patch: Partial<FavoriteVoice>): Promise<FavoriteVoice | null> {
+  const rows = await idbAll<FavoriteVoice>(STORE_VOICES);
+  const found = rows.find((row) => row.id === id);
+  if (!found) return null;
+  const next = normalize({ ...found, ...patch, id });
+  await idbPut(STORE_VOICES, next);
+  return next;
+}
+
+/**
+ * 随机挑音色时要用的候选池：**去掉被独占绑定的**（§6.7.3）。
+ * 现在还没有「自动挑音色」，先把规则写在这里，做那个功能时直接用。
+ */
+export function randomPool(rows: FavoriteVoice[]): FavoriteVoice[] {
+  return rows.filter((row) => !row.exclusiveTo);
+}
+
+/** 按语种分组（音色库默认这么显示）：先按语种堆，语种内按收藏时间。 */
+export function groupByLang(rows: FavoriteVoice[]): Array<{ lang: string; rows: FavoriteVoice[] }> {
+  const map = new Map<string, FavoriteVoice[]>();
+  for (const row of rows) {
+    const key = row.lang || '';
+    const list = map.get(key) || [];
+    list.push(row);
+    map.set(key, list);
+  }
+  return [...map.entries()]
+    .map(([lang, list]) => ({ lang, rows: list }))
+    .sort((a, b) => (a.lang === '' ? 1 : b.lang === '' ? -1 : a.lang.localeCompare(b.lang)));
+}

@@ -26,6 +26,8 @@ export interface CacheRow {
   meta: CacheMeta;
   at: number;
   size: number;
+  /** 收藏标记（收藏的声音不会被"按最旧淘汰"优先删掉，界面上也能单独筛） */
+  favorite?: boolean;
 }
 
 export interface CacheStats {
@@ -111,6 +113,13 @@ export async function cacheList(): Promise<Array<Omit<CacheRow, 'blob'>>> {
   return rows
     .map(({ blob: _blob, ...rest }) => rest)
     .sort((a, b) => (b.at || 0) - (a.at || 0));
+}
+
+/** 收藏 / 取消收藏一条缓存（只动标记，不动音频）。 */
+export async function cacheSetFavorite(key: string, favorite: boolean): Promise<void> {
+  const row = await idbGet<CacheRow>(STORE_AUDIO, key);
+  if (!row) return;
+  await idbPut(STORE_AUDIO, { ...row, favorite });
 }
 
 export async function cacheRemove(key: string): Promise<void> {
