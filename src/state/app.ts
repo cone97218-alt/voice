@@ -56,6 +56,11 @@ export const app = reactive({
   settings: null as Settings | null,
   /** 正在试听的 key / 正在播的缓存 key */
   playing: '',
+  /**
+   * 让「音色」页打开某一条的编辑器（收藏完立刻去补标签用）。
+   * 跨页面的小信号：写完把面板切到音色页，Voices.vue 读到就展开那一行，然后清空。
+   */
+  voiceEdit: '',
 });
 
 /* ── 记住当前页面：下次打开还在上次那一页（WORK.md §6.4） ── */

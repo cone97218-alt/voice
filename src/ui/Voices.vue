@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue';
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
 import { getEngine, listEngines } from '@/engines';
 import { audition } from '@/core/tts';
 import { testLineFor } from '@/core/settings';
@@ -15,21 +15,23 @@ import {
   type FavoriteVoice,
 } from '@/core/voices';
 import { app, playBlob, stopAudio, toast } from '@/state/app';
+import { hostDocument } from '@/core/env';
 import { downloadBlob } from '@/core/zip';
 import { useSettings } from '@/state/useSettings';
-import FavoriteEditor from './FavoriteEditor.vue';
 import Icon from './Icon.vue';
 import SheetSelect from './SheetSelect.vue';
 
 /**
  * 音色页（WORK.md §6.7）：两个分段——**全部音色** / **音色库**。
  *
- * - 全部音色：选引擎 + 搜索，列出这家引擎的音色；每一行能试听、能收藏。
- * - 音色库：**默认不分组**（用户 2026-12-12 定）；只有当你选了某个筛选（引擎 / 语种 / 标签 / 分组），
- *   列表顶上才出现那一条表头（比如选了 zh 就显示 `ZH`），不选就老老实实一列排下来。
- *   筛选全是**下拉**，不用打字；收藏那一刻直接弹编辑卡，一次把名字/分组/语种/标签填完。
+ * 版式是"列表 + 就地展开"，**不用弹窗**（用户 2026-12-12 定）：
+ * 弹窗在手机上又要算宽高、又要盖一层遮罩，还容易和角色弹窗抢样式；
+ * 就地展开没有这些问题——点哪行就在哪行下面长出一块表单，收起来就没了。
  *
- * 数据全在 IndexedDB（`core/voices.ts` 的 `voices` 表），不进 localStorage。
+ * - 全部音色：选引擎 + 搜索，每行能试听、能收藏；**收藏后自动跳到音色库并展开这一行**。
+ * - 音色库：默认**不分组**（选了筛选才在顶上出现表头：`ZH` / 分组名 / `# 标签`）；
+ *   筛选是四个并排下拉（引擎 / 语种 / 标签 / 分组），不用打字。
+ * - 编辑表单所有字段都"标题在上、控件在下、占满整行"，不会再出现左右错位。
  */
 
 const settings = useSettings();
@@ -48,14 +50,18 @@ const engineFilter = ref('');
 const langFilter = ref('');
 const tagFilter = ref('');
 const groupFilter = ref('');
-/** 分页：一次 60 条（§6.14） */
 const limit = ref(60);
-/** 正在编辑的那条（弹窗）；`fresh = true` 就是刚收藏进来的 */
-const editing = ref<{ row: FavoriteVoice; fresh: boolean } | null>(null);
+
+/** 正在展开编辑的那一条；`freshId` = 刚收藏进来的（多一行提示） */
+const editing = ref('');
+const freshId = ref('');
+const confirmDelete = ref('');
+/** 新建分组 / 新建标签的临时输入 */
+const groupDraftFor = ref('');
+const groupDraft = ref('');
+const tagDraft = reactive<Record<string, string>>({});
 
 const shown = computed(() => filteredFavorites.value.slice(0, limit.value));
-
-/* ── 下拉选项（都来自库里真实存在的值，不让人打字） ─────────────────── */
 
 const engineName = (id: string): string => getEngine(id)?.name || id;
 
@@ -63,30 +69,27 @@ const engineOptions = computed(() => [
   { value: '', label: '引擎' },
   ...voiceEngines(favorites.value).map((id) => ({ value: id, label: engineName(id) })),
 ]);
-
 const langOptions = computed(() => [
   { value: '', label: '语种' },
   ...voiceLangs(favorites.value).map((lang) => ({ value: lang, label: lang.toUpperCase() })),
 ]);
-
 const tagOptions = computed(() => [
   { value: '', label: '标签' },
   ...voiceTags(favorites.value).map((tag) => ({ value: tag, label: tag })),
 ]);
-
 const groupOptions = computed(() => [
   { value: '', label: '分组' },
   ...voiceGroups(favorites.value).map((group) => ({ value: group, label: group })),
 ]);
 
-const allGroups = computed(() => voiceGroups(favorites.value));
-const allTags = computed(() => voiceTags(favorites.value));
-const allLangs = computed(() => {
-  const used = voiceLangs(favorites.value);
+/** 编辑表单里用的选项（不带"全部"那一项） */
+const editGroupOptions = computed(() => [{ value: '', label: '不分组' }, ...voiceGroups(favorites.value).map((group) => ({ value: group, label: group }))]);
+const editLangOptions = computed(() => {
   const common = ['zh', 'en', 'ja', 'ko', 'yue'];
-  return [...new Set([...used, ...common])];
+  return [{ value: '', label: '不指定' }, ...[...new Set([...voiceLangs(favorites.value), ...common])].map((lang) => ({ value: lang, label: lang }))];
 });
-
+const editTagOptions = computed(() => [{ value: '', label: '从已有标签里加' }, ...voiceTags(favorites.value).map((tag) => ({ value: tag, label: tag }))]);
+const editTagOptionsFor = (row: FavoriteVoice) => editTagOptions.value.filter((option) => !option.value || !row.tags.includes(option.value));
 const roleOptions = computed(() => [
   { value: '', label: '谁都能用（进随机库）' },
   ...settings.value.roles.map((role) => ({ value: role.name, label: `${role.name} 专用` })),
@@ -106,7 +109,6 @@ const filteredFavorites = computed(() => {
   });
 });
 
-/** 只有选了筛选才显示表头（默认不分组） */
 const headerText = computed(() => {
   if (langFilter.value) return langFilter.value.toUpperCase();
   if (groupFilter.value) return groupFilter.value;
@@ -167,7 +169,7 @@ async function auditionOne(target: { engine: string; voice: string; lang?: strin
   }
 }
 
-/** 收藏：写进库，然后**立刻弹出编辑卡**（名字/分组/语种/标签一次填完） */
+/** 收藏：写进库 → 跳到音色库 → 立刻展开这一行的编辑表单 */
 async function favorite(item: { id: string; name: string; info?: string }): Promise<void> {
   const [engine, ...rest] = item.id.includes(':') ? item.id.split(':') : [engineId.value, item.id];
   const voice = rest.join(':') || item.id;
@@ -181,8 +183,11 @@ async function favorite(item: { id: string; name: string; info?: string }): Prom
       lang: settings.value.general.defaultLanguage,
     });
     await reload();
+    tab.value = 'library';
+    clearFilters();
+    openEditor(row.id, !existed);
     if (existed) toast('info', '这个音色已经在库里了，直接改就行');
-    editing.value = { row, fresh: !existed };
+    else toast('success', '已收藏，下面把名字和标签补一下');
   } catch (error) {
     toast('error', error instanceof Error ? error.message : String(error));
   }
@@ -192,10 +197,71 @@ function isFavorite(voice: string): boolean {
   return favorites.value.some((row) => row.engine === engineId.value && row.voice === voice);
 }
 
+function openEditor(id: string, fresh = false): void {
+  editing.value = id;
+  freshId.value = fresh ? id : '';
+  confirmDelete.value = '';
+  groupDraftFor.value = '';
+  void nextTick(() => {
+    // 面板挂在宿主页面上，所以要查宿主的 document（iframe 的 document 是空的）
+    const element = hostDocument.querySelector(`[data-fav-id="${id}"]`);
+    element?.scrollIntoView({ block: 'nearest' });
+  });
+}
+
+async function saveRow(row: FavoriteVoice, patch: Partial<FavoriteVoice>): Promise<void> {
+  Object.assign(row, patch);
+  try {
+    await saveFavorite(row);
+  } catch (error) {
+    toast('error', error instanceof Error ? error.message : String(error));
+  }
+}
+
+function addTag(row: FavoriteVoice, tag: string): void {
+  const value = tag.trim();
+  if (!value || row.tags.includes(value)) return;
+  void saveRow(row, { tags: [...row.tags, value] });
+}
+
+function dropTag(row: FavoriteVoice, tag: string): void {
+  void saveRow(row, { tags: row.tags.filter((item) => item !== tag) });
+}
+
+function commitGroup(row: FavoriteVoice): void {
+  const value = groupDraft.value.trim();
+  groupDraft.value = '';
+  groupDraftFor.value = '';
+  if (value) void saveRow(row, { group: value });
+}
+
+function commitTag(row: FavoriteVoice): void {
+  const value = (tagDraft[row.id] || '').trim();
+  tagDraft[row.id] = '';
+  if (!value) return;
+  const tags = [...row.tags];
+  for (const piece of value.split(/[、，,;；\s]+/).map((item) => item.trim()).filter(Boolean)) {
+    if (!tags.includes(piece)) tags.push(piece);
+  }
+  void saveRow(row, { tags });
+}
+
+function attachRefAudio(row: FavoriteVoice, event: Event): void {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = '';
+  if (!file) return;
+  if (file.size > 10 * 1024 * 1024) {
+    toast('warning', '参考音频不要超过 10MB');
+    return;
+  }
+  void saveRow(row, { refAudio: file, refAudioName: file.name });
+}
+
 async function drop(id: string): Promise<void> {
   try {
     await removeFavorite(id);
-    editing.value = null;
+    if (editing.value === id) editing.value = '';
     await reload();
     toast('info', '已从音色库删除');
   } catch (error) {
@@ -203,16 +269,12 @@ async function drop(id: string): Promise<void> {
   }
 }
 
-async function afterEdit(): Promise<void> {
-  await reload();
-}
-
 /** 音色库导出 / 导入（只导文字信息） */
 function exportLibrary(): void {
-  const rows = favorites.value.map(({ refAudio, ...rest }) => rest);
-  const text = JSON.stringify({ kind: 'voice-library', version: 2, rows }, null, 2);
+  const rowsOut = favorites.value.map(({ refAudio, ...rest }) => rest);
+  const text = JSON.stringify({ kind: 'voice-library', version: 2, rows: rowsOut }, null, 2);
   downloadBlob(new Blob([text], { type: 'application/json' }), 'voice-library.json');
-  toast('success', `已导出 ${rows.length} 条`);
+  toast('success', `已导出 ${rowsOut.length} 条`);
 }
 
 async function importLibrary(event: Event): Promise<void> {
@@ -221,9 +283,9 @@ async function importLibrary(event: Event): Promise<void> {
   if (!file) return;
   try {
     const parsed = JSON.parse(await file.text());
-    const rows: any[] = Array.isArray(parsed?.rows) ? parsed.rows : [];
-    if (!rows.length) throw new Error('这个文件里没有音色');
-    for (const raw of rows) {
+    const list: any[] = Array.isArray(parsed?.rows) ? parsed.rows : [];
+    if (!list.length) throw new Error('这个文件里没有音色');
+    for (const raw of list) {
       if (!raw?.engine || !raw?.voice) continue;
       await saveFavorite({
         id: `${raw.engine}:${raw.voice}`,
@@ -240,14 +302,10 @@ async function importLibrary(event: Event): Promise<void> {
       });
     }
     await reload();
-    toast('success', `导入 ${rows.length} 条`);
+    toast('success', `导入 ${list.length} 条`);
   } catch (error) {
     toast('error', error instanceof Error ? error.message : String(error));
   }
-}
-
-function openEditor(row: FavoriteVoice): void {
-  editing.value = { row: { ...row, tags: [...row.tags] }, fresh: false };
 }
 
 function clearFilters(): void {
@@ -259,13 +317,26 @@ function clearFilters(): void {
   limit.value = 60;
 }
 
+/** 别的页面（角色弹窗里顺手收藏）把 id 放在 app.voiceEdit 上，这里读一次就展开 */
+watch(
+  () => app.voiceEdit,
+  async (id) => {
+    if (!id) return;
+    app.voiceEdit = '';
+    await reload();
+    tab.value = 'library';
+    clearFilters();
+    openEditor(id, true);
+  },
+  { immediate: true },
+);
+
 onMounted(() => {
   void reload();
 });
 </script>
 
 <template>
-  <!-- 顶部：两个分段 -->
   <div class="vv-card is-bar">
     <div class="vv-bar">
       <span class="vv-bar-title">音色</span>
@@ -316,7 +387,7 @@ onMounted(() => {
         <button
           class="vv-btn is-icon"
           :class="{ 'is-ghost': isFavorite(item.id) }"
-          :title="isFavorite(item.id) ? '已收藏（点一下打开编辑）' : '收藏并立即编辑'"
+          :title="isFavorite(item.id) ? '已收藏（打开编辑）' : '收藏并编辑'"
           @click.stop="favorite(item)"
         >
           <Icon :name="isFavorite(item.id) ? 'check' : 'plus'" :size="14" />
@@ -331,8 +402,8 @@ onMounted(() => {
       <div class="vv-chips">
         <input v-model="favQuery" class="vv-input" placeholder="搜索名字、备注、标签" />
       </div>
-      <!-- 四个筛选下拉：同一横行（引擎 / 语种 / 标签 / 分组） -->
-      <div class="vv-chips is-nowrap" style="padding-top: 8px">
+      <!-- 四个筛选下拉：同一横行 -->
+      <div class="vv-chips is-nowrap vv-filter-row" style="padding-top: 8px">
         <SheetSelect compact title="按引擎筛选" :model-value="engineFilter" :options="engineOptions" @update="((engineFilter = $event), (limit = 60))" />
         <SheetSelect compact title="按语种筛选" :model-value="langFilter" :options="langOptions" @update="((langFilter = $event), (limit = 60))" />
         <SheetSelect compact title="按标签筛选" :model-value="tagFilter" :options="tagOptions" @update="((tagFilter = $event), (limit = 60))" />
@@ -354,11 +425,11 @@ onMounted(() => {
         </label>
       </div>
       <p class="vv-hint" style="padding-top: 6px">
-        {{ favorites.length ? `${filteredFavorites.length} / ${favorites.length} 个收藏${filterCount ? '' : ' · 没筛选就不分组'}` : '还没有收藏。到「全部音色」里点 + 收藏一个，收藏时会直接弹出编辑卡。' }}
+        {{ favorites.length ? `${filteredFavorites.length} / ${favorites.length} 个收藏${filterCount ? '' : ' · 没筛选就不分组'}` : '还没有收藏。到「全部音色」里点 + 收藏一个，收藏后会直接跳到这页并把那一行展开。' }}
       </p>
     </div>
 
-    <!-- 只有选了筛选才出现这一条表头（例如选了 zh 就写 ZH） -->
+    <!-- 选了筛选才出现表头 -->
     <div v-if="headerText" class="vv-card">
       <div class="vv-card-head">
         <span class="vv-card-title">{{ headerText }}</span>
@@ -368,26 +439,111 @@ onMounted(() => {
     </div>
 
     <div v-if="filteredFavorites.length" class="vv-card" style="padding: 4px 10px">
-      <div v-for="row in shown" :key="row.id" class="vv-role-row" style="cursor: default">
-        <span class="vv-avatar">{{ initialOf(row.name) }}</span>
-        <span class="vv-role-main">
-          <span class="vv-role-name">
-            {{ row.name }}
-            <em v-if="row.exclusiveTo" class="vv-role-alias">只给 {{ row.exclusiveTo }}</em>
+      <template v-for="row in shown" :key="row.id">
+        <div class="vv-role-row" :data-fav-id="row.id" style="cursor: default">
+          <span class="vv-avatar">{{ initialOf(row.name) }}</span>
+          <span class="vv-role-main">
+            <span class="vv-role-name">
+              {{ row.name }}
+              <em v-if="row.exclusiveTo" class="vv-role-alias">只给 {{ row.exclusiveTo }}</em>
+            </span>
+            <span class="vv-hint vv-ellipsis">
+              <span v-if="row.group" class="vv-scope is-role">{{ row.group }}</span>
+              <span v-if="row.lang" class="vv-scope">{{ row.lang }}</span>
+              {{ row.note || row.voice }}
+            </span>
           </span>
-          <span class="vv-hint vv-ellipsis">
-            <span v-if="row.group" class="vv-scope is-role">{{ row.group }}</span>
-            {{ row.note || row.voice }}
-          </span>
-        </span>
-        <span v-for="tag in row.tags.slice(0, 2)" :key="tag" class="vv-scope">{{ tag }}</span>
-        <button class="vv-btn is-icon is-ghost" :disabled="busy[row.id] === 'play'" title="试听" @click.stop="auditionOne({ engine: row.engine, voice: row.voice, lang: row.lang, id: row.id })">
-          <Icon :name="busy[row.id] === 'play' ? 'clock' : 'play'" :size="14" />
-        </button>
-        <button class="vv-btn is-icon is-ghost" title="编辑名字 / 分组 / 语种 / 标签" @click.stop="openEditor(row)">
-          <Icon name="sliders" :size="14" />
-        </button>
-      </div>
+          <span v-for="tag in row.tags.slice(0, 2)" :key="tag" class="vv-scope">{{ tag }}</span>
+          <button class="vv-btn is-icon is-ghost" :disabled="busy[row.id] === 'play'" title="试听" @click.stop="auditionOne({ engine: row.engine, voice: row.voice, lang: row.lang, id: row.id })">
+            <Icon :name="busy[row.id] === 'play' ? 'clock' : 'play'" :size="14" />
+          </button>
+          <button class="vv-btn is-icon is-ghost" :title="editing === row.id ? '收起' : '编辑'" @click.stop="editing = editing === row.id ? '' : row.id">
+            <Icon name="sliders" :size="14" />
+          </button>
+        </div>
+
+        <!-- 就地展开的编辑表单：标题在上、控件在下、占满整行 -->
+        <div v-if="editing === row.id" class="vv-fav-form">
+          <p v-if="freshId === row.id" class="vv-hint">刚收藏进来：起个名字，顺手分个组、打上标签、选个语种，以后找起来就快了。</p>
+
+          <div class="vv-fav-field">
+            <label>名字</label>
+            <input class="vv-input" :value="row.name" placeholder="你认得出来的叫法" @change="saveRow(row, { name: ($event.target as HTMLInputElement).value })" />
+          </div>
+
+          <div class="vv-fav-field">
+            <label>备注</label>
+            <input class="vv-input" :value="row.note" placeholder="这个声音什么感觉" @change="saveRow(row, { note: ($event.target as HTMLInputElement).value })" />
+          </div>
+
+          <div class="vv-fav-grid">
+            <div class="vv-fav-field">
+              <label>分组</label>
+              <div class="vv-fav-inline">
+                <SheetSelect compact title="分组" :model-value="row.group || ''" :options="editGroupOptions" @update="saveRow(row, { group: $event })" />
+                <button class="vv-btn is-icon is-ghost" title="新建分组" @click="groupDraftFor = groupDraftFor === row.id ? '' : row.id">
+                  <Icon name="plus" :size="12" />
+                </button>
+              </div>
+            </div>
+
+            <div class="vv-fav-field">
+              <label>语种</label>
+              <SheetSelect compact title="语种" :model-value="row.lang || ''" :options="editLangOptions" @update="saveRow(row, { lang: $event })" />
+            </div>
+          </div>
+
+          <div v-if="groupDraftFor === row.id" class="vv-fav-inline">
+            <input v-model="groupDraft" class="vv-input" placeholder="新分组名，例如 主角 / 旁白" @keydown.enter="commitGroup(row)" />
+            <button class="vv-btn is-tiny is-primary" @click="commitGroup(row)">加</button>
+          </div>
+
+          <div class="vv-fav-field">
+            <label>标签</label>
+            <div v-if="row.tags.length" class="vv-chips">
+              <span v-for="tag in row.tags" :key="tag" class="vv-chip">
+                {{ tag }}
+                <span class="vv-chip-x" title="去掉这个标签" @click="dropTag(row, tag)"><Icon name="close" :size="10" /></span>
+              </span>
+            </div>
+            <div class="vv-chips">
+              <SheetSelect compact title="加已有标签" :model-value="''" :options="editTagOptionsFor(row)" @update="addTag(row, $event)" />
+              <input v-model="tagDraft[row.id]" class="vv-input" placeholder="新标签，回车加上" @keydown.enter="commitTag(row)" />
+              <button class="vv-btn is-tiny" @click="commitTag(row)">加</button>
+            </div>
+          </div>
+
+          <div class="vv-fav-field">
+            <label>独占绑定</label>
+            <SheetSelect compact title="独占绑定" :model-value="row.exclusiveTo" :options="roleOptions" @update="saveRow(row, { exclusiveTo: $event })" />
+          </div>
+
+          <div class="vv-fav-field">
+            <label>参考音频</label>
+            <div class="vv-chips">
+              <span v-if="row.refAudioName" class="vv-hint vv-ellipsis" style="max-width: 140px">{{ row.refAudioName }}</span>
+              <label class="vv-btn is-tiny">
+                <Icon name="upload" :size="12" />
+                {{ row.refAudio ? '换一个' : '上传' }}
+                <input type="file" accept="audio/*" style="display: none" @change="attachRefAudio(row, $event)" />
+              </label>
+              <button v-if="row.refAudio" class="vv-btn is-tiny is-ghost" title="去掉参考音频" @click="saveRow(row, { refAudio: undefined, refAudioName: undefined })">
+                <Icon name="close" :size="12" />
+              </button>
+            </div>
+          </div>
+
+          <p class="vv-hint vv-mono" style="word-break: break-all">{{ row.engine }} · {{ row.voice }}</p>
+
+          <div class="vv-chips is-right">
+            <button class="vv-btn is-tiny is-ghost" @click="editing = ''">收起</button>
+            <button class="vv-btn is-tiny is-ghost is-danger" @click="confirmDelete === row.id ? drop(row.id) : (confirmDelete = row.id)">
+              <Icon name="trash" :size="12" />
+              {{ confirmDelete === row.id ? '再点一次：删掉' : '删除' }}
+            </button>
+          </div>
+        </div>
+      </template>
     </div>
 
     <div v-else-if="favorites.length" class="vv-empty">
@@ -402,21 +558,6 @@ onMounted(() => {
       <button class="vv-btn is-tiny" @click="limit += 60">显示更多（还有 {{ filteredFavorites.length - shown.length }} 条）</button>
     </div>
   </div>
-
-  <!-- 收藏 / 编辑共用的一张卡 -->
-  <FavoriteEditor
-    v-if="editing"
-    :key="editing.row.id + (editing.fresh ? ':new' : '')"
-    :row="editing.row"
-    :groups="allGroups"
-    :tags="allTags"
-    :langs="allLangs"
-    :role-options="roleOptions"
-    :fresh="editing.fresh"
-    @close="((editing = null), afterEdit())"
-    @saved="afterEdit"
-    @remove="drop"
-  />
 
   <div v-if="app.playing" class="vv-card is-playing">
     <div class="vv-bar">

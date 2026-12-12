@@ -4,10 +4,9 @@ import { getEngine, listEngines } from '@/engines';
 import { audition } from '@/core/tts';
 import { parseAliases, testLineFor, type RoleBinding, type RoleScope } from '@/core/settings';
 import { translateText } from '@/core/translate';
-import { addFavorite, listFavorites, removeFavorite, voiceGroups, voiceLangs, voiceTags, type FavoriteVoice } from '@/core/voices';
-import FavoriteEditor from './FavoriteEditor.vue';
+import { addFavorite, listFavorites, type FavoriteVoice } from '@/core/voices';
 import { pickVoice } from '@/core/autoVoice';
-import { playBlob, toast } from '@/state/app';
+import { app, playBlob, toast } from '@/state/app';
 import { useSettings } from '@/state/useSettings';
 import Icon from './Icon.vue';
 import LangChips from './LangChips.vue';
@@ -48,30 +47,6 @@ const voices = ref<Array<{ id: string; name: string; info?: string }>>([]);
 /** 音色库（IndexedDB 里收藏的音色） */
 const libOpen = ref(false);
 const favs = ref<FavoriteVoice[]>([]);
-/** 刚收藏的音色：收藏那一刻直接把编辑卡弹出来（用户 2026-12-12 定） */
-const favEditing = ref<{ row: FavoriteVoice; fresh: boolean } | null>(null);
-const favGroups = ref<string[]>([]);
-const favTags = ref<string[]>([]);
-const favLangs = ref<string[]>([]);
-
-async function refreshFavMeta(): Promise<void> {
-  const all = await listFavorites();
-  favGroups.value = voiceGroups(all);
-  favTags.value = voiceTags(all);
-  favLangs.value = [...new Set([...voiceLangs(all), 'zh', 'en', 'ja', 'ko', 'yue'])];
-}
-
-async function closeFavEditor(): Promise<void> {
-  favEditing.value = null;
-  if (libOpen.value) await openLibrary();
-}
-
-async function removeFavoriteFromEditor(id: string): Promise<void> {
-  await removeFavorite(id);
-  favEditing.value = null;
-  toast('info', '已从音色库删除');
-  if (libOpen.value) await openLibrary();
-}
 /** 滑块锁定：锁上就拖不动，防误触 */
 const locked = reactive<Record<string, boolean>>({});
 
@@ -170,10 +145,10 @@ async function favoriteCurrent(): Promise<void> {
     return;
   }
   try {
-    const file_ = await addFavorite({ engine: draft.engine, voice, name: draft.name || voice, lang: draft.language });
-    await refreshFavMeta();
-    // 收藏那一刻就把编辑卡弹出来：名字/分组/语种/标签一次填完，不用回头再找
-    favEditing.value = { row: file_, fresh: true };
+    const row = await addFavorite({ engine: draft.engine, voice, name: draft.name || voice, lang: draft.language });
+    // 收藏后不弹窗（弹窗在手机上又挤又难对齐）：把这一条交给音色页，去那边就地展开编辑
+    app.voiceEdit = row.id;
+    toast('success', '已收藏。打开「音色 → 音色库」会自动展开这一条，在那里补名字和标签');
   } catch (error) {
     toast('error', error instanceof Error ? error.message : String(error));
   }
@@ -526,20 +501,5 @@ async function translateLine(): Promise<void> {
         </button>
       </footer>
     </section>
-
-    <!-- 刚收藏的那个音色：直接弹编辑卡（叠在角色弹窗之上） -->
-    <FavoriteEditor
-      v-if="favEditing"
-      :key="favEditing.row.id"
-      :row="favEditing.row"
-      :groups="favGroups"
-      :tags="favTags"
-      :langs="favLangs"
-      :role-options="[{ value: '', label: '谁都能用（进随机库）' }, ...settings.roles.map((role) => ({ value: role.name, label: role.name + ' 专用' }))]"
-      :fresh="favEditing.fresh"
-      @close="closeFavEditor"
-      @saved="closeFavEditor"
-      @remove="removeFavoriteFromEditor"
-    />
   </div>
 </template>
