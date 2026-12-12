@@ -39,6 +39,8 @@ import type { PageId } from '@/state/app';
 
 const settings = useSettings();
 const root = ref<HTMLElement | null>(null);
+const bodyRef = ref<HTMLElement | null>(null);
+const innerRef = ref<HTMLElement | null>(null);
 
 const VIEWS = {
   dub: Roles,
@@ -114,14 +116,72 @@ const PAGE_ORDER: PageId[] = ['dub', 'voices', 'sfx', 'audio', 'engines', 'promp
 let swipeX = 0;
 let swipeY = 0;
 
+/* ── 下拉抽屉 + 回弹（准则 §6.13 的手势） ──────────────────────────────
+   列表已经在最顶上还敢继续往下拉：内容跟手走一小段（阻尼 0.42），松手时
+   - 拉过 56px：打开切换卡（等于"从上面拽出一个抽屉"），内容弹回原位；
+   - 没拉够：直接弹回（回弹用略微过冲的缓动，手感才像手机原生）。
+   别的情况一律不接管：滚动、下拉选择器、滑块都还是它们自己的手势。 */
+const PULL_MAX = 96;
+const PULL_OPEN = 56;
+let pullActive = false;
+let pullOffset = 0;
+
+function springBack(): void {
+  const inner = innerRef.value;
+  pullActive = false;
+  pullOffset = 0;
+  if (!inner) return;
+  inner.style.transition = 'transform 0.34s cubic-bezier(0.22, 1.12, 0.36, 1)';
+  inner.style.transform = '';
+}
+
 function onTouchStart(event: TouchEvent): void {
   const touch = event.touches[0];
   if (!touch) return;
   swipeX = touch.clientX;
   swipeY = touch.clientY;
+  pullActive = false;
+  pullOffset = 0;
+}
+
+function onTouchMove(event: TouchEvent): void {
+  const el = bodyRef.value;
+  const inner = innerRef.value;
+  const touch = event.touches[0];
+  if (!el || !inner || !touch) return;
+  const dy = touch.clientY - swipeY;
+  const dx = touch.clientX - swipeX;
+  if (!pullActive) {
+    if (el.scrollTop > 0 || dy <= 0) return;
+    if (Math.abs(dy) < 12 || Math.abs(dy) <= Math.abs(dx)) return;
+    const target = event.target as HTMLElement | null;
+    if (target?.closest('input, textarea, select, .vv-range, .vv-pick-field, .vv-pick-menu, .vv-json')) return;
+    pullActive = true;
+  }
+  if (event.cancelable) event.preventDefault();
+  pullOffset = Math.min(PULL_MAX, Math.max(0, dy) * 0.42);
+  inner.style.transition = 'none';
+  inner.style.transform = `translateY(${pullOffset}px)`;
+}
+
+/** 松手：返回 true 表示这次触摸是"下拉"，不要再当成横滑 */
+function endPull(): boolean {
+  if (!pullActive) return false;
+  const opened = pullOffset >= PULL_OPEN;
+  springBack();
+  if (opened) {
+    app.menuOpen = true;
+    try {
+      hostWindow.navigator?.vibrate?.(8);
+    } catch {
+      /* 桌面端没有振动，忽略 */
+    }
+  }
+  return opened;
 }
 
 function onTouchEnd(event: TouchEvent): void {
+  if (endPull()) return;
   const touch = event.changedTouches[0];
   if (!touch) return;
   const dx = touch.clientX - swipeX;
@@ -294,8 +354,17 @@ onBeforeUnmount(() => {
           </div>
         </header>
 
-        <div class="vv-body" @touchstart.passive="onTouchStart" @touchend="onTouchEnd">
-          <component :is="view" v-bind="currentPage.soon ? placeholderProps : {}" />
+        <div
+          ref="bodyRef"
+          class="vv-body"
+          @touchstart.passive="onTouchStart"
+          @touchmove="onTouchMove"
+          @touchend="onTouchEnd"
+          @touchcancel="springBack"
+        >
+          <div ref="innerRef" class="vv-body-inner">
+            <component :is="view" v-bind="currentPage.soon ? placeholderProps : {}" />
+          </div>
         </div>
       </section>
     </Transition>

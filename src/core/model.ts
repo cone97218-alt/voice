@@ -78,12 +78,17 @@ function ensurePreset(rules: string): string | null {
     if (found) {
       const detail = (bridge as any).getTextPreset?.(found.id);
       if (detail?.entries?.length === 1 && detail.entries[0]?.content === rules) return found.id;
+      const entry = { id: 'voice_annotate', name: '配音标注规则', enabled: true, role: 'system', kind: 'text', content: rules, builtin: false };
       if (detail) {
-        detail.entries = [
-          { id: 'voice_annotate', name: '配音标注规则', enabled: true, role: 'system', kind: 'text', content: rules, builtin: false },
-        ];
+        detail.entries = [entry];
         bridge.saveTextPreset(detail, { activate: false });
         return found.id;
+      }
+      // 老版本没有 getTextPreset：拿列表里那条记录直接整份写回，不然音效白名单永远不更新
+      try {
+        bridge.saveTextPreset({ ...found, entries: [entry] }, { activate: false });
+      } catch (error) {
+        console.warn('[voice] 更新配音标注预设失败（音效白名单可能是旧的）', error);
       }
       return found.id;
     }

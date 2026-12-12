@@ -17,6 +17,7 @@ import {
   type SoundStrength,
 } from '@/core/sounds';
 import { app, playBlob, stopAudio, toast } from '@/state/app';
+import { missingSoundNames, generateSfx, guessPrompt, sfxGenReason } from '@/core/sfxGen';
 import Icon from './Icon.vue';
 import SheetSelect from './SheetSelect.vue';
 
@@ -42,6 +43,91 @@ let dotTimer: ReturnType<typeof setTimeout> | null = null;
 const busy = reactive<Record<string, string>>({});
 /** 分页：一次 40 个音效名，点「显示更多」再加（§6.14） */
 const limit = ref(40);
+
+/* ── 缺失音效 / 现场生成（§6.9 G7） ───────────────────────────────────
+   正文里标了、库里没有的名字，可以就地让 ElevenLabs 做一个。
+   只在用户点「生成」时发请求：绝不会自动烧钱。 */
+const missing = ref<string[]>([]);
+const genOpen = ref(false);
+const genName = ref('');
+const genPrompt = ref('');
+const genSeconds = ref(4);
+const genInfluence = ref(0.5);
+const genBusy = ref('');
+const genReason = ref('');
+
+async function refreshMissing(): Promise<void> {
+  genReason.value = sfxGenReason();
+  try {
+    missing.value = missingSoundNames(rows.value.map((row) => row.name));
+  } catch {
+    missing.value = [];
+  }
+}
+
+/** 「生成」一个：名字 → 预填描述 → 生成 → 入库 */
+async function makeOne(name: string, prompt: string): Promise<boolean> {
+  const wanted = name.trim();
+  if (!wanted) return false;
+  genBusy.value = wanted;
+  try {
+    const result = await generateSfx({
+      prompt: prompt || guessPrompt(wanted),
+      seconds: genSeconds.value,
+      influence: genInfluence.value,
+    });
+    await saveSound({
+      id: newSoundId(),
+      name: wanted,
+      group: '',
+      kind: 'sfx',
+      layer: 'bed',
+      strength: 'light',
+      mime: result.mime,
+      size: result.blob.size,
+      at: Date.now(),
+      blob: result.blob,
+    });
+    return true;
+  } catch (error) {
+    toast('error', error instanceof Error ? error.message : String(error));
+    return false;
+  } finally {
+    genBusy.value = '';
+  }
+}
+
+async function generateFor(name: string): Promise<void> {
+  if (await makeOne(name, guessPrompt(name))) {
+    await reload();
+    toast('success', `「${name}」生成好了，已经进库`);
+  }
+}
+
+async function generateAll(): Promise<void> {
+  const todo = [...missing.value];
+  if (!todo.length) return;
+  let ok = 0;
+  for (const name of todo) {
+    if (await makeOne(name, guessPrompt(name))) ok++;
+  }
+  await reload();
+  toast(ok ? 'success' : 'error', ok ? `生成好了 ${ok} 个音效` : '一个都没生成成功');
+}
+
+async function generateCustom(): Promise<void> {
+  const name = genName.value.trim();
+  if (!name) {
+    toast('warning', '先给这个音效起个名字（正文里就用这个名字）');
+    return;
+  }
+  if (await makeOne(name, genPrompt.value.trim())) {
+    await reload();
+    toast('success', `「${name}」生成好了，已经进库`);
+    genName.value = '';
+    genPrompt.value = '';
+  }
+}
 
 const groups = computed(() => groupSounds(rows.value));
 
@@ -75,6 +161,7 @@ const shownGroups = computed(() => filtered.value.slice(0, limit.value));
 
 async function reload(): Promise<void> {
   rows.value = await listSounds();
+  await refreshMissing();
 }
 
 async function onImport(event: Event): Promise<void> {
@@ -260,6 +347,77 @@ onBeforeUnmount(stopAmbience);
         <Icon :name="ambienceOn ? 'stop' : 'play'" :size="12" />
         {{ ambienceOn ? '停止氛围音' : '开始氛围音' }}
       </button>
+    </div>
+  </div>
+
+  <!-- 缺失音效：正文里标了、库里还没有 -->
+  <div v-if="missing.length" class="vv-card">
+    <div class="vv-card-head">
+      <span class="vv-card-title">缺失音效</span>
+      <span class="vv-badge">{{ missing.length }}</span>
+      <span class="vv-spacer" />
+      <button class="vv-btn is-tiny is-icon is-ghost" title="重新扫一遍聊天里的音效标记" @click="refreshMissing">
+        <Icon name="refresh" :size="13" />
+      </button>
+      <button class="vv-btn is-tiny is-primary" :disabled="!!genBusy" title="按名字逐个现场生成（每个都会花 ElevenLabs 额度）" @click="generateAll">
+        <Icon name="sparkles" :size="12" />
+        全部生成
+      </button>
+    </div>
+    <p class="vv-hint">正文里标了这些名字，但库里没有，点 ♪ 是没声音的。点右边的星号现场做一个，或者自己导入。</p>
+    <div v-for="name in missing" :key="name" class="vv-role-row" style="cursor: default">
+      <span class="vv-role-main">
+        <span class="vv-role-name">♪ {{ name }}</span>
+        <span class="vv-hint">{{ genBusy === name ? '生成中…' : '正文里用到，库里还没有' }}</span>
+      </span>
+      <button class="vv-btn is-icon is-ghost" title="按这个名字现场生成一个音效" :disabled="!!genBusy" @click="generateFor(name)">
+        <Icon name="sparkles" :size="14" />
+      </button>
+    </div>
+  </div>
+
+  <!-- 现场生成：文字描述 → 音效（ElevenLabs sound-generation） -->
+  <div class="vv-card">
+    <button class="vv-group-head" type="button" @click="genOpen = !genOpen">
+      <Icon name="chevronDown" :size="13" class="vv-chevron" :class="{ 'is-closed': !genOpen }" />
+      <span>现场生成音效</span>
+      <i />
+      <span class="vv-hint">{{ genReason || 'ElevenLabs' }}</span>
+    </button>
+    <div v-if="genOpen" class="vv-set-group">
+      <p class="vv-hint">
+        用 ElevenLabs 按文字描述造一段音效，做好直接进库。名字要和正文里写的一致
+        （正文里 <code>&lt;sfx&gt;雨声&lt;/sfx&gt;</code> 就填「雨声」）。
+      </p>
+      <p v-if="genReason" class="vv-hint" style="color: var(--vv-danger)">{{ genReason }}</p>
+      <div class="vv-set-row is-column">
+        <div class="vv-set-text"><span>名字</span><small>正文里的音效名，一个字都别差</small></div>
+        <input v-model="genName" class="vv-input" placeholder="雨声" />
+      </div>
+      <div class="vv-set-row is-column">
+        <div class="vv-set-text"><span>描述</span><small>越具体越准；英文效果最好</small></div>
+        <textarea v-model="genPrompt" class="vv-textarea" rows="3" spellcheck="false" placeholder="Rain tapping on a window, close and steady, no music, no voices" />
+      </div>
+      <div class="vv-set-row">
+        <div class="vv-set-text"><span>时长</span><small>期望值，服务端自己也会定</small></div>
+        <div class="vv-range">
+          <input type="range" min="0.5" max="22" step="0.5" :value="genSeconds" @input="genSeconds = Number(($event.target as HTMLInputElement).value)" />
+          <span>{{ genSeconds.toFixed(1) }}s</span>
+        </div>
+      </div>
+      <div class="vv-set-row">
+        <div class="vv-set-text"><span>贴着描述的程度</span><small>越高越照描述来</small></div>
+        <div class="vv-range">
+          <input type="range" min="0" max="1" step="0.05" :value="genInfluence" @input="genInfluence = Number(($event.target as HTMLInputElement).value)" />
+          <span>{{ Math.round(genInfluence * 100) }}%</span>
+        </div>
+      </div>
+      <div class="vv-chips is-right">
+        <button class="vv-btn is-tiny is-primary" :disabled="!!genBusy || !!genReason" @click="generateCustom">
+          <Icon name="sparkles" :size="12" />
+          {{ genBusy ? '生成中…' : '生成并入库' }}
+        </button>
+      </div>
     </div>
   </div>
 

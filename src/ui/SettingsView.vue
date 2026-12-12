@@ -11,6 +11,7 @@ import { toast } from '@/state/app';
 import { bootstrapEngines } from '@/engines';
 import { compileFormat, dialogueProblems, parseDialogue, renderDialogue } from '@/core/protocol';
 import { DEFAULT_RULES, RULE_TITLES, loadRules, rulesFor, saveRules, type RuleId } from '@/core/promptRules';
+import { annotateRecent, cancelBatch, type BatchProgress } from '@/core/story';
 
 /**
  * 设置弹层：和具体引擎无关的全局项（WORK.md §6.11）。
@@ -30,6 +31,24 @@ const newTestLang = ref('');
 const formatDraft = ref(settings.value.general.dialogueFormat);
 const rules = reactive<Record<RuleId, string>>(loadRules());
 const ruleOpen = ref<RuleId | ''>('');
+
+/** 批量配音的进度（跑完会自己 toast 总结，这里只是留一眼现场） */
+const batch = reactive<BatchProgress>({ done: 0, total: 0, mesid: -1, ok: 0, skip: 0, fail: 0, running: false });
+
+const batchText = computed(() => {
+  if (batch.running) {
+    return `正在标第 ${batch.mesid + 1} 楼 · 进度 ${batch.done}/${batch.total}（成功 ${batch.ok} · 跳过 ${batch.skip} · 失败 ${batch.fail}）`;
+  }
+  if (!batch.total) return '标完会写回楼层，点声波就能听；已经标过的楼会跳过，不重复花钱';
+  return `上一批：${batch.total} 楼 · 成功 ${batch.ok} · 跳过 ${batch.skip} · 失败 ${batch.fail}`;
+});
+
+async function runBatch(count: number, force = false): Promise<void> {
+  if (batch.running) return;
+  Object.assign(batch, { done: 0, total: 0, mesid: -1, ok: 0, skip: 0, fail: 0, running: true });
+  const progress = await annotateRecent(count, (next) => Object.assign(batch, next), force);
+  Object.assign(batch, progress);
+}
 
 /** 折叠状态：只有「外观」是常开的 */
 const open = reactive<Record<string, boolean>>({});
@@ -416,6 +435,28 @@ function resetAll(): void {
         />
       </div>
 
+
+      <div class="vv-set-row is-column">
+        <div class="vv-set-text">
+          <span>批量配音</span>
+          <small>一次标完几楼；已经标过的跳过，不重复花钱</small>
+        </div>
+        <div class="vv-chips is-right">
+          <button class="vv-btn is-tiny" :disabled="batch.running" @click="runBatch(3)">最近 3 楼</button>
+          <button class="vv-btn is-tiny" :disabled="batch.running" @click="runBatch(10)">最近 10 楼</button>
+          <button class="vv-btn is-tiny" :disabled="batch.running" @click="runBatch(0)">整篇</button>
+          <button
+            class="vv-btn is-tiny is-ghost"
+            :disabled="batch.running"
+            title="先摘掉旧标记再重新标一遍（会重新花模型调用）"
+            @click="runBatch(0, true)"
+          >
+            整篇重标
+          </button>
+          <button v-if="batch.running" class="vv-btn is-tiny is-ghost is-danger" @click="cancelBatch()">停</button>
+        </div>
+        <p class="vv-hint">{{ batchText }}</p>
+      </div>
 
       <div class="vv-section" style="margin: 10px 0 4px">
         <span>试解析</span>

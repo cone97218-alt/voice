@@ -5,6 +5,9 @@ import { audition, cancel, synthesize, voiceStatus, type SynthOptions, type Synt
 import { ledgerDays, ledgerTotal } from './core/ledger';
 import { listEngines, registerEngine, getEngine, type EngineDef } from './engines';
 import { playBlob, stopAudio, toast, app } from './state/app';
+import { annotateNow, annotateRecent, cancelBatch, decorateNow, type BatchProgress } from './core/story';
+import { chatSoundNames, generateSfx, missingSoundNames, sfxGenReason, type SfxGenOptions, type SfxGenResult } from './core/sfxGen';
+import { listSounds } from './core/sounds';
 
 /**
  * 对外接口：`window.STVoice`。
@@ -78,6 +81,28 @@ export interface VoiceApi {
   ledger: {
     days(): ReturnType<typeof ledgerDays>;
     total(): ReturnType<typeof ledgerTotal>;
+  };
+
+  /** 正文配音：手动标注（第三方脚本也能自己做一个「配音」按钮） */
+  story: {
+    /** 标这一楼；已经标过就直接返回 true，不花钱 */
+    annotate: (mesid: number) => Promise<boolean>;
+    /** 最近 N 楼（0 = 整篇）；force 先摘标记再重标 */
+    annotateRecent: (count?: number, force?: boolean) => Promise<BatchProgress>;
+    cancelBatch: () => void;
+    /** 重跑一次注入，返回这次插进去的声波数 */
+    decorate: () => number;
+  };
+
+  /** 音效：现场生成 + 正文里用到但库里没有的名字 */
+  sfx: {
+    /** '' 表示能生成，否则是人话原因（没填密钥之类） */
+    reason: () => string;
+    generate: (options: SfxGenOptions) => Promise<SfxGenResult>;
+    /** 正文里标过的音效名 */
+    names: () => string[];
+    /** 正文里标了但库里没有的 */
+    missing: () => Promise<string[]>;
   };
 
   /** 事件：ready / synthesize / settings / open / close */
@@ -231,6 +256,20 @@ export function createApi(openPanel: (options?: OpenOptions) => void, closePanel
     ledger: {
       days: () => ledgerDays(),
       total: () => ledgerTotal(),
+    },
+
+    story: {
+      annotate: (mesid) => annotateNow(mesid),
+      annotateRecent: (count = 0, force = false) => annotateRecent(count, undefined, force),
+      cancelBatch: () => cancelBatch(),
+      decorate: () => decorateNow(),
+    },
+
+    sfx: {
+      reason: () => sfxGenReason(),
+      generate: (options) => generateSfx(options),
+      names: () => chatSoundNames(),
+      missing: async () => missingSoundNames((await listSounds()).map((row) => row.name)),
     },
 
     on,
