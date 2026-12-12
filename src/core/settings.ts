@@ -69,7 +69,20 @@ export interface RoleBinding {
   speed: number;
   /** 自定义试听台词（勾了「自定义」才用；否则用设置里按语种那句） */
   testLine: string;
+  /** 自定义试听台词的**情绪**（只用于试听，跟台词一起存） */
+  testEmotion: string;
   useTestLine: boolean;
+}
+
+/**
+ * 别名可以写多个：用「、」「，」「,」「;」或空格分隔都认（`柏宝、小柏 阿柏` → 三个）。
+ * 正文配音要用别名指代这个人时，拿这个函数拆。
+ */
+export function parseAliases(text: string | undefined): string[] {
+  return String(text || '')
+    .split(/[、，,;；\s]+/)
+    .map((item) => item.trim())
+    .filter(Boolean);
 }
 
 /** 旧名字，内部还有地方这么叫它 */
@@ -276,6 +289,7 @@ function normalizeRole(raw: any): RoleBinding {
     volume: clamp(Number(raw?.volume) || 1, 0.2, 2),
     speed: clamp(Number(raw?.speed) || 1, 0.5, 2),
     testLine: String(raw?.testLine || ''),
+    testEmotion: String(raw?.testEmotion || ''),
     useTestLine: raw?.useTestLine === true,
   };
 }

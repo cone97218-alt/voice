@@ -49,10 +49,10 @@
   --vv-card: rgba(255, 255, 255, 0.035);
   --vv-card-hover: rgba(255, 255, 255, 0.06);
 
-  --vv-accent: #ff9d7a;
-  --vv-accent-rgb: 255, 157, 122;
-  --vv-accent-soft: rgba(255, 157, 122, 0.13);
-  --vv-accent-line: rgba(255, 157, 122, 0.32);
+  --vv-accent: #ff8259;
+  --vv-accent-rgb: 255, 130, 89;
+  --vv-accent-soft: rgba(255, 130, 89, 0.14);
+  --vv-accent-line: rgba(255, 130, 89, 0.34);
   --vv-strong-bg: rgba(255, 255, 255, 0.94);
   --vv-strong-text: #1a1414;
 
@@ -90,6 +90,11 @@
 
 .vv-root[data-mode='light'] {
   color-scheme: light;
+  /* 浅色下的主题色必须更深：奶油底上浅橙几乎没有对比（用户 2026-12-12 要求，深橙 / 偏红） */
+  --vv-accent: #c2410c;
+  --vv-accent-rgb: 194, 65, 12;
+  --vv-accent-soft: rgba(194, 65, 12, 0.12);
+  --vv-accent-line: rgba(194, 65, 12, 0.34);
   --vv-ink-rgb: 38, 32, 28;
   --vv-text: #2b2521;
   --vv-text-strong: #161210;
@@ -842,55 +847,79 @@
   color: var(--vv-text);
 }
 
+/* ── 滑块（语速 / 音量）：自己画轨道和拖头，不要浏览器默认的深色边 ────────── */
+
 .vv-root input[type='range'] {
   flex: 1 1 auto;
   min-width: 0;
-  height: 20px;
+  height: 22px;
   margin: 0;
   padding: 0;
+  border: 0;
+  outline: none;
   background: transparent;
+  box-shadow: none;
   appearance: none;
   -webkit-appearance: none;
   cursor: pointer;
 }
 
 .vv-root input[type='range']::-webkit-slider-runnable-track {
-  height: 3px;
-  border-radius: 2px;
-  background: rgba(var(--vv-ink-rgb), 0.16);
+  height: 4px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(var(--vv-ink-rgb), 0.14);
 }
 
 .vv-root input[type='range']::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 14px;
-  height: 14px;
-  margin-top: -5.5px;
+  width: 16px;
+  height: 16px;
+  margin-top: -6px;
   border: 0;
   border-radius: 50%;
   background: var(--vv-accent);
-  box-shadow: 0 1px 5px rgba(0, 0, 0, 0.28);
+  box-shadow: 0 0 0 3px rgba(var(--vv-accent-rgb), 0.18), 0 2px 6px rgba(0, 0, 0, 0.22);
+  transition: transform 0.14s var(--vv-ease), box-shadow 0.14s var(--vv-ease);
+}
+
+.vv-root input[type='range']:hover::-webkit-slider-thumb {
+  transform: scale(1.06);
+  box-shadow: 0 0 0 5px rgba(var(--vv-accent-rgb), 0.2), 0 2px 8px rgba(0, 0, 0, 0.24);
+}
+
+.vv-root input[type='range']:active::-webkit-slider-thumb {
+  transform: scale(1.12);
 }
 
 .vv-root input[type='range']::-moz-range-track {
-  height: 3px;
-  border-radius: 2px;
-  background: rgba(var(--vv-ink-rgb), 0.16);
+  height: 4px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(var(--vv-ink-rgb), 0.14);
 }
 
 .vv-root input[type='range']::-moz-range-thumb {
-  width: 14px;
-  height: 14px;
+  width: 16px;
+  height: 16px;
   border: 0;
   border-radius: 50%;
   background: var(--vv-accent);
+  box-shadow: 0 0 0 3px rgba(var(--vv-accent-rgb), 0.18);
+}
+
+/* 锁上之后：不再跟手，视觉上退后一层 */
+.vv-root input[type='range']:disabled {
+  cursor: default;
+  opacity: 0.45;
 }
 
 .vv-range {
   display: flex;
   align-items: center;
-  gap: 10px;
-  min-width: 160px;
+  gap: 8px;
+  min-width: 150px;
 }
 
 .vv-range > span {
@@ -899,6 +928,33 @@
   font-size: 10.5px;
   color: var(--vv-dim);
   font-variant-numeric: tabular-nums;
+}
+
+/* 滑块旁边的小锁：点一下锁住 / 解锁，防误触 */
+.vv-lock {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: rgba(var(--vv-ink-rgb), 0.4);
+  cursor: pointer;
+  transition: color 0.14s ease, background 0.14s ease;
+}
+
+.vv-lock:hover {
+  color: rgba(var(--vv-ink-rgb), 0.7);
+  background: rgba(var(--vv-ink-rgb), 0.06);
+}
+
+.vv-lock.is-locked {
+  color: var(--vv-accent);
+  border-color: var(--vv-accent-line);
+  background: var(--vv-accent-soft);
 }
 
 .vv-color {
@@ -1347,42 +1403,74 @@
   }
 }
 
-/* ── 轻提示 ─────────────────────────────────────────────────────────── */
+/* ── 轻提示：脚本自己画的，不用宿主的 toastr ──────────────────────────── */
 
 .vv-toast {
   pointer-events: auto;
   position: fixed;
   left: 50%;
-  bottom: 28px;
+  bottom: 26px;
   transform: translateX(-50%);
   z-index: 100010;
-  max-width: min(620px, calc(100vw - 40px));
-  padding: 11px 16px;
-  border-radius: 12px;
+  max-width: min(560px, calc(100vw - 32px));
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 16px 10px 12px;
+  border-radius: 999px;
   background: var(--vv-bar-bg);
   border: 1px solid var(--vv-border);
   color: var(--vv-text);
   font-size: 12.5px;
-  line-height: 1.6;
-  box-shadow: 0 18px 40px -18px rgba(0, 0, 0, 0.7);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  line-height: 1.5;
+  box-shadow: 0 20px 44px -20px rgba(0, 0, 0, 0.7);
+  backdrop-filter: blur(14px) saturate(1.1);
+  -webkit-backdrop-filter: blur(14px) saturate(1.1);
   user-select: text;
 }
 
-.vv-toast.is-error {
-  border-color: rgba(255, 154, 146, 0.45);
-  color: var(--vv-danger);
+/* 左边一个小圆图标，颜色跟着类型走 */
+.vv-toast-icon {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: rgba(var(--vv-ink-rgb), 0.08);
+  color: var(--vv-text);
 }
 
 .vv-toast.is-success {
   border-color: var(--vv-accent-line);
+}
+
+.vv-toast.is-success .vv-toast-icon {
+  background: var(--vv-accent-soft);
   color: var(--vv-accent);
+}
+
+.vv-toast.is-error {
+  border-color: rgba(255, 154, 146, 0.45);
+}
+
+.vv-toast.is-error .vv-toast-icon {
+  background: var(--vv-danger-soft);
+  color: var(--vv-danger);
 }
 
 .vv-toast.is-warning {
   border-color: rgba(224, 165, 102, 0.45);
+}
+
+.vv-toast.is-warning .vv-toast-icon {
+  background: var(--vv-warn-soft);
   color: var(--vv-warn);
+}
+
+.vv-toast.is-info .vv-toast-icon {
+  color: var(--vv-accent);
+  background: var(--vv-accent-soft);
 }
 
 .vv-toast-enter-active,
@@ -1876,6 +1964,24 @@
   flex: none;
 }
 
+/* 标题 + 下拉框：永远同一行（新规则），窄屏也不拆 */
+.vv-set-row.is-inline {
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 12px;
+}
+
+.vv-set-row.is-inline > .vv-set-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.vv-set-row.is-inline > .vv-pick {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 62%;
+}
 /* 窄屏下 .vv-set-row 会竖排：下拉框吃满整行、开关行保持一行 */
 .vv-set-row > .vv-pick {
   min-height: 36px;
@@ -2002,22 +2108,48 @@
   justify-content: flex-end;
 }
 
-/* 全屏的角色设置页：盖住整个面板，自己不滚，中间那段滚 */
-.vv-full {
+/* 角色设置：**弹窗**（不是全屏）。比设置弹层更高，四周留一点，进出有缩放过渡，
+   不再整块糊上去，所以没有"突然全屏"的突兀感。 */
+.vv-modal-wrap {
   position: absolute;
   inset: 0;
   z-index: 40;
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  background: var(--vv-panel-solid);
-  animation: vv-full-in 0.18s var(--vv-ease);
+  display: grid;
+  place-items: center;
+  padding: 18px;
+  background: var(--vv-veil);
+  backdrop-filter: blur(10px) saturate(1.04);
+  -webkit-backdrop-filter: blur(10px) saturate(1.04);
+  animation: vv-veil-in 0.16s ease;
 }
 
-@keyframes vv-full-in {
+@keyframes vv-veil-in {
   from {
     opacity: 0;
-    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.vv-modal {
+  width: min(560px, 100%);
+  height: min(92%, 820px);
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--vv-panel-solid);
+  border: 1px solid var(--vv-border);
+  border-radius: var(--vv-radius-panel);
+  box-shadow: var(--vv-shadow-panel);
+  overflow: hidden;
+  animation: vv-modal-in 0.22s var(--vv-ease);
+}
+
+@keyframes vv-modal-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.98);
   }
   to {
     opacity: 1;
@@ -2025,52 +2157,74 @@
   }
 }
 
-.vv-full-head {
+/* 头：名字 + 作用域下拉 + 关闭，压到一条里，别留一大块空地 */
+.vv-modal-head {
   flex: none;
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 12px 14px 10px;
+  padding: 12px 12px 8px 16px;
   border-bottom: 1px solid var(--vv-line);
 }
 
-.vv-full-title {
+.vv-modal-title {
+  flex: 1 1 auto;
+  min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 1px;
-  min-width: 0;
+  gap: 2px;
 }
 
-.vv-full-title strong {
-  font-size: 14.5px;
+.vv-modal-title input {
+  width: 100%;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--vv-text-strong);
+  font: inherit;
+  font-size: 15px;
   font-weight: 650;
   letter-spacing: 0.04em;
-  color: var(--vv-text-strong);
+}
+
+.vv-modal-sub {
+  font-size: 10.5px;
+  letter-spacing: 0.02em;
+  color: var(--vv-dim);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.vv-full-title small {
-  font-size: 10.5px;
-  letter-spacing: 0.04em;
-  color: var(--vv-dim);
+.vv-modal-head .vv-pick {
+  flex: 0 0 auto;
+  width: auto;
+  min-width: 92px;
+  max-width: 42%;
 }
 
-.vv-full-body {
+.vv-modal-body {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
-  padding: 4px 16px 16px;
+  padding: 2px 16px 12px;
   overscroll-behavior: contain;
 }
 
-.vv-full-foot {
+.vv-modal-foot {
   flex: none;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 10px 14px calc(10px + env(safe-area-inset-bottom, 0px));
+  gap: 8px;
+  padding: 10px 12px calc(10px + env(safe-area-inset-bottom, 0px)) 16px;
   border-top: 1px solid var(--vv-line);
   background: var(--vv-bar-bg);
+}
+
+/* 弹窗里的图标键给大一点的热区 */
+.vv-modal-foot .vv-btn.is-icon,
+.vv-modal-head .vv-round {
+  width: 36px;
+  height: 36px;
 }

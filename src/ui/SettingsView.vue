@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { reactive, ref } from 'vue';
 import Field from './Field.vue';
 import Icon from './Icon.vue';
 import LangChips from './LangChips.vue';
@@ -12,32 +12,62 @@ import { bootstrapEngines } from '@/engines';
 /**
  * 设置弹层：和具体引擎无关的全局项（WORK.md §6.11）。
  *
- * 2026-12-12 按用户要求瘦身：**主题色 / 圆角 / 密度 / 自定义 CSS 输入框四样删掉**。
- * 它们是"旋钮"，调不出更好看的界面，只调得出更坏的。换外观的路子只剩一条：
- * 导入一份样式文件（`.css`），它照样能覆盖任意 `.vv-*`。
+ * 版式（用户 2026-12-12 定）：
+ * 1. **外观**（主题 + 下拉框同一行）；
+ * 2. 之后全部是**折叠卡**：语言与试听台词 → 合成 → 缓存 → 样式 → 数据。
+ * 全是低频设置，折起来之后一屏放得下，不用滚半天。
  *
- * 版式照相册：小标题 + 一行一项（左说明、右控件）。默认语言是例外——用胶囊，
- * 但**允许手动输入**：胶囊是为了省事，不是限制，小众语种要能直接打进去。
+ * 主题色 / 圆角 / 密度 / 自定义 CSS 输入框四样已删（v0.2.8）：换外观只剩「导入 css」一条路。
  */
 
 const settings = useSettings();
 const confirmReset = ref(false);
-/** 语言与试听台词折叠卡：低频设置，默认收起 */
-const testOpen = ref(false);
 const newTestLang = ref('');
 
-const GROUPS: Array<{ id: string; title: string; fields: import('@/engines/types').Field[] }> = [
+/** 折叠状态：只有「外观」是常开的 */
+const open = reactive<Record<string, boolean>>({});
+
+function isOpen(id: string): boolean {
+  return open[id] === true;
+}
+
+function toggle(id: string): void {
+  open[id] = !isOpen(id);
+}
+
+type Section = {
+  id: string;
+  title: string;
+  /** 默认收起 */
+  fold: boolean;
+  /** 卡头右侧的一句摘要 */
+  summary?: () => string;
+  fields?: import('@/engines/types').Field[];
+  /** 特殊内容的卡片 */
+  slot?: 'lang' | 'style' | 'data';
+};
+
+const SECTIONS: Section[] = [
   {
     id: 'look',
     title: '外观',
+    fold: false,
     fields: [
       { key: 'theme', label: '主题', type: 'select', value: 'system', options: [['system', '跟随酒馆'], ['light', '浅色'], ['dark', '深色']] },
     ],
   },
   {
+    id: 'lang',
+    title: '语言与试听台词',
+    fold: true,
+    slot: 'lang',
+    summary: () => `默认 ${settings.value.general.defaultLanguage} · ${Object.keys(settings.value.general.testLines).length} 个语种`,
+  },
+  {
     id: 'synth',
     title: '合成',
-    // 默认语言是胶囊 + 手输，不走 Field，所以这里只剩数字和开关
+    fold: true,
+    summary: () => `并发 ${settings.value.general.concurrency} · 超时 ${Math.round(settings.value.general.timeoutMs / 1000)}s`,
     fields: [
       { key: 'concurrency', label: '每家引擎并发数', type: 'number', value: 2, min: 1, max: 8, step: 1, help: '同时发几个请求；老报 429 就调小' },
       { key: 'timeoutMs', label: '超时 · 毫秒', type: 'number', value: 60000, min: 5000, max: 180000, step: 1000 },
@@ -47,11 +77,22 @@ const GROUPS: Array<{ id: string; title: string; fields: import('@/engines/types
   {
     id: 'cache',
     title: '缓存',
+    fold: true,
+    summary: () =>
+      settings.value.general.cacheEnabled ? `上限 ${settings.value.general.cacheLimitMB} MB` : '已关闭',
     fields: [
       { key: 'cacheEnabled', label: '缓存生成的声音', type: 'boolean', value: true, help: '同一句话、同一组参数不再重复计费' },
       { key: 'cacheLimitMB', label: '缓存上限 · MB', type: 'number', value: 200, min: 0, max: 4096, step: 10, help: '超出后从最久没听的开始删；0 等于关闭' },
     ],
   },
+  {
+    id: 'style',
+    title: '样式',
+    fold: true,
+    slot: 'style',
+    summary: () => (settings.value.general.customCss ? `已导入 ${settings.value.general.customCss.length} 字符` : '默认外观'),
+  },
+  { id: 'data', title: '数据', fold: true, slot: 'data' },
 ];
 
 function patch(key: keyof GeneralSettings, value: unknown): void {
@@ -138,36 +179,40 @@ function resetAll(): void {
 </script>
 
 <template>
-  <!-- 外观 / 合成 / 缓存 -->
-  <div v-for="group in GROUPS" :key="group.id" class="vv-card">
-    <div class="vv-section" style="margin: 0 0 4px">
-      <span>{{ group.title }}</span>
-      <i />
+  <div v-for="section in SECTIONS" :key="section.id" class="vv-card">
+    <div
+      class="vv-card-head"
+      :class="{ 'is-clickable': section.fold }"
+      :role="section.fold ? 'button' : undefined"
+      :tabindex="section.fold ? 0 : undefined"
+      @click="section.fold && toggle(section.id)"
+      @keydown.enter="section.fold && toggle(section.id)"
+    >
+      <span class="vv-card-title">{{ section.title }}</span>
+      <span class="vv-spacer" />
+      <span v-if="section.summary" class="vv-hint">{{ section.summary() }}</span>
+      <Icon
+        v-if="section.fold"
+        name="chevronDown"
+        :size="14"
+        class="vv-chevron"
+        :class="{ 'is-closed': !isOpen(section.id) }"
+      />
     </div>
 
-    <!-- 默认语言挪到上面「语言与试听台词」那张折叠卡里了 -->
-    <div class="vv-set-group">
+    <!-- 普通字段卡 -->
+    <div v-if="section.fields && (!section.fold || isOpen(section.id))" class="vv-set-group">
       <Field
-        v-for="field in group.fields"
+        v-for="field in section.fields"
         :key="field.key"
         :field="field"
         :model-value="settings.general[field.key as keyof GeneralSettings]"
         @update="(value) => patch(field.key as keyof GeneralSettings, value)"
       />
     </div>
-  </div>
 
-  <!-- 语言与试听台词：低频设置，折叠条，默认收起 -->
-  <div class="vv-card">
-    <div class="vv-card-head is-clickable" role="button" tabindex="0" @click="testOpen = !testOpen" @keydown.enter="testOpen = !testOpen">
-      <span class="vv-card-title">语言与试听台词</span>
-      <span class="vv-spacer" />
-      <span class="vv-hint">默认 {{ settings.general.defaultLanguage }} · {{ Object.keys(settings.general.testLines).length }} 个语种</span>
-      <Icon name="chevronDown" :size="14" class="vv-chevron" :class="{ 'is-closed': !testOpen }" />
-    </div>
-
-    <div v-if="testOpen" class="vv-set-group">
-      <!-- 默认语言：胶囊一键选 + 手动输入 -->
+    <!-- 语言与试听台词 -->
+    <div v-if="section.slot === 'lang' && isOpen(section.id)" class="vv-set-group">
       <div class="vv-set-row is-column">
         <div class="vv-set-text">
           <span>默认语言</span>
@@ -176,7 +221,7 @@ function resetAll(): void {
         <LangChips :model-value="settings.general.defaultLanguage" @update="setLang" />
       </div>
 
-      <div class="vv-section" style="margin: 8px 0 4px">
+      <div class="vv-section" style="margin: 10px 0 4px">
         <span>试听台词（按语种各一句）</span>
         <i />
       </div>
@@ -206,51 +251,45 @@ function resetAll(): void {
       </div>
       <p class="vv-hint">删掉出厂的三句（zh / en / ja）会恢复成默认台词；自己加的语种删了就没了。</p>
     </div>
-  </div>
 
-  <!-- 外观：导入样式文件（不提供在线编辑） -->
-  <div class="vv-card">
-    <div class="vv-card-head">
-      <span class="vv-card-title">样式</span>
-      <span class="vv-badge vv-mono">CSS</span>
+    <!-- 样式：只导入 css，不提供在线编辑 -->
+    <div v-if="section.slot === 'style' && isOpen(section.id)" class="vv-set-group">
+      <p class="vv-hint">
+        导入一份 <code>.css</code>：它会加在所有样式之后，可以覆盖任意 <code>.vv-*</code> 类和
+        <code>--vv-*</code> 变量。想改回原样就点「清除」。
+      </p>
+      <div class="vv-chips is-right">
+        <label class="vv-btn is-tiny">
+          <Icon name="upload" :size="12" />
+          导入样式文件
+          <input type="file" accept=".css,text/css" style="display: none" @change="importCss" />
+        </label>
+        <button v-if="settings.general.customCss" class="vv-btn is-tiny is-ghost is-danger" @click="patch('customCss', '')">
+          清除
+        </button>
+      </div>
     </div>
-    <p class="vv-hint">
-      导入一份 <code>.css</code>：它会加在所有样式之后，可以覆盖任意 <code>.vv-*</code> 类和
-      <code>--vv-*</code> 变量。想改回原样就点「清除」。
-    </p>
-    <div class="vv-chips">
-      <label class="vv-btn is-tiny">
-        <Icon name="upload" :size="12" />
-        导入样式文件
-        <input type="file" accept=".css,text/css" style="display: none" @change="importCss" />
-      </label>
-      <button v-if="settings.general.customCss" class="vv-btn is-tiny is-ghost is-danger" @click="patch('customCss', '')">
-        清除已导入的样式
-      </button>
-      <span v-if="settings.general.customCss" class="vv-hint">{{ settings.general.customCss.length }} 字符</span>
-    </div>
-  </div>
 
-  <!-- 数据 -->
-  <div class="vv-card">
-    <div class="vv-card-head">
-      <span class="vv-card-title">数据</span>
-      <span class="vv-badge vv-mono">v{{ VERSION }} · {{ BUILD.slice(0, 8) }}</span>
-    </div>
-    <p class="vv-hint">密钥存在浏览器本地（跟随酒馆账号），音频缓存和用量记录在 IndexedDB 里，都不会上传。</p>
-    <div class="vv-chips">
-      <button class="vv-btn is-tiny" @click="exportSettings">
-        <Icon name="download" :size="12" />
-        导出设置
-      </button>
-      <label class="vv-btn is-tiny">
-        <Icon name="upload" :size="12" />
-        导入设置
-        <input type="file" accept="application/json,.json" style="display: none" @change="importSettings" />
-      </label>
-      <button class="vv-btn is-tiny is-ghost is-danger" @click="resetAll">
-        {{ confirmReset ? '再点一次确认恢复默认' : '恢复默认' }}
-      </button>
+    <!-- 数据 -->
+    <div v-if="section.slot === 'data' && isOpen(section.id)" class="vv-set-group">
+      <p class="vv-hint">
+        密钥存在浏览器本地（跟随酒馆账号），音频缓存和用量记录在 IndexedDB 里，都不会上传。
+        <span class="vv-mono">v{{ VERSION }} · {{ BUILD.slice(0, 8) }}</span>
+      </p>
+      <div class="vv-chips is-right">
+        <button class="vv-btn is-tiny" @click="exportSettings">
+          <Icon name="download" :size="12" />
+          导出设置
+        </button>
+        <label class="vv-btn is-tiny">
+          <Icon name="upload" :size="12" />
+          导入设置
+          <input type="file" accept="application/json,.json" style="display: none" @change="importSettings" />
+        </label>
+        <button class="vv-btn is-tiny is-ghost is-danger" @click="resetAll">
+          {{ confirmReset ? '再点一次确认恢复默认' : '恢复默认' }}
+        </button>
+      </div>
     </div>
   </div>
 </template>

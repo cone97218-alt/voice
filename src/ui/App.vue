@@ -46,7 +46,13 @@ const VIEWS = {
 } as const;
 
 const view = computed(() => VIEWS[app.page] || VIEWS.dub);
-const currentPage = computed(() => PAGES.find((page) => page.id === app.page) || PAGES[0]);
+
+/** 轻提示左边那个小图标跟着类型走（自己画，不用宿主 toastr） */
+const toastIcon = computed(() => {
+  if (app.toastKind === 'success') return 'check';
+  if (app.toastKind === 'error' || app.toastKind === 'warning') return 'alert';
+  return 'info';
+});const currentPage = computed(() => PAGES.find((page) => page.id === app.page) || PAGES[0]);
 const placeholderProps = computed(() => ({ icon: currentPage.value.icon, label: currentPage.value.label }));
 
 const queueText = computed(() => {
@@ -284,7 +290,12 @@ onBeforeUnmount(() => {
     </Transition>
 
     <Transition name="vv-toast">
-      <div v-if="app.toast" class="vv-toast" :class="`is-${app.toastKind}`">{{ app.toast }}</div>
+      <div v-if="app.toast" class="vv-toast" :class="`is-${app.toastKind}`">
+        <span class="vv-toast-icon" aria-hidden="true">
+          <Icon :name="toastIcon" :size="12" />
+        </span>
+        <span>{{ app.toast }}</span>
+      </div>
     </Transition>
   </div>
 </template>

@@ -197,6 +197,7 @@ export function createApi(openPanel: (options?: OpenOptions) => void, closePanel
         volume: role.volume ?? existing?.volume ?? 1,
         speed: existing?.speed ?? 1,
         testLine: existing?.testLine || '',
+        testEmotion: existing?.testEmotion || '',
         useTestLine: existing?.useTestLine === true,
       };
       updateSettings({ roles: existing ? current.map((item) => (item.name === role.name ? next : item)) : [...current, next] });

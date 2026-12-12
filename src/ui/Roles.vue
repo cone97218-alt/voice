@@ -55,6 +55,7 @@ function blank(): RoleBinding {
     volume: 1,
     speed: 1,
     testLine: '',
+    testEmotion: '',
     useTestLine: false,
   };
 }
