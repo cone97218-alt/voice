@@ -654,6 +654,20 @@ function resetAll(): void {
         </button>
       </div>
 
+      <div class="vv-set-row is-column">
+        <div class="vv-set-text">
+          <span>额外剥离</span>
+          <small>一行一条：&lt;details&gt; 表示整段删掉同名成对标签；/正则/gi 按正则删。只影响发给正文聊天模型的副本，标注模型看的是原文。</small>
+        </div>
+        <textarea
+          class="vv-textarea"
+          rows="4"
+          spellcheck="false"
+          :value="settings.general.stripExtra"
+          placeholder="&lt;details&gt;"
+          @change="patch('stripExtra', ($event.target as HTMLTextAreaElement).value)"
+        />
+      </div>
       <div v-if="settings.general.stripVoice" class="vv-set-row is-switch">
         <div class="vv-set-text">
           <span>保留最近一条做示范</span>

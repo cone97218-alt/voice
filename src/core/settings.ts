@@ -139,6 +139,12 @@ export interface GeneralSettings {
    * 酒馆里的正文照样保留标签（声波靠它画），只是交给模型的那份只留译文。
    */
   stripVoice: boolean;
+  /**
+   * 发给**正文聊天模型**的副本里额外去掉的内容（v0.3.4，用户要的填空项）：
+   * 一行一条。`<tag>` 表示整段删掉同名成对标签（含内容）；`/正则/gi` 按正则删。
+   * 只影响发给正文模型的副本：标注模型收到的是原文，不受影响。
+   */
+  stripExtra: string;
   /** 去掉旧标签时保留最近一条做格式示范（照 `voiceExample`，默认关：留着它模型会照着学） */
   voiceExample: boolean;
   /** 启动时自动检查更新（只提示，不自动替换） */
@@ -253,6 +259,7 @@ export function defaultSettings(): Settings {
       storyChannel: 'sub',
       stripVoice: true,
       voiceExample: false,
+  stripExtra: '<details>\n<thinking>',
       autoUpdate: false,
       lastUpdateCheck: 0,
       customCss: '',

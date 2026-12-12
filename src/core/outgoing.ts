@@ -1,4 +1,4 @@
-import { getSTContext } from './env';
+﻿import { getSTContext } from './env';
 import { activeDialogueFormat, getSettings } from './settings';
 import { knownFormats, parseDialogue } from './protocol';
 
@@ -60,6 +60,8 @@ export function stripChat<T extends Record<string, any>>(chat: T[], options: Out
   if (!Array.isArray(chat)) return chat;
   const general = getSettings().general;
   const voice = options.voice ?? general.stripVoice !== false;
+  // v0.3.4：用户自己填的额外剥离项（思维链 / 状态栏那些）
+  const extra = compileExtra(String(general.stripExtra || ''));
   const sounds = options.sounds ?? true;
   const keepLatest = options.keepLatest ?? (voice && general.voiceExample === true);
   const formats = knownFormats(activeDialogueFormat());
@@ -87,10 +89,47 @@ export function stripChat<T extends Record<string, any>>(chat: T[], options: Out
     let text = item[key];
     if (typeof text !== 'string') continue;
     if (sounds && SOUND.test(text)) text = withoutSounds(text);
+    if (extra.length) text = stripExtraBlocks(text, extra);
     if (voice && index !== keep && TAG.test(text)) text = withoutVoice(text, formats);
     if (text !== item[key]) chat[index] = { ...item, [key]: text } as T;
   }
   return chat;
+}
+
+/** `<tag>` → 成对整段删除；`/正则/flags` → 正则删除 */
+function compileExtra(input: string): Array<{ tag: string } | { re: RegExp }> {
+  const out: Array<{ tag: string } | { re: RegExp }> = [];
+  for (const raw of input.split('\n')) {
+    const line = raw.trim();
+    if (!line) continue;
+    if (line.startsWith('/') && line.lastIndexOf('/') > 0) {
+      const last = line.lastIndexOf('/');
+      const body = line.slice(1, last);
+      const flags = line.slice(last + 1).replace(/[^gimsuy]/g, '') || 'gs';
+      try {
+        out.push({ re: new RegExp(body, flags.includes('g') ? flags : `${flags}g`) });
+      } catch {
+        /* 写错的正则跳过，不影响别的 */
+      }
+      continue;
+    }
+    const name = line.replace(/[<>\/]/g, '').trim();
+    if (name) out.push({ tag: name });
+  }
+  return out;
+}
+
+function stripExtraBlocks(text: string, list: Array<{ tag: string } | { re: RegExp }>): string {
+  let out = text;
+  for (const item of list) {
+    if ('re' in item) out = out.replace(item.re, '');
+    else {
+      const safe = item.tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      out = out.replace(new RegExp(`<${safe}\\b[^>]*>[\\s\\S]*?<\\/${safe}>`, 'gi'), '');
+      out = out.replace(new RegExp(`<${safe}\\b[^>]*\\/>`, 'gi'), '');
+    }
+  }
+  return out.replace(/\n{3,}/g, '\n\n').trim();
 }
 
 let off: (() => void) | null = null;

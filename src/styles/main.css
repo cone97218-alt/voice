@@ -2949,3 +2949,10 @@
   width: 380px !important;
   max-width: calc(100vw - 24px) !important;
 }
+
+/* v0.3.4：用户有目录插件标注配音，楼层里不再显示「已配音」按钮和 lint 提示 */
+.mes .vv-mes-voice,
+.mes .vv-mes-lint {
+  display: none !important;
+}
+
