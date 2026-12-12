@@ -18,6 +18,8 @@ export interface CacheMeta {
   voice: string;
   text: string;
   emotion?: string;
+  /** 从小手机（或别的脚本）搬过来时，记一笔它原来的 key，方便核对 */
+  legacyKey?: string;
 }
 
 export interface CacheRow {
@@ -84,7 +86,7 @@ export async function cacheHas(key: string): Promise<boolean> {
   }
 }
 
-/** 超出上限就按最旧的删。 */
+/** 超出上限就按最旧的删（**收藏的不删**：收藏是用户特意留下的）。 */
 export async function trim(): Promise<number> {
   const limit = cacheLimitBytes() || MAX_BYTES;
   let removed = 0;
@@ -95,6 +97,7 @@ export async function trim(): Promise<number> {
     rows.sort((a, b) => (a.at || 0) - (b.at || 0));
     for (const row of rows) {
       if (total <= limit) break;
+      if (row.favorite === true) continue;
       await idbDelete(STORE_AUDIO, row.key);
       total -= row.size || 0;
       removed += 1;

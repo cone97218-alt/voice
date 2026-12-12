@@ -1,6 +1,7 @@
 import { BUILD, VERSION } from './build';
 import { getSettings, updateSettings, type Settings } from './settings';
 import { compileFormat } from './protocol';
+import { peekKey } from './tts';
 import { idbAll, idbClear, idbPut, STORE_AUDIO, STORE_SOUNDS, STORE_VOICES } from './idb';
 import { loadBlocks, saveBlocks, type PromptBlock } from './prompts';
 import { loadRules, saveRules, type RuleId } from './promptRules';
@@ -228,10 +229,14 @@ export interface IPhoneImportResult {
   roles: number;
   sounds: number;
   voices: number;
+  /** 收藏的语音（搬成我们的音频缓存） */
+  audio: number;
   keys: number;
   settings: boolean;
   note: string;
 }
+
+const createId = (): string => Math.random().toString(36).slice(2, 10);
 
 /** 把 `{"$blob":{type,data}}` 还原成 Blob（其它东西原样返回） */
 function reviveBlobs(value: any): any {
@@ -287,7 +292,7 @@ export async function importIPhonie(file: Blob): Promise<IPhoneImportResult> {
   }
   const data = (parsed.data || {}) as Record<string, any>;
   const settings = (data.settings || {}) as Record<string, any>;
-  const result: IPhoneImportResult = { roles: 0, sounds: 0, voices: 0, keys: 0, settings: false, note: '' };
+  const result: IPhoneImportResult = { roles: 0, sounds: 0, voices: 0, audio: 0, keys: 0, settings: false, note: '' };
 
   // 1) 设置（只搬能对上的）
   const general = (settings.general || {}) as Record<string, any>;
@@ -341,29 +346,76 @@ export async function importIPhonie(file: Blob): Promise<IPhoneImportResult> {
     updateSettings({ roles: rows });
   }
 
-  // 3) 音色（favorites）→ 我们的音色收藏
+  // 3) 收藏的语音（小手机的 favorites 是**音频**，不是音色池）→ 我们的音频缓存
+  //    每行带 role/text/engine/model/voice，用 peekKey() 按**我们**的规则重算 key，
+  //    对得上就能直接播、不再花钱；对不上也留在音频页里能播。
   const favorites = Array.isArray(data.favorites) ? data.favorites : [];
   for (const raw of favorites) {
     const row = reviveBlobs(raw) as Record<string, any>;
+    const blob = pickBlob(row);
     const engine = mapEngine(row?.engine);
-    const voice = String(row?.voice || row?.id || '').trim();
-    if (!engine || !voice) continue;
+    const text = String(row?.text || '').trim();
+    if (!blob || !engine || !text) continue;
+    const voice = String(row?.voice || '').trim();
+    const model = String(row?.model || '');
+    let key = '';
+    try {
+      key =
+        (await peekKey({
+          engine,
+          model,
+          voice,
+          text,
+          emotion: '',
+          language: String(general.defaultLanguage || 'zh'),
+        })) || '';
+    } catch {
+      key = '';
+    }
+    if (!key) key = `ip_${String(row?.id || createId())}`;
+    await idbPut<CacheRow>(STORE_AUDIO, {
+      key,
+      blob,
+      meta: {
+        engine,
+        model,
+        voice,
+        text,
+        emotion: '',
+        legacyKey: String(row?.requestKey || row?.id || ''),
+      },
+      at: Number(row?.createdAt) || Date.now(),
+      size: blob.size,
+      favorite: true,
+    });
+    result.audio += 1;
+  }
+
+  // 4) 参考音频（settings 部分的 references store）→ 我们的音色收藏（带参考音频）
+  const references = Array.isArray(data.references) ? data.references : [];
+  for (const raw of references) {
+    const row = reviveBlobs(raw) as Record<string, any>;
+    const blob = pickBlob(row);
+    const id = String(row?.id || '').trim();
+    if (!blob || !id) continue;
     await idbPut<FavoriteVoice>(STORE_VOICES, {
-      id: `${engine}:${voice}`,
-      engine,
-      voice,
-      source: String(row?.source || ''),
-      name: String(row?.name || voice),
-      note: String(row?.note || ''),
-      tags: Array.isArray(row?.tags) ? row.tags.map(String) : [],
-      lang: String(row?.lang || row?.language || ''),
-      exclusiveTo: String(row?.exclusiveTo || ''),
-      at: Number(row?.at) || Date.now(),
+      id: `ref_${id}`,
+      engine: 'fish',
+      voice: id,
+      source: 'reference',
+      name: String(row?.name || id),
+      note: String(row?.text || row?.note || '参考音频'),
+      tags: [],
+      lang: '',
+      exclusiveTo: '',
+      refAudioName: String(row?.name || `${id}.wav`),
+      refAudio: blob,
+      at: Date.now(),
     });
     result.voices += 1;
   }
 
-  // 4) 音效（sounds）→ 我们的音效库
+  // 5) 音效（sounds）→ 我们的音效库
   const sounds = Array.isArray(data.sounds) ? data.sounds : [];
   for (const raw of sounds) {
     const row = reviveBlobs(raw) as Record<string, any>;
@@ -412,7 +464,16 @@ export async function importIPhonie(file: Blob): Promise<IPhoneImportResult> {
   }
 
   if (!result.note) {
-    result.note = `搬过来了：${result.roles} 个角色绑定 · ${result.voices} 个音色收藏 · ${result.sounds} 个音效${result.keys ? ` · ${result.keys} 把密钥` : ''}。`;
+    const bits = [
+      result.roles ? `${result.roles} 个角色音色` : '',
+      result.audio ? `${result.audio} 条收藏的语音` : '',
+      result.sounds ? `${result.sounds} 个音效` : '',
+      result.voices ? `${result.voices} 段参考音频` : '',
+      result.keys ? `${result.keys} 把密钥` : '',
+    ].filter(Boolean);
+    result.note = bits.length
+      ? `搬过来了：${bits.join(' · ')}。收藏的语音按我们自己的规则重算过缓存 key：同一句、同一音色、同样的设置就能直接播、不再花钱；对不上的也留在音频页里，能听。`
+      : '这份备份里没找到能搬的东西：确认导出时勾选了「设置、预设和角色音色」「收藏的语音」「音效」。';
   }
   return result;
 }

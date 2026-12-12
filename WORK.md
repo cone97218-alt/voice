@@ -51,7 +51,7 @@
 
 **接手顺序**：读 §6 准则 → 读 §7 清单里带 `◐` 的条目 → 读 §3.2 目录 → 动手。
 
-**当前版本**：`0.2.24`（2026-12-12 整楼播放 / 旁白 / 音效跟读 / 注入事件 / 相册联动 / 小手机备份迁移）。
+**当前版本**：`0.2.25`（2026-12-12 小手机备份导入对齐真实字段：收藏的语音→音频缓存、参考音频→音色；收藏不再被淘汰）。
 
 ---
 
@@ -83,6 +83,21 @@
 | 16 | 对外接口补两块 | `STVoice.story`（annotate / annotateRecent / cancelBatch / decorate）和 `STVoice.sfx`（reason / generate / names / missing），第三方脚本可以自己做「配音」按钮或批量标。 | `api.ts` |
 
 构建：`npx vue-tsc --noEmit` 0 error；`npm run build` 通过（bundle 307.4 KiB，build `42b695bf69374668`）。
+### 2026-12-12 · 小手机备份导入对齐真实字段（v0.2.25）
+
+> 用户澄清：只要**音色、收藏音效、已经生成的音频**，密钥自己填。核对小手机 `core/backup.js` + `core/library.js` 后发现两处映射错了，改正。
+
+| # | 做了什么 | 细节 | 落地 |
+|---|---|---|---|
+| 1 | **`favorites` 不是音色池，是"收藏的语音"（音频）** | 小手机 `library.js` 里 `favorites` 行是 `{id,requestKey,role,text,translation,engine,model,voice,blob,type,size,createdAt}`——收藏的是**生成出来的音频**。现在导入时用它重算**我们自己的**缓存 key（`peekKey({engine,model,voice,text,emotion,language})`），同一句、同一音色、同样的设置就能直接播、不再花钱；算不出 key 的用 `ip_<id>` 兜底，仍留在音频页里能听。原 key 记在 `meta.legacyKey` 备查。 | `core/backup.ts`、`core/cache.ts` |
+| 2 | **参考音频（`references`）→ 音色收藏** | `settings` 部分会带 `references` 这个 media store（配音用的参考音频）。现在搬成我们的 `FavoriteVoice`（`source:'reference'`、带 `refAudio`）。 | 同上 |
+| 3 | **收藏的音频不再被淘汰** | `trim()` 原来不认 `favorite` 标记（注释说保护、代码没做），现在真的跳过 `favorite === true` 的行——搬过来的收藏不会被"按最旧删"删掉。 | `core/cache.ts` |
+| 4 | 导入结果说人话 | 报告搬了几条：角色音色 / 收藏的语音 / 音效 / 参考音频；一条都没搬时明确提示"导出时要勾「设置、预设和角色音色」「收藏的语音」「音效」"。 | `core/backup.ts`、`ui/SettingsView.vue` |
+
+⚠ 小手机的备份**不包含"全部已生成音频"**（没有缓存部件），只包含你**点过收藏**的那些（`收藏的语音`）。要搬音频得先在旧设备上把它们收藏。
+
+构建：`npx vue-tsc --noEmit` 0 error；`npm run build` 通过（bundle 363.7 KiB，build `dd2cda06513a3a8b`）。
+
 ### 2026-12-12 · 整楼播放 / 旁白 / 音效跟读 / 注入事件 / 相册只接 voice / 小手机备份迁移（v0.2.24）
 
 > 用户要求：把 §11.9 剩下的都写掉、一次给；并说明"相册和 voice 都是自己写的，把相册里原来接小手机的接口改成接我们的"；另外要迁移旧数据，字段得对得上。
@@ -2021,8 +2036,9 @@ v0.2.23 起做法：
 | `data.settings.routes[]` | `roles[]` | `name/alias/voice/model/language/speed/volume/testLine` 照搬；`engine` 的 `mini→minimax`、`eleven→elevenlabs`；作用域默认落「全局」 |
 | `data.settings.presets[0].format` | `general.dialogueFormat` | 只有编译得过才用（`<tts>` 和 `<i-tts>` 都认） |
 | `data.settings.general.*` | `general.*` | `shortTags / defaultLanguage / voiceEnabled→storyVoice / stripVoice / voiceExample / cacheEnabled / sfxVolume / ambienceVolume` |
-| `data.favorites[]` | 音色库（IDB `voices`） | `id = engine:voice`；`note/tags/lang/exclusiveTo` 照搬；参考音频（`$blob`）也解出来 |
+| `data.references[]` | 音色收藏（IDB `voices`） | 参考音频（`$blob`）解出来，`source:'reference'`，带 `refAudio` |
+| **`data.favorites[]`（收藏的语音）** | **音频缓存（IDB `audio`）** | 小手机的 favorites 是**音频**：`{role,text,engine,model,voice,blob}`。用 `peekKey()` 按我们的规则重算缓存 key；算不出用 `ip_<id>` 兜底；`favorite:true`（不会被淘汰），原 key 记 `meta.legacyKey` |
 | `data.sounds[]` | 音效库（IDB `sounds`） | `type` 里的 `ambience`/`bed`/`dot` → `kind`/`layer`；`strength` 的 `light/heavy` 或 `轻/重` 都认；ElevenLabs 来源 → `source:'eleven'`；`seconds/describe/group` 照搬 |
 | `data.keys[]` | 引擎连接里的 `keys` | 明文数组才搬；**加密导出**（`{sealed:…}`）会明确提示"需要在新设备重新填一次" |
 
-旧的**音频缓存**不搬（缓存 key 是各家自己的请求哈希，跨脚本对不上）：搬过来之后第一次播放会重新生成，之后照常进缓存。
+旧的**音频缓存**（没收藏的那些）不搬：小手机的备份部件里根本没有缓存这一项。
