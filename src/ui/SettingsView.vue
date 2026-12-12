@@ -1,4 +1,4 @@
-﻿<script setup lang="ts">
+<script setup lang="ts">
 import { computed, reactive, ref } from 'vue';
 import Field from './Field.vue';
 import Icon from './Icon.vue';
@@ -196,9 +196,10 @@ const SECTIONS: Section[] = [
     title: '外观',
     fold: false,
     fields: [
-      { key: 'theme', label: '主题', type: 'select', value: 'system', options: [['system', '跟随酒馆'], ['light', '浅色'], ['dark', '深色']] },
+      { key: 'theme', label: '外观', type: 'select', value: 'system', options: [['system', '跟随酒馆'], ['light', '浅色'], ['dark', '深色']] },
     ],
   },
+  { id: 'story', title: '正文配音', fold: true, slot: 'story', summary: () => '台词格式 · 朗读规则' },
   {
     id: 'lang',
     title: '语言与试听台词',
@@ -235,7 +236,6 @@ const SECTIONS: Section[] = [
     slot: 'style',
     summary: () => (settings.value.general.customCss ? `已导入 ${settings.value.general.customCss.length} 字符` : '默认外观'),
   },
-  { id: 'story', title: '正文配音', fold: true, slot: 'story', summary: () => '台词格式 · 朗读规则' },
   { id: 'data', title: '数据', fold: true, slot: 'data' },
 ];
 
@@ -518,38 +518,7 @@ function resetAll(): void {
         </button>
       </div>
 
-      <div class="vv-set-row is-switch">
-        <div class="vv-set-text">
-          <span>提前生成</span>
-          <small>新楼层出现时顺序把台词做出来（低优先级）；关掉只在点击时生成</small>
-        </div>
-        <button
-          type="button"
-          class="vv-switch"
-          :class="{ 'is-on': settings.general.storyPrefetch }"
-          :aria-pressed="settings.general.storyPrefetch"
-          @click="patch('storyPrefetch', !settings.general.storyPrefetch)"
-        >
-          <span />
-        </button>
-      </div>
-      <div class="vv-set-row is-switch">
-        <div class="vv-set-text">
-          <span>自动标注</span>
-          <small>正文出来之后自动向标注模型发一次请求（只标注台词和音效，不生成语音）；关掉就是手动标注</small>
-        </div>
-        <button
-          type="button"
-          class="vv-switch"
-          :class="{ 'is-on': settings.general.storyAuto }"
-          :aria-pressed="settings.general.storyAuto"
-          @click="patch('storyAuto', !settings.general.storyAuto)"
-        >
-          <span />
-        </button>
-      </div>
-
-      <div class="vv-set-row is-switch">
+            <div class="vv-set-row is-switch">
         <div class="vv-set-text">
           <span>自动配音</span>
           <small>台词标完后自动请求语音（拓展二）；关掉就等你点声波</small>
@@ -638,23 +607,7 @@ function resetAll(): void {
         </button>
       </div>
 
-      <div class="vv-set-row is-switch">
-        <div class="vv-set-text">
-          <span>发给模型时去掉旧配音标签</span>
-          <small>旧楼层只发中文译文，标签和原文都不发：省上下文，模型也不会照着旧楼层学格式</small>
-        </div>
-        <button
-          type="button"
-          class="vv-switch"
-          :class="{ 'is-on': settings.general.stripVoice }"
-          :aria-pressed="settings.general.stripVoice"
-          @click="patch('stripVoice', !settings.general.stripVoice)"
-        >
-          <span />
-        </button>
-      </div>
-
-      <div class="vv-set-row is-column">
+            <div class="vv-set-row is-column">
         <div class="vv-set-text">
           <span>额外剥离</span>
           <small>一行一条：&lt;details&gt; 表示整段删掉同名成对标签；/正则/gi 按正则删。只影响发给正文聊天模型的副本，标注模型看的是原文。</small>
