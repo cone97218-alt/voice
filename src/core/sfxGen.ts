@@ -2,6 +2,7 @@ import { getSTContext } from './env';
 import { HttpError, httpReason, request } from './http';
 import { maskKey } from './keys';
 import { getSettings } from './settings';
+import { parseSounds, soundName } from './sounds';
 
 /**
  * 现场生成音效（WORK.md §6.9 G7）：**借 ElevenLabs 的 sound-generation**，
@@ -17,15 +18,19 @@ import { getSettings } from './settings';
 
 const BASE = 'https://api.elevenlabs.io';
 const MIN_SECONDS = 0.5;
-const MAX_SECONDS = 22;
+const MAX_SECONDS = 30;
+const MAX_TEXT = 450;
+const MODEL = 'eleven_text_to_sound_v3';
 
 export interface SfxGenOptions {
   /** 英文/中文描述都行，ElevenLabs 对英文描述更准 */
   prompt: string;
-  /** 想要多长（秒）；服务端会自己决定，这个只是"期望" */
+  /** 想要多长（秒）；0 / 缺省 = 让 ElevenLabs 自己定 */
   seconds?: number;
-  /** 提示词影响度 0–1：越高越照描述来，越低越发散 */
+  /** 提示词影响度 0–1：越高越照描述来，越低越发散（默认 0.3） */
   influence?: number;
+  /** 要循环（氛围音常用）；wav 不能循环 */
+  loop?: boolean;
   signal?: AbortSignal;
 }
 
@@ -34,6 +39,19 @@ export interface SfxGenResult {
   mime: string;
   /** 实际用了哪把密钥的尾号，方便核对 */
   keyTail: string;
+  /** 这次花了多少额度（ElevenLabs 的 character-cost 头，拿不到就是 0） */
+  cost: number;
+}
+
+/** 描述清洗：去代码围栏、去 "Prompt:" 前缀、去包裹引号、压空白（照小手机 sfxPromptText） */
+export function cleanPrompt(text: unknown): string {
+  return String(text ?? '')
+    .replace(/^```[\s\S]*?\n|```$/g, '')
+    .replace(/^\s*(?:prompt|描述)\s*[:：]\s*/i, '')
+    .replace(/^["'“”「」]+|["'“”「」]+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, MAX_TEXT);
 }
 
 function elevenConn(): Record<string, any> | null {
@@ -72,17 +90,21 @@ const clamp = (value: number, min: number, max: number): number => Math.min(max,
 export async function generateSfx(options: SfxGenOptions): Promise<SfxGenResult> {
   const reason = sfxGenReason();
   if (reason) throw new Error(reason);
-  const text = String(options.prompt || '').trim();
+  const text = cleanPrompt(options.prompt);
   if (text.length < 2) throw new Error('描述太短了：写一句“雨点打在窗玻璃上”这种');
-  if (text.length > 450) throw new Error('描述太长（ElevenLabs 最多 450 字），精简一下');
 
   const conn = elevenConn()!;
   const keys = keyOrder(conn);
-  const body = JSON.stringify({
+  const seconds = Number(options.seconds) || 0;
+  const payload: Record<string, unknown> = {
     text,
-    duration_seconds: clamp(Number(options.seconds) || 4, MIN_SECONDS, MAX_SECONDS),
-    prompt_influence: clamp(Number(options.influence ?? 0.5), 0, 1),
-  });
+    model_id: MODEL,
+    // 默认 0.3（照小手机）：太高会非常死板
+    prompt_influence: clamp(Number(options.influence ?? 0.3), 0, 1),
+  };
+  if (seconds > 0) payload.duration_seconds = clamp(seconds, MIN_SECONDS, MAX_SECONDS);
+  if (options.loop) payload.loop = true;
+  const body = JSON.stringify(payload);
   const url = `${baseOf(conn)}/v1/sound-generation?output_format=mp3_44100_128`;
 
   let lastError: unknown = null;
@@ -105,10 +127,12 @@ export async function generateSfx(options: SfxGenOptions): Promise<SfxGenResult>
       }
       const bytes = new Uint8Array(await response.arrayBuffer());
       if (!bytes.length) throw new Error('服务没有返回音频');
+      const cost = Number(response.headers.get('character-cost'));
       return {
         blob: new Blob([bytes as unknown as BlobPart], { type: 'audio/mpeg' }),
         mime: 'audio/mpeg',
         keyTail: key.slice(-4),
+        cost: Number.isFinite(cost) && cost >= 0 ? cost : 0,
       };
     } catch (error) {
       if (error instanceof DOMException) throw error;
@@ -125,8 +149,6 @@ export async function generateSfx(options: SfxGenOptions): Promise<SfxGenResult>
   throw new Error(`ElevenLabs 生成音效失败：${detail}`);
 }
 
-const SFX_TAG = /<(sfx|ambience)>([^<|]*?)(?:\|([^<]*?))?<\/\1>/g;
-
 /** 正文明里用到的音效名（去重、保持出现顺序）——"缺失音效"从这上面算。 */
 export function chatSoundNames(): string[] {
   const ctx = getSTContext() as any;
@@ -135,16 +157,13 @@ export function chatSoundNames(): string[] {
   const out: string[] = [];
   for (const message of chat) {
     const text = String(message?.mes || '');
-    if (!text.includes('<sfx>') && !text.includes('<ambience>')) continue;
-    SFX_TAG.lastIndex = 0;
-    let hit = SFX_TAG.exec(text);
-    while (hit) {
-      const name = String(hit[2] || '').trim();
-      if (name && !seen.has(name)) {
+    if (!/<(?:sfx|ambience)\b/i.test(text)) continue;
+    for (const tag of parseSounds(text)) {
+      const name = soundName(tag.name);
+      if (name && !tag.stop && !seen.has(name)) {
         seen.add(name);
         out.push(name);
       }
-      hit = SFX_TAG.exec(text);
     }
   }
   return out;

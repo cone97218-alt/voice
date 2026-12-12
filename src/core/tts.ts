@@ -192,6 +192,92 @@ function reasonOf(def: EngineDef<any>, error: unknown, keys: string[]): string {
   return error instanceof Error ? error.message : String(error || '生成失败');
 }
 
+/* ── 字段自愈（照小手机 providers.js 的 refused 集合） ───────────────────
+   有的模型不认某个参数（典型：ElevenLabs v4 收到 `voice_settings.style`、
+   v3 收到 `similarity_boost`、multilingual_v2 收到 `language_code`），
+   服务会回 400「Providing X is not supported with the 'M' model」。
+   这里去掉那一项、同一把钥匙重发一次，并按「引擎:模型」记住，
+   下一句直接不发。**不写进设置**：用户界面上看到的参数值不变。 */
+
+const healed = new Map<string, Set<string>>();
+
+function healedOf(engineId: string, model: string): Set<string> {
+  const key = `${engineId}:${model}`;
+  let set = healed.get(key);
+  if (!set) {
+    set = new Set();
+    healed.set(key, set);
+  }
+  return set;
+}
+
+/** 从 400 的报文里抠出"不支持的那个字段名" */
+export function unsupportedField(body: string): string {
+  const hit = /Providing\s+([A-Za-z0-9_.\[\]]+?)\s+is\s+not\s+supported\s+with\s+(?:the\s+)?'?([A-Za-z0-9_.-]+)'?\s*model/i.exec(
+    String(body || ''),
+  );
+  return hit ? hit[1] : '';
+}
+
+/** 把记住的字段从请求体里删掉（`voice_settings.speed` 删子键，删空后连父键一起删） */
+function withFieldsDropped(built: BuiltRequest, fields: Set<string>): BuiltRequest {
+  if (!fields.size || !built.body) return built;
+  let data: any;
+  try {
+    data = JSON.parse(built.body);
+  } catch {
+    return built;
+  }
+  if (!data || typeof data !== 'object') return built;
+  let changed = false;
+  for (const field of fields) {
+    if (field.includes('.')) {
+      const dot = field.indexOf('.');
+      const root = field.slice(0, dot);
+      const leaf = field.slice(dot + 1);
+      const branch = data[root];
+      if (branch && typeof branch === 'object' && leaf in branch) {
+        delete branch[leaf];
+        if (!Object.keys(branch).length) delete data[root];
+        changed = true;
+      }
+    } else if (field in data) {
+      delete data[field];
+      changed = true;
+    }
+  }
+  return changed ? { ...built, body: JSON.stringify(data) } : built;
+}
+
+/** 发一次并解码；非 2xx 抛带原文的 HttpError（自愈要用 body） */
+async function sendOnce(def: EngineDef<any>, built: BuiltRequest, signal?: AbortSignal): Promise<Uint8Array> {
+  const response = await request(built.url, { method: built.method, headers: built.headers, body: built.body, signal });
+  if (!response.ok) {
+    const body = await response.text().catch(() => '');
+    throw new HttpError(httpReason(response.status), response.status, body);
+  }
+  return def.decode ? def.decode(response, built) : new Uint8Array(await response.arrayBuffer());
+}
+
+/**
+ * 带自愈的发请求：400 + 「Providing X …」→ 记住、删掉、重发一次。
+ * 返回字节和**实际用的那个 built**（format / sampleRate 以它为准）。
+ */
+async function sendHealed(def: EngineDef<any>, engineId: string, model: string, built0: BuiltRequest, signal?: AbortSignal): Promise<{ bytes: Uint8Array; built: BuiltRequest }> {
+  const known = healedOf(engineId, model);
+  const built = withFieldsDropped(built0, known);
+  try {
+    return { bytes: await sendOnce(def, built, signal), built };
+  } catch (error) {
+    const field = error instanceof HttpError && error.status === 400 ? unsupportedField(error.body) : '';
+    if (!field || ['text', 'model_id'].includes(field) || known.has(field)) throw error;
+    known.add(field);
+    const retry = withFieldsDropped(built, new Set([field]));
+    console.warn(`[voice] ${def.name} 不认 ${field}，这次先不发（已记住，之后也不再发）`);
+    return { bytes: await sendOnce(def, retry, signal), built: retry };
+  }
+}
+
 export async function synthesize(options: SynthOptions): Promise<SynthResult> {
   const settings = getSettings();
   const route = options.role ? findRole(options.role) : null;
@@ -232,29 +318,15 @@ export async function synthesize(options: SynthOptions): Promise<SynthResult> {
     run: async (signal) => {
       let lastError: unknown = null;
       for (const keyValue of keys) {
-        const built: BuiltRequest = def.build(conn, req, keyValue || null);
         try {
-          const response = await request(built.url, {
-            method: built.method,
-            headers: built.headers,
-            body: built.body,
-            signal,
-          });
-          if (!response.ok) {
-            const body = await response.text().catch(() => '');
-            lastError = new HttpError(httpReason(response.status), response.status, body);
-            if (KEY_SWITCH.has(response.status) && keys.length > 1) {
-              markRefused(engineId, keyValue);
-              continue;
-            }
-            break;
-          }
-          const bytes = def.decode ? await def.decode(response, built) : new Uint8Array(await response.arrayBuffer());
+          const built0 = def.build(conn, req, keyValue || null);
+          const { bytes, built } = await sendHealed(def, engineId, model, built0, signal);
+          promoteKey(engineId, conn, keyValue || null);
           return toBlob(bytes, built.format, built.sampleRate, built.channels);
         } catch (error) {
           if (error instanceof DOMException) throw error;
           lastError = error;
-          // 网络类错误换密钥没意义，直接停
+          // 400 已经不是"钥匙"的问题（自愈里重试过了），按原样报
           if (!(error instanceof HttpError) || !KEY_SWITCH.has(error.status)) break;
           if (keys.length > 1) markRefused(engineId, keyValue);
         }
@@ -289,24 +361,10 @@ export async function audition(options: SynthOptions): Promise<Blob> {
   const keys = keyOrder(engineId, conn);
   let lastError: unknown = null;
   for (const keyValue of keys) {
-    const built = def.build(conn, req, keyValue || null);
     try {
-      const response = await request(built.url, {
-        method: built.method,
-        headers: built.headers,
-        body: built.body,
-        signal: options.signal,
-      });
-      if (!response.ok) {
-        const body = await response.text().catch(() => '');
-        lastError = new HttpError(httpReason(response.status), response.status, body);
-        if (KEY_SWITCH.has(response.status) && keys.length > 1) {
-          markRefused(engineId, keyValue);
-          continue;
-        }
-        break;
-      }
-      const bytes = def.decode ? await def.decode(response, built) : new Uint8Array(await response.arrayBuffer());
+      const built0 = def.build(conn, req, keyValue || null);
+      const { bytes, built } = await sendHealed(def, engineId, model, built0, options.signal);
+      promoteKey(engineId, conn, keyValue || null);
       return toBlob(bytes, built.format, built.sampleRate, built.channels);
     } catch (error) {
       if (error instanceof DOMException) throw error;
@@ -316,6 +374,19 @@ export async function audition(options: SynthOptions): Promise<Blob> {
     }
   }
   throw new Error(reasonOf(def, lastError, keysOf(conn)));
+}
+
+/**
+ * 成功之后把"正在用"的钥匙挪到这一把（照小手机的 nextKey/useKey）：
+ * 否则第一把坏钥匙永远排在最前面，每句话都要先吃一个 401。
+ */
+function promoteKey(engineId: string, conn: Record<string, any>, used: string | null): void {
+  if (!used) return;
+  const keys = keysOf(conn);
+  if (keys.length < 2) return;
+  const index = keys.indexOf(used);
+  if (index < 0 || index === Number(conn.current)) return;
+  updateConnection(engineId, { current: index });
 }
 
 /** 换密钥（界面上「用这个」）：写入设置并解除它的被拒状态。 */

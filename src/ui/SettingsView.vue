@@ -12,6 +12,8 @@ import { bootstrapEngines } from '@/engines';
 import { compileFormat, parseDialogue, renderDialogue, dialogueProblems, builtinVoiceFormat, DEFAULT_FORMAT } from '@/core/protocol';
 import { DEFAULT_RULES, RULE_TITLES, loadRules, rulesFor, saveRules, type RuleId } from '@/core/promptRules';
 import { annotateRecent, cancelBatch, type BatchProgress } from '@/core/story';
+import { downloadBackup, importAll } from '@/core/backup';
+import { applyUpdate, checkUpdate, rememberCheck } from '@/core/update';
 
 /**
  * 设置弹层：和具体引擎无关的全局项（WORK.md §6.11）。
@@ -48,6 +50,99 @@ async function runBatch(count: number, force = false): Promise<void> {
   Object.assign(batch, { done: 0, total: 0, mesid: -1, ok: 0, skip: 0, fail: 0, running: true });
   const progress = await annotateRecent(count, (next) => Object.assign(batch, next), force);
   Object.assign(batch, progress);
+}
+
+/* ── 全量备份 / 迁移（换设备用） ─────────────────────────────────────── */
+
+const backupBusy = ref<'' | 'export' | 'import'>('');
+const backupNote = ref('');
+
+async function doExportAll(): Promise<void> {
+  if (backupBusy.value) return;
+  backupBusy.value = 'export';
+  backupNote.value = '正在打包（音频多的时候要等一会儿）…';
+  try {
+    const counts = await downloadBackup();
+    backupNote.value = `打包好了：${counts.audio} 条音频 · ${counts.sounds} 个音效 · ${counts.voices} 个音色收藏。传到新设备再「导入全量备份」。`;
+    toast('success', '备份已开始下载');
+  } catch (error) {
+    backupNote.value = '';
+    toast('error', `导出失败：${error instanceof Error ? error.message : String(error)}`);
+  } finally {
+    backupBusy.value = '';
+  }
+}
+
+async function doImportAll(event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = '';
+  if (!file) return;
+  if (backupBusy.value) return;
+  backupBusy.value = 'import';
+  backupNote.value = '正在导入…';
+  try {
+    const result = await importAll(file, { merge: true });
+    backupNote.value = `导入完成（备份来自 v${result.version}）：${result.audio} 条音频 · ${result.sounds} 个音效 · ${result.voices} 个音色。已经是同一份的会跳过。`;
+    toast('success', '全量备份导入完成');
+    bootstrapEngines();
+  } catch (error) {
+    backupNote.value = '';
+    toast('error', `导入失败：${error instanceof Error ? error.message : String(error)}`);
+  } finally {
+    backupBusy.value = '';
+  }
+}
+
+/* ── 热更新 ─────────────────────────────────────────────────────────── */
+
+const updateBusy = ref<'' | 'check' | 'apply'>('');
+const updateNote = ref('');
+
+const checkTimeText = computed(() => {
+  const at = Number(settings.value.general.lastUpdateCheck) || 0;
+  if (!at) return '';
+  const minutes = Math.round((Date.now() - at) / 60000);
+  if (minutes < 1) return '刚刚';
+  if (minutes < 60) return `${minutes} 分钟前`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `${hours} 小时前`;
+  return `${Math.round(hours / 24)} 天前`;
+});
+
+async function doCheckUpdate(): Promise<void> {
+  if (updateBusy.value) return;
+  updateBusy.value = 'check';
+  updateNote.value = '正在连 GitHub…';
+  try {
+    const info = await checkUpdate();
+    rememberCheck();
+    updateNote.value = info.newer
+      ? `GitHub 上是最新的 v${info.latest}（build ${info.build.slice(0, 8)}），比现在这份新。点「现在更新」直接换。`
+      : `已经是最新的（v${info.latest} · build ${info.build.slice(0, 8)}）。`;
+  } catch (error) {
+    updateNote.value = '';
+    toast('error', error instanceof Error ? error.message : String(error));
+  } finally {
+    updateBusy.value = '';
+  }
+}
+
+async function doApplyUpdate(): Promise<void> {
+  if (updateBusy.value) return;
+  updateBusy.value = 'apply';
+  updateNote.value = '正在下载并替换…（替换后这一页会重新挂载）';
+  try {
+    const info = await applyUpdate();
+    rememberCheck();
+    updateNote.value = info.newer ? `已更新到 v${info.latest}。如果界面没变，刷新一下酒馆页面。` : '已经是最新的，不用更新。';
+    if (info.newer) toast('success', `已热更新到 v${info.latest}`);
+  } catch (error) {
+    updateNote.value = '';
+    toast('error', error instanceof Error ? error.message : String(error));
+  } finally {
+    updateBusy.value = '';
+  }
 }
 
 /** 折叠状态：只有「外观」是常开的 */
@@ -556,9 +651,35 @@ function resetAll(): void {
     <!-- 数据 -->
     <div v-if="section.slot === 'data' && isOpen(section.id)" class="vv-set-group">
       <p class="vv-hint">
-        密钥存在浏览器本地（跟随酒馆账号），音频缓存和用量记录在 IndexedDB 里，都不会上传。
+        密钥存在浏览器本地（跟随酒馆账号），音频缓存、音效库和用量记录在 IndexedDB 里，都不会上传。
         <span class="vv-mono">v{{ VERSION }} · {{ BUILD.slice(0, 8) }}</span>
       </p>
+
+      <div class="vv-section" style="margin: 10px 0 4px">
+        <span>换设备 / 迁移</span>
+        <i />
+      </div>
+      <p class="vv-hint">
+        换手机、或者从旧设备搬过来，用这一个 <code>.zip</code> 全带走：密钥、角色绑定、引擎参数、提示词块、朗读规则、
+        音色收藏、音效库、已经生成过的音频。旧设备上导出，新设备上导入就行。
+      </p>
+      <div class="vv-chips is-right">
+        <button class="vv-btn is-tiny is-primary" :disabled="backupBusy !== ''" @click="doExportAll">
+          <Icon name="download" :size="12" />
+          {{ backupBusy === 'export' ? '打包中…' : '导出全量备份' }}
+        </button>
+        <label class="vv-btn is-tiny">
+          <Icon name="upload" :size="12" />
+          导入全量备份
+          <input type="file" accept=".zip,application/zip" style="display: none" @change="doImportAll" />
+        </label>
+      </div>
+      <p v-if="backupNote" class="vv-hint">{{ backupNote }}</p>
+
+      <div class="vv-section" style="margin: 10px 0 4px">
+        <span>设置文件</span>
+        <i />
+      </div>
       <div class="vv-chips is-right">
         <button class="vv-btn is-tiny" @click="exportSettings">
           <Icon name="download" :size="12" />
@@ -573,6 +694,41 @@ function resetAll(): void {
           {{ confirmReset ? '再点一次确认恢复默认' : '恢复默认' }}
         </button>
       </div>
+
+      <div class="vv-section" style="margin: 12px 0 4px">
+        <span>热更新</span>
+        <i />
+      </div>
+      <p class="vv-hint">
+        当前 <b>v{{ VERSION }}</b> · build <code class="vv-mono">{{ BUILD.slice(0, 8) }}</code>
+        <span v-if="settings.general.lastUpdateCheck"> · 上次检查 {{ checkTimeText }}</span>
+      </p>
+      <div class="vv-set-row is-switch">
+        <div class="vv-set-text">
+          <span>启动时自动检查更新</span>
+          <small>只提示，不自动替换；有新版本时你去点「现在更新」</small>
+        </div>
+        <button
+          type="button"
+          class="vv-switch"
+          :class="{ 'is-on': settings.general.autoUpdate }"
+          :aria-pressed="settings.general.autoUpdate"
+          @click="patch('autoUpdate', !settings.general.autoUpdate)"
+        >
+          <span />
+        </button>
+      </div>
+      <div class="vv-chips is-right">
+        <button class="vv-btn is-tiny" :disabled="updateBusy !== ''" @click="doCheckUpdate">
+          <Icon name="refresh" :size="12" />
+          {{ updateBusy === 'check' ? '检查中…' : '检查更新' }}
+        </button>
+        <button class="vv-btn is-tiny is-primary" :disabled="updateBusy !== '' " @click="doApplyUpdate">
+          <Icon name="sparkles" :size="12" />
+          {{ updateBusy === 'apply' ? '更新中…' : '现在更新' }}
+        </button>
+      </div>
+      <p v-if="updateNote" class="vv-hint">{{ updateNote }}</p>
     </div>
   </div>
 </template>

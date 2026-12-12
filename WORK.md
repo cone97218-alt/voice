@@ -51,7 +51,7 @@
 
 **接手顺序**：读 §6 准则 → 读 §7 清单里带 `◐` 的条目 → 读 §3.2 目录 → 动手。
 
-**当前版本**：`0.2.22`（2026-12-12 对照小手机：协议解析全量移植、`i-tts` 兼容、发送前剔标签、音效语义对齐）。
+**当前版本**：`0.2.23`（2026-12-12 引擎层照小手机重写、热更新、全量备份迁移）。
 
 ---
 
@@ -83,6 +83,25 @@
 | 16 | 对外接口补两块 | `STVoice.story`（annotate / annotateRecent / cancelBatch / decorate）和 `STVoice.sfx`（reason / generate / names / missing），第三方脚本可以自己做「配音」按钮或批量标。 | `api.ts` |
 
 构建：`npx vue-tsc --noEmit` 0 error；`npm run build` 通过（bundle 307.4 KiB，build `42b695bf69374668`）。
+### 2026-12-12 · 引擎层照小手机重写 + 热更新 + 全量备份迁移（v0.2.23）
+
+> 用户要求：把剩下的一次解决，只做"对照小手机核实"，不用我测试；顺便加**热更新**开关，并问"能不能复用旧 iPhone 里的密钥/音色/音效/已生成音频"。
+
+| # | 做了什么 | 细节 | 落地 |
+|---|---|---|---|
+| 1 | **Fish 双通道** | 读官方 `GET https://api.fish.audio/compat/v1/models`（30 分钟缓存，失败保留出厂集合 `s2.1-pro / s2.1-pro-free / s2-pro / s1`）决定走哪条：compat `/compat/v1/audio/speech`（浏览器可直连，body 是 `input/voice/response_format` + `provider.options['fish-audio']` 的点号参数）还是原生 `/v1/tts`（字段平铺 + `model` 请求头，`drama-3 / s3-pro` 走这条）。采样率按格式过滤（mp3 只 32k/44.1k、opus 只 48k），`normalize_loudness` 只给 s2 系列，`mp3_bitrate` 只给 mp3，并补了 `chunk_length / min_chunk_length / max_new_tokens / early_stop_threshold`。音色 info 加 ♥ 数。 | `engines/fish.ts` |
+| 2 | **豆包改 v3 协议**（原来是 v1，等于没接对） | `/api/v3/tts/unidirectional`（默认走 `/proxy/` 前缀）+ `X-Api-Resource-Id / X-Api-Request-Id / X-Api-Key`（旧版 `X-Api-App-Id + X-Api-Access-Key`）+ `user/req_params`；情绪进 `additions.context_texts`（≤6 字且不像说戏就补成"用…的语气说"），只在合成 2.0 / 复刻 2.0 表现力版下发；`post_process.pitch`；回答是**连续 JSON 帧**（`code 0 / 20000000`，base64），自己写状态机解析（字符串里的括号不算、断流报"没有完成标记"）。模型表补 `-concurr`。 | `engines/doubao.ts` |
+| 3 | **MiMo 改成真实接口**（原来整家是编的） | `POST https://api.xiaomimimo.com/v1/chat/completions` + Bearer；`mimo-v2.5-tts / -voicedesign / -voiceclone`；`messages: [user=风格说明或音色描述, assistant=台词（情绪写句首 `(开心)`）]` + `audio:{format:'wav', voice}`；音频在 `choices[0].message.audio.data`（base64）；内置 9 个音色（冰糖/茉莉/苏打/白桦/Mia/Chloe/Milo/Dean/mimo_default），音色 id 不对会直接说清楚。 | `engines/mimo.ts` |
+| 4 | **ElevenLabs 按模型门控** | 模型表换成 9 个（默认 `eleven_v4`）；`voice_settings` 按模型只发它认的：v4 → stability+similarity，v3 → 只 stability 且取 0/0.5/1，flash → 不要 style/boost，`multilingual_v2` → 不发 `language_code`，v3/v4 不发 speed；默认值不发（`enable_logging` 只在 false 时进 query）；参数名改 `output_format`，**补 `sampleRate`**（pcm/ulaw/alaw 自封 WAV 才对得上采样率）；中转 base 去掉尾部 `/v1|/v2`；v3/v4 情绪写 `[word]` 前缀；余额补 `tier / resetAt`（`Balance` 扩了字段）。 | `engines/elevenlabs.ts`、`engines/types.ts` |
+| 5 | **400 字段自愈** | `core/tts.ts` 新增 `sendHealed()`：400 且报文含「Providing X is not supported with the 'M' model」→ 记住「引擎:模型 → 字段」、把该字段从请求体删掉（`voice_settings.speed` 这种删子键，删空连父键一起删）、**同一把钥匙重发一次**；之后同一模型不再发这个字段。只处理顶层/一层嵌套，不改用户设置。 | `core/tts.ts` |
+| 6 | **密钥池：成功即前移** | 哪把钥匙成功，就把 `current` 挪到它（照小手机 `nextKey`）：否则第一把坏钥匙永远排第一，每句话都先吃一个 401。 | `core/tts.ts` |
+| 7 | **热更新** | 新模块 `core/update.ts`：拉 `dist/version.json` 比 build → 有新版本再拉 `dist/st-voice.js` → 先调上一份实例的 dispose → `new Function(code)()` 就地换掉（不用刷新）。设置 → 数据 里：`当前版本/build`、`检查更新`、`现在更新`、`启动时自动检查更新`（只提示不自动替换）、上次检查时间。CSP 拦 `new Function` 时会明确报错。 | `core/update.ts`、`ui/SettingsView.vue`、`main.ts` |
+| 8 | **全量备份 / 换设备迁移**（回答"能不能复用旧 iPhone 的数据"） | 新模块 `core/backup.ts` + store-only ZIP 读回（`core/zipread.ts`）：一个 `.zip` 里装 **设置 + 角色 + 提示词块 + 朗读规则 + 音频缓存（含收藏标记）+ 音效库（含时长/来源/描述）+ 音色收藏（含参考音频）**，导出→导入就搬完；导入是合并（同 key / 同 id 跳过），旧设备上导出、新设备上导入。设置 → 数据 → 「换设备 / 迁移」。 | `core/backup.ts`、`core/zipread.ts`、`ui/SettingsView.vue` |
+| 9 | **音效生成参数对齐** | `influence` 默认 0.3（原来 0.5）；时长支持 **0 = 自动**、上限 30 秒；`model_id = eleven_text_to_sound_v3`；`loop` 可选；描述清洗（去围栏/去 `Prompt:`/去引号/压空白、≤450 字）；读响应头 `character-cost` 报出花了多少额度。 | `core/sfxGen.ts`、`ui/Sfx.vue` |
+| 10 | 音效库/缺失音效改用同一套解析 | `chatSoundNames()` 改用 `parseSounds()`（认属性、`|轻`、`<ambience>停</ambience>`），名字走 `soundName()` 归一，和小手机一致。 | `core/sfxGen.ts` |
+
+构建：`npx vue-tsc --noEmit` 0 error；`npm run build` 通过（bundle 345.2 KiB，build `e33f4cdb2cadb731`）。
+
 ### 2026-12-12 · 对照小手机逐项核对：`i-tts` 兼容 + 协议全量移植 + 发送前剔标签（v0.2.22）
 
 > 用户要求：**逐个对照小手机的脚本**（它是完整版，我们是复刻版，行为要大致一致），另外**标签兼容 `i-tts`**。
@@ -1926,14 +1945,12 @@ _最后核对：2026-12-12，对照代码逐条核过。此后每次改代码都
 > 派了 4 个只读考古任务通读 `_refs/ST-iPhonie`（播放层 / 引擎层 / UI 层 / 注入层）。下面按建议的补课顺序排。
 > v0.2.22 已对齐的不再列，这里全是**还没做**的。
 
-**引擎层（最影响"能不能出声"）**
-1. `Fish` 双通道：小手机按 `/compat/v1/models` 分流 `/compat/v1/audio/speech`（网页可直连）与 `/v1/tts`（要代理），我们全走 `/v1/tts` → `s2.1-pro` 这类在没开跨域的酒馆里发不出去。
-2. `ElevenLabs` 按模型门控 + 400 字段自愈：v3 只发 `stability`（0/0.5/1）、v4 只发 `stability+similarity`、`multilingual_v2` 不发 `language_code`、默认值不进 body；400「Providing X is not supported」→ 去掉该字段重发一次并记住。我们任何模型都发全套 → v3/v4 直接 400。模型表也停在 v2 世代（缺 v3_conversational / v4 / v4_turbo），`baseOf` 只去尾部斜杠（填 `…/v1` 会变 `/v1/v1/…`）。
-3. `豆包` 是旧版 `/api/v1/tts` + `app:{appid,token,cluster}`；小手机是 `/api/v3/tts/unidirectional` + `X-Api-Resource-Id`/`X-Api-Key` + `req_params` + `context_texts`（情绪→语音指令），回答是连续 JSON 帧。我们把指令拼进正文 `【…】`，**会被念出来**。
-4. `MiMo` **整家是编的**：真实是 `https://api.xiaomimimo.com/v1/chat/completions`、模型 `mimo-v2.5-tts` / `-voicedesign` / `-voiceclone`、`{model, messages:[{user: 风格}, {assistant: 台词}], audio:{format:'wav', voice}}`、9 个内置音色（冰糖/茉莉/苏打/白桦/Mia/Chloe/Milo/Dean/mimo_default）、情绪写句首 `(开心)`、音频在 `choices[0].message.audio.data`。
-5. `MiniMax` 缺 `timbre_weights`（混合 ≤4）、`pronunciation_dict`、`latex_read`、`subtitle_*`、`output_format=url`、流式。
-6. 自定义接口：小手机是模板引擎（url/method/body/bodyType/headers 占位符、`answer` 判定 audio/url/base64/gradio、`listUrl/listPath`、Gradio 上传、504 重试、按 set 分密钥），我们只有写死的 openai/fish 两种 body。
-7. 密钥存独立 IndexedDB（小手机 `st-iphonie-keys`）+ 旧数据迁移 + 待写兜底；我们塞在 localStorage 的整份 settings 里，配额满会整份设置写不进去。另外小手机界面上能看到"这把被拒过"。
+**引擎层** —— ✅ v0.2.23 已对齐：Fish 双通道（compat 直连 + 原生）、豆包 v3 协议、MiMo 真实 chat/completions、ElevenLabs 9 个模型 + 按模型门控 + 400 字段自愈、密钥成功前移。**还差**：
+1. `MiniMax` 缺 `timbre_weights`（混合音色 ≤4）、`pronunciation_dict.tone`、`latex_read`、`subtitle_*`、`output_format=url`、流式（`stream` + `stream_options.exclude_aggregated_audio`）。
+2. 自定义接口还不是模板引擎（小手机支持 url/method/body/bodyType/headers 占位符、`answer` 判定 audio/url/base64/gradio、`listUrl/listPath`、Gradio 上传、504 重试、按 set 分密钥）；我们只有 openai / fish 两种写死 body。
+3. `ElevenLabs` 还缺：`eleven_v4_turbo` 的 **WebSocket** 通道（`new WebSocket` + 首帧放 key + 分片收 base64 + pcm 自封 WAV）、`optimize_streaming_latency` 的实际流式、`/v1/models` 模型目录、音色游标分页（现在只取第一页）、`ulaw_8000/alaw_8000` 的 G.711 解码接线。
+4. `Fish` 还缺：参考音频（`references` ≤10 条，替代音色）、发音词典（references / inline）、`features` 行、订阅通道（MCP）。
+5. 密钥仍然存在 localStorage 的 settings 里（小手机是独立 IndexedDB + 迁移 + 待写兜底），配额满会整份设置写不进去；界面上也还看不到"这把被拒过"。
 
 **播放层**
 8. **整条播放**（队列 + 一句播完自动下一句 + 播放中预读下一句 + 暂停/继续/停止 + 中断续播）；我们只有单句。
@@ -1961,4 +1978,17 @@ _最后核对：2026-12-12，对照代码逐条核过。此后每次改代码都
 24. 设置里缺：sfx/ambience 两个音量推子、声波动效开关、隐藏正文按钮、台词小窗、缓存面板。
 25. 音效页缺：批量多选、拖拽分组、按场景自动归类（141 个内置名的映射表）、音效包导入导出、名字详情页（改名=改所有自己的版本）、缺声音的三个动作。
 
-**已知语义冲突（改代码前先对齐）**：`volume`（引擎参数 → 已是播放增益 ✅）、`strength`（light/heavy → 已是 轻/重 ✅）、`layer`（sfx 也有 → 已清 ✅）、`key`（role|emotion|text vs 请求哈希）、`enabled`（共用 storyVoice vs sounds.enabled）、"配音"按钮（标注 vs 标注+预热）。
+**已知语义冲突（改代码前先对齐）**：`volume`（引擎参数 → 已是播放增益 ✅）、`strength`（light/heavy → 已是 轻/重 ✅）、`layer`（sfx 也有 → 已清 ✅）、`key`（role|emotion|text vs 请求哈希：**仍是两套**，状态灯用内存 key、缓存用请求哈希）、`enabled`（共用 storyVoice vs sounds.enabled）、"配音"按钮（标注 vs 标注+预热）。
+
+### 11.10 换设备 / 迁移（回答"旧 iPhone 的数据能不能复用"）
+
+**能，但要经过一次"导出→导入"**：数据（密钥、音色、音效、已生成的音频）存在**那台设备的浏览器**里（localStorage + IndexedDB），换设备/换浏览器不会自动跟过来，跨设备也读不到。
+v0.2.23 起做法：
+
+1. **旧 iPhone**：打开 voice，设置 → 数据 → 「导出全量备份」，得到一个 `voice-backup-<日期>.zip`（里面是设置/角色/提示词/规则 + 音频缓存 + 音效库 + 音色收藏）。把它用 AirDrop / 微信 / iCloud 传到新设备。
+2. **新设备**：设置 → 数据 → 「导入全量备份」，选那个 zip。合并式导入：同 key / 同 id 跳过，不会覆盖新设备已有的东西。
+3. 只想搬**设置**（密钥 / 角色 / 引擎参数）时，用「导出设置 / 导入设置」那个 `.json` 就够了，体积小得多。
+
+⚠ 前提：旧设备上的 voice 版本要能导出（v0.2.23 才有全量备份）。如果旧 iPhone 上还是更老的版本，两条路：
+- 先在旧 iPhone 上用「热更新 → 现在更新」升到最新版（设置 → 数据），再导出；
+- 或者老版本也能导的：设置 → 导出设置（json，含密钥/角色）+ 音效页逐个导入音频 + 音频页「导出」（zip，只有音频）。

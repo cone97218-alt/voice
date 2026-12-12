@@ -10,6 +10,7 @@ import { createApi, emitSettings, notifyOpen, notifyReady, type OpenOptions, typ
 import { attachStory, detachStory, refreshStory } from './core/story';
 import { attachOutgoing, detachOutgoing, stripChat } from './core/outgoing';
 import { attachPrompts, detachPrompts, loadBlocks, pushPrompts } from './core/prompts';
+import { autoCheckOnStart } from './core/update';
 
 /**
  * 入口。酒馆助手把整份 bundle 当全局脚本执行，这里做四件事：
@@ -215,6 +216,8 @@ try {
   /* 还没有块就算了 */
 }
 attachPrompts();
+// 装了「启动时自动检查更新」就在后台问一句 GitHub（只提示，不自动替换）
+void autoCheckOnStart();
 /**
  * 酒馆的 manifest 式生成拦截器（`generate_interceptor`）要找的是全局函数。
  * 我们是以全局脚本加载的，正常情况下用不到；但有的整合版会统一转发，

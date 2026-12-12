@@ -69,6 +69,13 @@ export interface Balance {
   /** 直接显示给用户的一句话 */
   text: string;
   left?: number;
+  used?: number;
+  limit?: number;
+  /** 下次重置时间戳（毫秒；0 = 未知） */
+  resetAt?: number;
+  /** 套餐档位 / 状态（ElevenLabs 的 tier、status） */
+  tier?: string;
+  status?: string;
 }
 
 export interface EngineContext {

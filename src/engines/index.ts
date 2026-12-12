@@ -1,5 +1,5 @@
 import { listEngines, registerEngine, unregisterEngine } from './registry';
-import { fishEngine } from './fish';
+import { fishEngine, primeFishCatalog } from './fish';
 import { minimaxEngine } from './minimax';
 import { makeCustomEngine } from './custom';
 import { elevenEngine } from './elevenlabs';
@@ -22,6 +22,8 @@ export function bootstrapEngines(): void {
   registerEngine(elevenEngine);
   registerEngine(mimoEngine);
   registerEngine(doubaoEngine);
+  // Fish 的通道分流靠官方模型目录（s2.1-pro 走 compat 才能直连）；后台拉一次，失败就用出厂集合
+  void primeFishCatalog();
 }
 
 export { getEngine, listEngines, registerEngine, unregisterEngine } from './registry';

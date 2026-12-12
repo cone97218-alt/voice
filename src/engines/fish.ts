@@ -100,33 +100,105 @@ function isOpenAiRelay(conn: FishConn): boolean {
   return conn.relayApi === 'openai';
 }
 
+/* ── 通道判定：compat（网页可直连） / 原生（要代理） ─────────────────────
+   小手机按官方模型目录分流：`s2.1-pro`、`s2.1-pro-free`、`s2-pro`、`s1` 走
+   `/compat/v1/audio/speech`（浏览器能直连），`drama-3`、`s3-pro*` 走 `/v1/tts`（要转发）。
+   目录读 `/compat/v1/models`（固定官方域名、不需要密钥），缓存 30 分钟，读不到就用出厂集合。 */
+
+const COMPAT_DEFAULT = ['s2.1-pro', 's2.1-pro-free', 's2-pro', 's1'];
+let compatSet = new Set<string>(COMPAT_DEFAULT);
+let catalogAt = 0;
+let cataloging: Promise<void> | null = null;
+
+/** 这个模型走 compat 通道吗（浏览器能直连） */
+export function fishIsCompat(model: string): boolean {
+  return compatSet.has(String(model || '').trim());
+}
+
+/** 拉一次官方模型目录（30 分钟内不重复拉；失败保留旧集合） */
+export async function primeFishCatalog(force = false): Promise<void> {
+  if (!force && Date.now() - catalogAt < 30 * 60 * 1000) return;
+  if (cataloging) return cataloging;
+  cataloging = (async () => {
+    try {
+      const response = await fetch(`${FISH_API}/compat/v1/models`, { headers: {} });
+      if (!response.ok) return;
+      const json = (await response.json()) as any;
+      const list: string[] = (Array.isArray(json?.data) ? json.data : [])
+        .map((item: any) => String(item?.id || '').replace(/^fish-audio\//, ''))
+        .filter(Boolean)
+        .slice(0, 500);
+      if (list.length) compatSet = new Set(list);
+      catalogAt = Date.now();
+    } catch {
+      /* 读不到就用出厂集合 */
+    }
+  })();
+  try {
+    await cataloging;
+  } finally {
+    cataloging = null;
+  }
+}
+
 function authHeaders(_conn: FishConn, key: string | null): Record<string, string> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   if (key) headers.Authorization = `Bearer ${key}`;
   return headers;
 }
 
-/** 原生请求体：字段名就是 Fish 官方文档里的名字，别改。 */
-function nativeBody(conn: FishConn, req: SynthRequest, text: string): Record<string, unknown> {
+/** 采样率必须和格式对得上（mp3 只认 32k/44.1k，opus 只认 48k） */
+function sampleRateOf(conn: FishConn): number {
   const p = conn.params;
-  return {
-    text,
-    ...(req.voice ? { reference_id: req.voice } : {}),
-    format: p.format,
-    ...(p.format === 'mp3' ? { mp3_bitrate: p.mp3Bitrate } : {}),
-    sample_rate: p.sampleRate,
-    prosody: {
-      speed: p.speed,
-      volume: p.volume,
-      normalize_loudness: p.normalizeLoudness,
-    },
-    temperature: p.temperature,
-    top_p: p.topP,
-    latency: p.latency,
-    normalize: p.normalize,
-    condition_on_previous_chunks: p.conditionOnPrevious,
-    repetition_penalty: p.repetitionPenalty,
+  const rate = Number(p.sampleRate) || 44100;
+  if (p.format === 'mp3') return rate === 32000 ? 32000 : 44100;
+  if (p.format === 'opus') return 48000;
+  return Math.min(44100, Math.max(8000, rate));
+}
+
+/**
+ * 那条"所有生成参数"的集合（compat 走 `provider.options['fish-audio']` 里的点号键，
+ * 原生接口是同一批字段平铺 + 三处改名）。
+ */
+function tuning(conn: FishConn, model: string): Record<string, unknown> {
+  const p = conn.params;
+  const rate = sampleRateOf(conn);
+  const out: Record<string, unknown> = {
+    'prosody.speed': Number(p.speed) || 1,
+    'prosody.volume': Number(p.volume) || 0,
+    temperature: Number(p.temperature ?? 0.7),
+    top_p: Number(p.topP ?? 0.7),
+    sample_rate: rate,
+    latency: p.latency || 'normal',
+    chunk_length: 300,
+    min_chunk_length: 50,
+    max_new_tokens: 1024,
+    repetition_penalty: Number(p.repetitionPenalty ?? 1.2),
+    early_stop_threshold: 1,
+    normalize: p.normalize !== false,
+    condition_on_previous_chunks: p.conditionOnPrevious !== false,
   };
+  // 只有 s2 系列认统一响度
+  if (/^s2/i.test(model)) out['prosody.normalize_loudness'] = p.normalizeLoudness !== false;
+  // 码率只有 mp3 才发
+  if (p.format === 'mp3') out.mp3_bitrate = Number(p.mp3Bitrate) || 128;
+  return out;
+}
+
+/** 点号键 → 嵌套对象（compat 的 provider.options 是这种形状） */
+function nest(flat: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, any> = {};
+  for (const [path, value] of Object.entries(flat)) {
+    const parts = path.split('.');
+    let at = out;
+    for (let index = 0; index < parts.length - 1; index++) {
+      const key = parts[index];
+      at[key] = at[key] && typeof at[key] === 'object' ? at[key] : {};
+      at = at[key];
+    }
+    at[parts[parts.length - 1]] = value;
+  }
+  return out;
 }
 
 export const fishEngine: EngineDef<FishConn> = {
@@ -191,7 +263,9 @@ export const fishEngine: EngineDef<FishConn> = {
   build(conn: FishConn, req: SynthRequest, key: string | null): BuiltRequest {
     const base = baseOf(conn);
     const p = conn.params;
-    const text = decorateFish(req.text, req.emotion || '', req.model || conn.model);
+    const model = String(req.model || conn.model || 's2.1-pro');
+    const text = decorateFish(req.text, req.emotion || '', model);
+    const rate = sampleRateOf(conn);
 
     if (isOpenAiRelay(conn)) {
       // OpenAI 格式的中转只认标准字段：情绪标签已经在正文里了，照样有效。
@@ -200,25 +274,56 @@ export const fishEngine: EngineDef<FishConn> = {
         method: 'POST',
         headers: authHeaders(conn, key),
         body: JSON.stringify({
-          model: req.model || conn.model,
+          model,
           input: text,
           voice: req.voice,
           response_format: p.format === 'pcm' ? 'wav' : p.format,
           ...(Number(p.speed) && Number(p.speed) !== 1 ? { speed: p.speed } : {}),
         }),
         format: p.format,
-        sampleRate: p.sampleRate,
+        sampleRate: rate,
       };
     }
 
-    const body = nativeBody(conn, req, text);
+    if (fishIsCompat(model)) {
+      // 兼容通道：浏览器能直连，模型名带 fish-audio/ 前缀，参数塞进 provider.options
+      return {
+        url: `${base}/compat/v1/audio/speech`,
+        method: 'POST',
+        headers: authHeaders(conn, key),
+        body: JSON.stringify({
+          model: `fish-audio/${model}`,
+          input: text,
+          voice: req.voice || '',
+          response_format: p.format,
+          provider: { options: { 'fish-audio': nest(tuning(conn, model)) } },
+        }),
+        format: p.format,
+        sampleRate: rate,
+      };
+    }
+
+    // 原生通道：字段平铺，模型名放请求头（drama-3 / s3-pro 这类）
+    const flat = tuning(conn, model);
+    const body: Record<string, unknown> = { text, format: p.format };
+    if (req.voice) body.reference_id = req.voice;
+    for (const [path, value] of Object.entries(flat)) {
+      if (path === 'sample_rate' || path === 'mp3_bitrate') body[path] = value;
+      else if (!path.includes('.')) body[path] = value;
+      else {
+        const [root, leaf] = path.split('.');
+        const target = (body[root] as Record<string, unknown>) || {};
+        target[leaf] = value;
+        body[root] = target;
+      }
+    }
     return {
       url: `${base}/v1/tts`,
       method: 'POST',
-      headers: { ...authHeaders(conn, key), model: req.model || conn.model },
+      headers: { ...authHeaders(conn, key), model },
       body: JSON.stringify(body),
       format: p.format,
-      sampleRate: p.sampleRate,
+      sampleRate: rate,
     };
   },
 
@@ -237,6 +342,8 @@ export const fishEngine: EngineDef<FishConn> = {
     if (isOpenAiRelay(conn)) {
       throw new Error('这个中转是 OpenAI 格式，没有音色列表：直接在角色里填 Fish 的音色 ID');
     }
+    // 顺手把官方模型目录拉一遍（决定哪个模型走 compat 直连）
+    void primeFishCatalog();
     const url = new URL(`${base}/model`);
     url.searchParams.set('page_size', '50');
     url.searchParams.set('page_number', '1');
@@ -249,7 +356,12 @@ export const fishEngine: EngineDef<FishConn> = {
       .map((item: any) => ({
         id: String(item?._id || item?.id || ''),
         name: String(item?.title || item?.name || item?._id || ''),
-        info: [item?.description, Array.isArray(item?.languages) ? item.languages.join('/') : '', Array.isArray(item?.tags) ? item.tags.join(' ') : '']
+        info: [
+          item?.description,
+          Array.isArray(item?.languages) ? item.languages.join('/') : '',
+          Array.isArray(item?.tags) ? item.tags.join(' ') : '',
+          Number.isFinite(Number(item?.like_count)) ? `♥${item.like_count}` : '',
+        ]
           .filter((x) => typeof x === 'string' && x.trim())
           .join(' · ')
           .slice(0, 200),

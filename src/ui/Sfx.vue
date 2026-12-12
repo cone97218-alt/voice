@@ -50,8 +50,8 @@ const missing = ref<string[]>([]);
 const genOpen = ref(false);
 const genName = ref('');
 const genPrompt = ref('');
-const genSeconds = ref(4);
-const genInfluence = ref(0.5);
+const genSeconds = ref(0);
+const genInfluence = ref(0.3);
 const genBusy = ref('');
 const genReason = ref('');
 
@@ -398,10 +398,10 @@ onBeforeUnmount(stopAmbience);
         <textarea v-model="genPrompt" class="vv-textarea" rows="3" spellcheck="false" placeholder="Rain tapping on a window, close and steady, no music, no voices" />
       </div>
       <div class="vv-set-row">
-        <div class="vv-set-text"><span>时长</span><small>期望值，服务端自己也会定</small></div>
+        <div class="vv-set-text"><span>时长</span><small>{{ genSeconds ? `${genSeconds.toFixed(1)} 秒` : '自动（由 ElevenLabs 定）' }}</small></div>
         <div class="vv-range">
-          <input type="range" min="0.5" max="22" step="0.5" :value="genSeconds" @input="genSeconds = Number(($event.target as HTMLInputElement).value)" />
-          <span>{{ genSeconds.toFixed(1) }}s</span>
+          <input type="range" min="0" max="30" step="0.5" :value="genSeconds" @input="genSeconds = Number(($event.target as HTMLInputElement).value)" />
+          <span>{{ genSeconds ? `${genSeconds.toFixed(1)}s` : '自动' }}</span>
         </div>
       </div>
       <div class="vv-set-row">

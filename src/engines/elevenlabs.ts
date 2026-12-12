@@ -1,40 +1,98 @@
-import type { EngineDef } from './types';
+import type { Balance, EngineContext, EngineDef, VoiceItem } from './types';
 
 /**
- * ElevenLabs（WORK.md §9.3 / §7-A6–A8，照小手机 `providers.js` 的 eleven 分支写）。
+ * ElevenLabs（WORK.md §7-A6–A8 / §9.3，照小手机 `providers.js` 的 eleven 分支 + `parameters.js`）。
  *
- * - 接口：`POST {base}/v1/text-to-speech/{voice_id}?output_format=…`，头是 `xi-api-key`
- * - 音色：`GET /v1/voices`（**不需要额外权限**，列表里的 labels 顺手拼成一行 info）
- * - 余额：`GET /v1/user/subscription`（字符数）
- * - 字段自愈（§7-A7）没做：模型不认某个字段时这里不会自动去字段重发
+ * 关键点（以前写错的地方）：
+ * 1. **参数按模型门控**：v4 只认 `stability` + `similarity_boost`；v3 只认 `stability`（且只能 0 / 0.5 / 1）；
+ *    flash 系列不认 `style` / `use_speaker_boost`；`eleven_multilingual_v2` **不发** `language_code`。
+ * 2. **默认值不进 body**（`apply_text_normalization:'auto'` 之类），否则 v4 会直接 400。
+ * 3. 输出格式的键名是 **`output_format`**，PCM 要自己封 WAV，所以 `sampleRate` 必须从格式名里取。
+ * 4. 中转地址要去掉尾部的 `/v1`、`/v2`（用户常常直接粘整条接口地址）。
+ * 5. 400「Providing X is not supported with the 'M' model」由 `core/tts.ts` 统一自愈（去掉字段重发一次）。
+ * 6. 情绪：v3/v4 认方括号英文标签（写在文本最前面），其他世代不加。
  */
 
-const BASE = 'https://api.elevenlabs.io';
+const HOST = 'https://api.elevenlabs.io';
 
-const MODELS = ['eleven_multilingual_v2', 'eleven_v3', 'eleven_turbo_v2_5', 'eleven_flash_v2_5', 'eleven_turbo_v2', 'eleven_flash_v2'];
+/** 9 个预置模型（顺序照小手机） */
+const MODELS = [
+  'eleven_v4',
+  'eleven_v4_turbo',
+  'eleven_v3',
+  'eleven_v3_conversational',
+  'eleven_flash_v2_5',
+  'eleven_turbo_v2_5',
+  'eleven_multilingual_v2',
+  'eleven_flash_v2',
+  'eleven_turbo_v2',
+];
 
+/** 输出格式（容器 + 采样率都写在名字里；PCM 需要本地封 WAV） */
 const FORMATS: Array<[string, string]> = [
   ['mp3_44100_128', 'MP3 · 44.1k · 128k'],
-  ['mp3_44100_192', 'MP3 · 44.1k · 192k（Pro 以上）'],
+  ['mp3_44100_192', 'MP3 · 44.1k · 192k（Creator+）'],
+  ['mp3_44100_96', 'MP3 · 44.1k · 96k'],
   ['mp3_22050_32', 'MP3 · 22k · 32k（省流）'],
-  ['pcm_24000', 'PCM · 24k'],
+  ['pcm_24000', 'PCM · 24k（自动封 WAV）'],
+  ['pcm_44100', 'PCM · 44.1k（自动封 WAV）'],
+  ['wav_44100', 'WAV · 44.1k'],
   ['opus_48000_64', 'Opus · 48k · 64k'],
+  ['ulaw_8000', 'μ-law · 8k'],
+  ['alaw_8000', 'A-law · 8k'],
 ];
 
 function baseOf(conn: Record<string, any>): string {
-  return String(conn?.relay || BASE)
+  return String(conn?.relay || HOST)
     .trim()
-    .replace(/\/+$/, '');
+    .replace(/\/+$/, '')
+    .replace(/\/v[12]$/i, '');
 }
 
 function formatOf(conn: Record<string, any>): string {
-  return String(conn?.params?.format || 'mp3_44100_128');
+  return String(conn?.params?.output_format || conn?.params?.format || 'mp3_44100_128');
 }
 
-function familyOf(format: string): string {
-  if (format.startsWith('pcm')) return 'pcm';
-  if (format.startsWith('opus')) return 'opus';
-  return 'mp3';
+/** 格式名 → 容器 / 采样率（`pcm_44100` → wav 44100；`ulaw_8000` → wav 8000） */
+export function formatParts(format: string): { family: string; sampleRate: number } {
+  const [head, rate] = String(format || '').split('_');
+  const family = head === 'pcm' ? 'pcm' : head === 'ulaw' || head === 'alaw' ? 'pcm' : head;
+  return { family: family || 'mp3', sampleRate: Number(rate) || 44100 };
+}
+
+const isV4 = (model: string): boolean => /^eleven_v4/.test(model);
+const isV3 = (model: string): boolean => /^eleven_v3/.test(model);
+const isFlash = (model: string): boolean => model.includes('flash');
+
+/** v3 只接受 0 / 0.5 / 1，取最近的一档（平局取前一个，和小手机一致） */
+function roundedStability(value: number): number {
+  return [0, 0.5, 1].reduce((best, option) => (Math.abs(option - value) < Math.abs(best - value) ? option : best), 0.5);
+}
+
+/** 情绪 → 文本开头的方括号标签：只有 v3 / v4 认，而且只认英文单词 */
+export function decorateEleven(text: string, emotion: string, model: string): string {
+  const word = String(emotion || '').trim();
+  if (!word) return text;
+  if (/^\s*[[(（]/.test(text)) return text;
+  if (!/^[a-z][a-z ,'-]{1,40}$/i.test(word)) return text;
+  if (!isV3(model) && !isV4(model)) return text;
+  return `[${word.toLowerCase()}] ${text}`;
+}
+
+/** 这门模型认哪些 voice_settings 键（唯一的门控表） */
+export function voiceSettingsOf(model: string, params: Record<string, any>): Record<string, number | boolean> {
+  const settings: Record<string, number | boolean> = {};
+  const stability = Number(params.stability ?? 0.5);
+  settings.stability = isV3(model) ? roundedStability(stability) : Number.isFinite(stability) ? stability : 0.5;
+
+  if (!isV3(model)) settings.similarity_boost = Number(params.similarity ?? 0.75);
+  if (!isV3(model) && !isV4(model) && !isFlash(model)) {
+    settings.style = Number(params.style ?? 0);
+    settings.use_speaker_boost = params.speakerBoost !== false;
+  }
+  // 语速：v3 / v4 不认，flash 及更早认
+  if (!isV3(model) && !isV4(model)) settings.speed = Number(params.speed ?? 1);
+  return settings;
 }
 
 export const elevenEngine: EngineDef<Record<string, any>> = {
@@ -42,90 +100,161 @@ export const elevenEngine: EngineDef<Record<string, any>> = {
   name: 'ElevenLabs',
   docs: 'https://elevenlabs.io/docs',
   models: MODELS,
-  defaultModel: 'eleven_multilingual_v2',
+  defaultModel: 'eleven_v4',
   groups: [
     {
       id: 'common',
       title: '常用设置',
       fields: [
-        { key: 'stability', label: '稳定性', type: 'number', value: 0.5, min: 0, max: 1, step: 0.05, help: '越低越有起伏；v3 只认 0 / 0.5 / 1' },
-        { key: 'similarity', label: '相似度', type: 'number', value: 0.75, min: 0, max: 1, step: 0.05 },
-        { key: 'style', label: '风格强度', type: 'number', value: 0, min: 0, max: 1, step: 0.05, help: '拉高更"演"，也更费' },
-        { key: 'speed', label: '语速', type: 'number', value: 1, min: 0.7, max: 1.2, step: 0.05 },
-        { key: 'speakerBoost', label: '增强原声特征', type: 'boolean', value: true },
+        {
+          key: 'stability',
+          label: '稳定性',
+          type: 'number',
+          value: 0.5,
+          min: 0,
+          max: 1,
+          step: 0.05,
+          help: '越低越有起伏；v3 只认 0 / 0.5 / 1（会自动取最近档）；v4 不夹取',
+        },
+        { key: 'similarity', label: '相似度', type: 'number', value: 0.75, min: 0, max: 1, step: 0.05, help: 'v3 不支持' },
+        { key: 'style', label: '风格强度', type: 'number', value: 0, min: 0, max: 1, step: 0.05, help: 'v3 / v4 / flash 不支持' },
+        { key: 'speed', label: '语速', type: 'number', value: 1, min: 0.7, max: 1.2, step: 0.05, help: 'v3 / v4 不支持' },
+        { key: 'speakerBoost', label: '增强原声特征', type: 'boolean', value: true, help: 'v3 / v4 / flash 不支持' },
       ],
     },
     {
       id: 'audio',
       title: '输出格式',
-      fields: [{ key: 'format', label: '输出格式', type: 'select', value: 'mp3_44100_128', options: FORMATS }],
+      fields: [{ key: 'output_format', label: '输出格式', type: 'select', value: 'mp3_44100_128', options: FORMATS }],
+    },
+    {
+      id: 'advanced',
+      title: '高级',
+      fields: [
+        { key: 'seed', label: '随机种子', type: 'number', value: 0, min: 0, max: 4294967295, step: 1, help: '0 = 每次都不同；固定它可以让同一句读法可复现' },
+        { key: 'previousText', label: '上一段文本', type: 'textarea', value: '', help: '给了它，语气会更连贯（不用真的发上一段的音频）' },
+        { key: 'nextText', label: '下一段文本', type: 'textarea', value: '' },
+        {
+          key: 'optimizeStreamingLatency',
+          label: '流式优化',
+          type: 'select',
+          value: '',
+          options: [
+            ['', '不指定'],
+            ['0', '0 · 默认'],
+            ['1', '1'],
+            ['2', '2'],
+            ['3', '3 · 最省延迟'],
+          ],
+          help: '只影响流式播放的延迟，普通一次性请求可以不管',
+        },
+        { key: 'enableLogging', label: '在官网记录历史', type: 'boolean', value: true, help: '关掉后 ElevenLabs 不保存这次的音频（只有 false 时才会发这个参数）' },
+      ],
     },
   ],
-  defaults: () => ({ model: 'eleven_multilingual_v2', relay: '', params: {}, keys: [], current: 0 }),
+  defaults: () => ({ model: 'eleven_v4', relay: '', params: {}, keys: [], current: 0 }),
+
+  decorate(text: string, emotion: string, conn: Record<string, any>): string {
+    return decorateEleven(text, emotion, String(conn?.model || 'eleven_v4'));
+  },
+
   build(conn, req, key) {
-    const base = baseOf(conn);
-    const format = formatOf(conn);
     if (!req.voice) throw new Error('ElevenLabs 需要音色 ID（voice_id）');
+    const model = String(req.model || conn?.model || 'eleven_v4');
     const params = conn?.params || {};
-    const stability = Number(params.stability);
-    const body = {
-      text: req.text,
-      model_id: req.model || conn?.model || 'eleven_multilingual_v2',
-      voice_settings: {
-        // v3 只接受 0 / 0.5 / 1，这里按最近的档取整
-        stability: [0, 0.5, 1].reduce((best, option) => (Math.abs(option - stability) < Math.abs(best - stability) ? option : best), 0.5),
-        similarity_boost: Number(params.similarity ?? 0.75),
-        style: Number(params.style ?? 0),
-        use_speaker_boost: params.speakerBoost !== false,
-        speed: Number(params.speed ?? 1),
-      },
-      language_code: req.language || undefined,
+    const format = formatOf(conn);
+    const { family, sampleRate } = formatParts(format);
+    const text = decorateEleven(req.text, req.emotion || '', model);
+
+    const body: Record<string, unknown> = {
+      voice_settings: voiceSettingsOf(model, params),
+      model_id: model,
+      text,
     };
+    // 语言码：multilingual_v2 不认，别的模型才发
+    const language = String(req.language || '').trim().split(/[-_]/)[0];
+    if (language && /^[a-z]{2,3}$/.test(language) && model !== 'eleven_multilingual_v2') body.language_code = language;
+
+    const seed = Number(params.seed) || 0;
+    if (seed) body.seed = Math.round(seed);
+    const previous = String(params.previousText || '').trim();
+    const next = String(params.nextText || '').trim();
+    if (previous) body.previous_text = previous;
+    if (next) body.next_text = next;
+
+    const query = new URLSearchParams();
+    query.set('output_format', format);
+    // 默认值不发：enable_logging 只在关掉时才发
+    if (params.enableLogging === false) query.set('enable_logging', 'false');
+    const latency = String(params.optimizeStreamingLatency ?? '').trim();
+    if (latency) query.set('optimize_streaming_latency', latency);
+
     return {
-      url: `${base}/v1/text-to-speech/${encodeURIComponent(req.voice)}?output_format=${encodeURIComponent(format)}`,
+      url: `${baseOf(conn)}/v1/text-to-speech/${encodeURIComponent(req.voice)}?${query.toString()}`,
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'xi-api-key': key || '' },
       body: JSON.stringify(body),
-      format: familyOf(format),
+      format: family,
+      sampleRate,
     };
   },
+
   async decode(response) {
     return new Uint8Array(await response.arrayBuffer());
   },
-  async voices(conn, ctx, query) {
+
+  /** 音色：`/v2/voices`（游标分页；这里取第一页，搜索交给参数） */
+  async voices(conn, ctx: EngineContext, query: string): Promise<VoiceItem[]> {
     const base = baseOf(conn);
-    const response = await fetch(`${base}/v1/voices?page_size=100`, {
-      headers: { 'xi-api-key': ctx.key || '' },
-      signal: ctx.signal,
-    });
+    const url = new URL(`${base}/v2/voices`);
+    url.searchParams.set('page_size', '100');
+    if (query.trim()) url.searchParams.set('search', query.trim());
+    const response = await fetch(url.toString(), { headers: { 'xi-api-key': ctx.key || '' }, signal: ctx.signal });
     if (!response.ok) throw new Error(`读取音色失败：${response.status}`);
     const data = (await response.json()) as any;
     const list = Array.isArray(data?.voices) ? data.voices : [];
-    const key = String(query || '').trim().toLowerCase();
-    return list
-      .map((voice: any) => ({
-        id: String(voice.voice_id || ''),
-        name: String(voice.name || voice.voice_id || ''),
-        info: Object.entries(voice.labels || {})
-          .map(([k, v]) => `${k}:${v}`)
-          .join(' · '),
-      }))
-      .filter((voice: any) => (key ? `${voice.name} ${voice.info} ${voice.id}`.toLowerCase().includes(key) : true));
+    return list.map((voice: any) => {
+      const labels = Object.values(voice.labels || {}).filter((value) => typeof value === 'string') as string[];
+      const info = [labels.join(' '), String(voice.description || '')]
+        .map((part) => part.trim())
+        .filter(Boolean)
+        .join(' · ')
+        .replace(/\s+/g, ' ')
+        .slice(0, 240);
+      return {
+        id: String(voice.voice_id || voice._id || ''),
+        name: String(voice.title || voice.voice_name || voice.name || voice.voice_id || ''),
+        info,
+      };
+    });
   },
-  async balance(conn, ctx) {
+
+  async balance(conn, ctx: EngineContext): Promise<Balance> {
     const base = baseOf(conn);
     const response = await fetch(`${base}/v1/user/subscription`, { headers: { 'xi-api-key': ctx.key || '' }, signal: ctx.signal });
     if (!response.ok) throw new Error(`查余额失败：${response.status}`);
     const data = (await response.json()) as any;
     const used = Number(data?.character_count) || 0;
     const total = Number(data?.character_limit) || 0;
+    const resetAt = Number(data?.next_character_count_reset_unix) > 0 ? Number(data.next_character_count_reset_unix) * 1000 : 0;
+    const tier = String(data?.tier || '');
+    const status = String(data?.status || '');
+    const parts = [`已用 ${used.toLocaleString()} / ${total.toLocaleString()} 字符`];
+    if (tier) parts.push(`档位 ${tier}`);
+    if (resetAt) parts.push(`下次重置 ${new Date(resetAt).toLocaleDateString()}`);
     return {
       engine: 'elevenlabs',
       kind: 'characters',
-      text: `已用 ${used.toLocaleString()} / ${total.toLocaleString()} 字符`,
+      text: parts.join(' · '),
       left: Math.max(0, total - used),
+      used,
+      limit: total,
+      resetAt,
+      tier,
+      status,
     };
   },
+
   validate(conn) {
     const keys = Array.isArray(conn?.keys) ? conn.keys : [];
     if (!keys.length) return '还没有填 ElevenLabs 的 API Key';

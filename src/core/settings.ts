@@ -132,6 +132,10 @@ export interface GeneralSettings {
   stripVoice: boolean;
   /** 去掉旧标签时保留最近一条做格式示范（照 `voiceExample`，默认关：留着它模型会照着学） */
   voiceExample: boolean;
+  /** 启动时自动检查更新（只提示，不自动替换） */
+  autoUpdate: boolean;
+  /** 上次检查更新的时间戳（0 = 从没查过） */
+  lastUpdateCheck: number;
   /**
    * 用户导入的样式文件（css 文本），注入在 root 之后，可以覆盖所有 `.vv-*`。
    * 2026-12-12 起只在设置里「导入文件 / 清除」，不再提供在线编辑。
@@ -235,6 +239,8 @@ export function defaultSettings(): Settings {
       storyChannel: 'sub',
       stripVoice: true,
       voiceExample: false,
+      autoUpdate: false,
+      lastUpdateCheck: 0,
       customCss: '',
     },
     connections: { fish: defaultFish() },
@@ -322,6 +328,8 @@ export function normalize(value: Partial<Settings> | null | undefined): Settings
   general.storyChannel = general.storyChannel === 'main' ? 'main' : 'sub';
   general.stripVoice = general.stripVoice !== false;
   general.voiceExample = general.voiceExample === true;
+  general.autoUpdate = general.autoUpdate === true;
+  general.lastUpdateCheck = Number(general.lastUpdateCheck) || 0;
 
   const connections: Record<string, any> = {};
   for (const [id, factory] of Object.entries(factories)) {
