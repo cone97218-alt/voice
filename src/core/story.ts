@@ -445,10 +445,20 @@ async function annotateMessage(mesid: number, auto = false): Promise<boolean> {
     const rulesText = [table.fish, table.s1, table.drama, table.mini, table.eleven]
       .filter(Boolean)
       .join('\n');
+    // 音效白名单：只让模型从**音效库里已有的名字**里挑（用户 2026-12-12 定的下一步）
+    let soundNames: string[] = [];
+    try {
+      const sounds = await import('./sounds');
+      const rows = await sounds.listSounds();
+      soundNames = [...new Set(rows.map((row) => String(row.name || '').trim()).filter(Boolean))].slice(0, 80);
+    } catch {
+      soundNames = [];
+    }
     const result = await annotateReply(storyText, {
       format: getSettings().general.dialogueFormat,
       rulesText,
       channel: getSettings().general.storyChannel === 'main' ? 'main' : 'sub',
+      soundNames,
     });
     message.mes = result.text;
     if (typeof ctx.saveChat === 'function') await ctx.saveChat();

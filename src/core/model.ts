@@ -37,8 +37,11 @@ export function modelReady(): boolean {
   return !!api();
 }
 
-/** 标注用的系统提示词：只做标注、不改字、不改顺序；音效一并标出来（一次请求拿两样） */
-export function annotationRules(dialogueFormat: string, rulesText: string): string {
+/**
+ * 标注用的系统提示词：只做标注、不改字、不改顺序；音效一并标出来（一次请求拿两样）。
+ * `soundNames` = 音效库里**已有的**名字：给模型当白名单，避免标出库里没有的音效。
+ */
+export function annotationRules(dialogueFormat: string, rulesText: string, soundNames: string[] = []): string {
   return [
     '你只做一件事：给用户给出的正文**加配音标记**，然后**原样返回整段正文**。',
     '不许改写、删减、增写、调序、翻译正文里的任何一句话；不许加解释、前言、标题、代码块。',
@@ -48,9 +51,15 @@ export function annotationRules(dialogueFormat: string, rulesText: string): stri
     '译文是完整自然的中文，文本是同一句台词的完整原文，两句逐句对应、不概括、不漏译。',
     '旁白、动作、心理描写不加标记。换说话者另起一组。',
     '',
-    '规则二 · 音效：需要声音的地方再插音效标记（最多 3 处，宁可少）：',
-    '<sfx>名字|轻重</sfx> —— 名字要短（如 雨声、开门、脚步、心跳），轻重写 轻 或 重。',
-    '氛围音用 <ambience>场景</ambience>（如 <ambience>雨夜</ambience>）。',
+    ...(soundNames.length
+      ? [
+          '规则二 · 音效：需要声音的地方插音效标记（最多 3 处，宁可少）：',
+          '<sfx>名字|轻重</sfx>，轻重写 轻 或 重；氛围音用 <ambience>名字</ambience>。',
+          '**名字只能从下面这个清单里挑，一个字都不要改**，清单里没有的声音就不要标：',
+          `清单：${soundNames.join('、')}`,
+          '如果正文里没有任何声音对得上清单，那就不加音效标记，不要硬凑。',
+        ]
+      : ['规则二 · 音效：这次**不要**加任何音效标记（音效库是空的，标了也播不出来）。']),
     '',
     '规则三 · 情绪写法（按说话者的引擎）：',
     rulesText || '（没有特别规则）',
@@ -124,7 +133,7 @@ export interface AnnotateResult {
  */
 export async function annotateReply(
   story: string,
-  options: { format: string; rulesText: string; channel?: 'sub' | 'main' },
+  options: { format: string; rulesText: string; channel?: 'sub' | 'main'; soundNames?: string[] },
 ): Promise<AnnotateResult> {
   const bridge = api();
   if (!bridge?.generateText) throw new Error('没找到柏宝绘（百宝汇）的接口：请先启用柏宝绘扩展');
@@ -132,7 +141,7 @@ export async function annotateReply(
   if (!text) throw new Error('这一楼没有正文可标');
   if (text.length > MAX_BRIEF) throw new Error('这一楼太长（超过 12000 字），建议拆楼再配');
 
-  const rules = annotationRules(options.format, options.rulesText);
+  const rules = annotationRules(options.format, options.rulesText, options.soundNames || []);
   const presetId = ensurePreset(rules);
   if (!presetId) throw new Error('柏宝绘的文字预设接口不可用（版本太旧？需要 0.6.0+）');
 
