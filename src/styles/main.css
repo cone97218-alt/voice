@@ -2375,3 +2375,55 @@
   font-size: 11.5px;
   vertical-align: middle;
 }
+/* ── 楼层「配音」按钮 + 正文里的音效小按钮（v0.2.19） ─────────────── */
+
+.mes .vv-mes-voice {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: 6px 0 0;
+  padding: 2px 9px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.05);
+  color: rgba(255, 255, 255, 0.72);
+  font-size: 11px;
+  line-height: 1.6;
+  cursor: pointer;
+}
+
+.mes .vv-mes-voice:hover {
+  border-color: #ff9d7a;
+  color: #ff9d7a;
+}
+
+.mes .vv-mes-voice:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.mes_text .vv-sfx {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 8px;
+  margin: 0 2px;
+  border: 1px dashed rgba(255, 255, 255, 0.28);
+  border-radius: 999px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.62);
+  font-size: 11px;
+  cursor: pointer;
+  vertical-align: middle;
+}
+
+.mes_text .vv-sfx:hover {
+  border-style: solid;
+  border-color: #ff9d7a;
+  color: #ff9d7a;
+}
+
+.vv-sfx-icon {
+  font-size: 10px;
+  opacity: 0.8;
+}

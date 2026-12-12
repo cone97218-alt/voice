@@ -3,6 +3,7 @@ import { computed, reactive, ref } from 'vue';
 import Field from './Field.vue';
 import Icon from './Icon.vue';
 import LangChips from './LangChips.vue';
+import SheetSelect from './SheetSelect.vue';
 import { BUILD, VERSION } from '@/core/build';
 import { defaultConnections, defaultSettings, getSettings, updateSettings, type GeneralSettings } from '@/core/settings';
 import { useSettings } from '@/state/useSettings';
@@ -370,6 +371,51 @@ function resetAll(): void {
           <span />
         </button>
       </div>
+      <div class="vv-set-row is-switch">
+        <div class="vv-set-text">
+          <span>自动配音</span>
+          <small>正文回复完成后自动跑一次标注（拓展一）；关掉就只在你点「配音」时跑</small>
+        </div>
+        <button
+          type="button"
+          class="vv-switch"
+          :class="{ 'is-on': settings.general.storyAuto }"
+          :aria-pressed="settings.general.storyAuto"
+          @click="patch('storyAuto', !settings.general.storyAuto)"
+        >
+          <span />
+        </button>
+      </div>
+
+      <div class="vv-set-row is-switch">
+        <div class="vv-set-text">
+          <span>自动对接 TTS</span>
+          <small>台词标完后自动请求语音（拓展二）；关掉就等你点声波</small>
+        </div>
+        <button
+          type="button"
+          class="vv-switch"
+          :class="{ 'is-on': settings.general.storyAutoTts }"
+          :aria-pressed="settings.general.storyAutoTts"
+          @click="patch('storyAutoTts', !settings.general.storyAutoTts)"
+        >
+          <span />
+        </button>
+      </div>
+
+      <div class="vv-set-row is-inline">
+        <div class="vv-set-text"><span>走哪条 API</span><small>副 API 便宜；主 API 借酒馆的模型</small></div>
+        <SheetSelect
+          title="API 通道"
+          :model-value="settings.general.storyChannel"
+          :options="[
+            { value: 'sub', label: '柏宝绘副 API', hint: '默认；没配会报错，不会偷偷用主 API' },
+            { value: 'main', label: '酒馆主 API', hint: '借酒馆模型，不套预设状态栏' },
+          ]"
+          @update="(value) => patch('storyChannel', value)"
+        />
+      </div>
+
 
       <div class="vv-section" style="margin: 10px 0 4px">
         <span>试解析</span>

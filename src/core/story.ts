@@ -261,6 +261,7 @@ function attachFormatter(): void {
 export function attachStory(): void {
   if (observer) return;
   attachFormatter();
+  hookAuto();
   hostDocument.addEventListener('click', onClick, true);
   observer = new MutationObserver(() => decorateAll());
   observer.observe(hostDocument.body, { childList: true, subtree: true });
@@ -312,3 +313,202 @@ export function decorateNow(): number {
 if (typeof hostWindow.addEventListener === 'function') {
   /* noop：保留引用，避免打包器把它摇掉 */
 }
+
+
+/* ── 手动给楼层配音（用户 2026-12-12 定案） ───────────────────────────────
+   流程：正文写完 → 用户点这一楼的「配音」→ 发一次请求（柏宝绘接口）让模型
+   把**音频标记 + 音效标记**一起插进正文 → 写回楼层 → decorate → 用户点声波播放。
+   「自动配音」（回复完自动跑这一步）和「自动对接 TTS」（标完自动合成）都是可选开关，
+   永远不把规则塞进正常聊天请求（不做"随正文一起输出"）。 */
+
+const SFX_RE = /<(sfx|ambience)>([^<|]*)(?:\|([^<]*))?<\/\1>/g;
+
+function ctxOf(): any {
+  return getSTContext() as any;
+}
+
+function autoOn(): boolean {
+  return getSettings().general.storyAuto === true;
+}
+
+function autoTtsOn(): boolean {
+  return getSettings().general.storyAutoTts === true;
+}
+
+/** 把 <sfx>/<ambience> 换成可以点的音效小按钮 */
+function decorateSounds(root: HTMLElement): void {
+  if (!enabled()) return;
+  const walker = hostDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const targets: Text[] = [];
+  let node = walker.nextNode();
+  while (node) {
+    const text = node.nodeValue || '';
+    if (text.includes('<sfx>') || text.includes('<ambience>')) targets.push(node as Text);
+    node = walker.nextNode();
+  }
+  for (const textNode of targets) {
+    const source = textNode.nodeValue || '';
+    let changed = false;
+    const replaced = source.replace(SFX_RE, (_raw, tag: string, name: string, strength: string) => {
+      changed = true;
+      const label = String(name || '').trim();
+      if (!label) return '';
+      return (
+        `<button type="button" class="vv-sfx" data-vv-sfx="${escapeAttr(label)}" data-vv-sfx-kind="${tag}"` +
+        ` title="${escapeAttr(`${tag === 'ambience' ? '氛围音' : '音效'}：${label}${strength ? ` · ${strength}` : ''}`)}">` +
+        `<span class="vv-sfx-icon" aria-hidden="true">♪</span><span class="vv-sfx-text">${escapeHtml(label)}</span></button>`
+      );
+    });
+    if (!changed) continue;
+    const holder = hostDocument.createElement('span');
+    holder.innerHTML = replaced;
+    textNode.parentNode?.replaceChild(holder, textNode);
+  }
+}
+
+/** 音效：从音效库里按名字找，同名多版本随机挑一个（§6.9 G2/G4） */
+async function playSfx(name: string): Promise<void> {
+  const wanted = String(name || '').trim();
+  if (!wanted) return;
+  try {
+    const { listSounds, pickVersion } = await import('./sounds');
+    const rows = await listSounds();
+    const exact = rows.filter((row) => row.name === wanted);
+    const fuzzy = exact.length ? exact : rows.filter((row) => row.name.includes(wanted) || wanted.includes(row.name));
+    if (!fuzzy.length) {
+      console.warn('[voice] 音效库里没有', wanted);
+      return;
+    }
+    const picked = pickVersion(rows, fuzzy[0].name) || fuzzy[0];
+    stopAudio();
+    audioUrl = URL.createObjectURL(picked.blob);
+    audio = new Audio(audioUrl);
+    audio.onended = () => stopAudio();
+    await audio.play();
+  } catch (error) {
+    console.warn('[voice] 播音效失败', error);
+  }
+}
+
+/** 这一楼是不是可以配音的 AI 楼 */
+function isAiMessage(mesid: number): boolean {
+  const message = ctxOf()?.chat?.[mesid];
+  return !!message && message.is_user !== true && String(message.mes || '').trim().length > 0;
+}
+
+/** 每条 AI 楼尾部挂一个「配音」小按钮（手动入口） */
+function ensureMessageButtons(): void {
+  if (!enabled()) return;
+  const list = hostDocument.querySelectorAll('#chat .mes');
+  list.forEach((element) => {
+    const mesid = Number((element as HTMLElement).getAttribute('mesid'));
+    if (!Number.isInteger(mesid) || mesid < 0) return;
+    if (!isAiMessage(mesid)) return;
+    if (element.querySelector('.vv-mes-voice')) return;
+    const host = element.querySelector('.mes_text');
+    if (!host) return;
+    const button = hostDocument.createElement('button');
+    button.type = 'button';
+    button.className = 'vv-mes-voice';
+    button.dataset.vvMesVoice = String(mesid);
+    button.textContent = '配音';
+    button.title = '给这一楼配音：让模型把台词和音效标进正文，然后就能一句句点着听';
+    host.parentElement?.insertBefore(button, host.nextSibling);
+  });
+}
+
+/** 手动配音：标这一楼 → 写回楼层 → 立刻 decorate（点了就能播） */
+async function annotateMessage(mesid: number, auto = false): Promise<boolean> {
+  const ctx = ctxOf();
+  const message = ctx?.chat?.[mesid];
+  if (!message) {
+    console.warn('[voice] 找不到这一楼', mesid);
+    return false;
+  }
+  const storyText = String(message.mes || '');
+  if (!storyText.trim()) return false;
+  if (storyText.includes('<tts>') || storyText.includes('<i-tts>')) {
+    // 已经标过了：不再花一次模型调用
+    if (!auto) decorateAll();
+    return true;
+  }
+
+  const button = hostDocument.querySelector<HTMLButtonElement>(`.vv-mes-voice[data-vv-mes-voice="${mesid}"]`);
+  if (button) {
+    button.disabled = true;
+    button.textContent = '标注中…';
+  }
+  try {
+    const { annotateReply } = await import('./model');
+    const rules = await import('./promptRules');
+    const table = rules.loadRules();
+    const rulesText = [table.fish, table.s1, table.drama, table.mini, table.eleven]
+      .filter(Boolean)
+      .join('\n');
+    const result = await annotateReply(storyText, {
+      format: getSettings().general.dialogueFormat,
+      rulesText,
+      channel: getSettings().general.storyChannel === 'main' ? 'main' : 'sub',
+    });
+    message.mes = result.text;
+    if (typeof ctx.saveChat === 'function') await ctx.saveChat();
+    if (typeof ctx.updateMessageBlock === 'function') {
+      try {
+        ctx.updateMessageBlock(mesid, message);
+      } catch {
+        /* 有的版本签名不同，忽略 */
+      }
+    }
+    const host = hostDocument.querySelector<HTMLElement>(`#chat .mes[mesid="${mesid}"] .mes_text`);
+    if (host) {
+      host.textContent = result.text;
+      delete host.dataset.vvDone;
+      decorateNode(host);
+      decorateSounds(host);
+      if (autoTtsOn() || !auto) {
+        const lines: LineRef[] = [...host.querySelectorAll<HTMLElement>('.vv-wave[data-vv-play]')].map((node) => ({
+          role: node.dataset.vvRole || '',
+          emotion: node.dataset.vvEmotion || '',
+          text: node.dataset.vvText || '',
+        }));
+        if (lines.length) void prefetchLines(lines);
+      }
+    }
+    return true;
+  } catch (error) {
+    const message2 = error instanceof Error ? error.message : String(error);
+    console.warn('[voice] 配音标注失败', message2);
+    if (button) {
+      button.disabled = false;
+      button.textContent = '配音';
+    }
+    alert(`配音失败：${message2}`);
+    return false;
+  }
+}
+
+/** 自动配音：回复一到就标（§11.2 拓展一） */
+function hookAuto(): void {
+  const ctx = ctxOf();
+  const types = ctx?.eventTypes;
+  if (!ctx?.eventSource?.on || !types) return;
+  const onChange = (mesid: number) => {
+    if (!enabled() || !autoOn()) return;
+    if (!Number.isInteger(mesid) || mesid < 0) return;
+    setTimeout(() => {
+      void annotateMessage(mesid, true);
+    }, 600);
+  };
+  try {
+    ctx.eventSource.on(types.MESSAGE_RECEIVED, onChange);
+    ctx.eventSource.on(types.MESSAGE_SWIPED, onChange);
+  } catch (error) {
+    console.warn('[voice] 自动配音钩子挂不上', error);
+  }
+}
+
+export function annotateNow(mesid: number): Promise<boolean> {
+  return annotateMessage(mesid);
+}
+
+export { ensureMessageButtons, decorateSounds, playSfx };

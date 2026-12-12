@@ -113,6 +113,12 @@ export interface GeneralSettings {
   storyVoice: boolean;
   /** 正文配音：新楼层出现时顺序提前生成（§7-F5） */
   storyPrefetch: boolean;
+  /** 回复完成后自动标配音效标记（拓展一） */
+  storyAuto: boolean;
+  /** 标完之后自动请求 TTS（拓展二） */
+  storyAutoTts: boolean;
+  /** 调模型走哪条通道：柏宝绘副 API / 酒馆主 API */
+  storyChannel: 'sub' | 'main';
   /**
    * 用户导入的样式文件（css 文本），注入在 root 之后，可以覆盖所有 `.vv-*`。
    * 2026-12-12 起只在设置里「导入文件 / 清除」，不再提供在线编辑。
@@ -210,6 +216,9 @@ export function defaultSettings(): Settings {
       dialogueFormat: DEFAULT_FORMAT,
       storyVoice: false,
       storyPrefetch: true,
+      storyAuto: false,
+      storyAutoTts: false,
+      storyChannel: 'sub',
       customCss: '',
     },
     connections: { fish: defaultFish() },
@@ -291,6 +300,9 @@ export function normalize(value: Partial<Settings> | null | undefined): Settings
   if (!compileFormatOk(general.dialogueFormat)) general.dialogueFormat = DEFAULT_FORMAT;
   general.storyVoice = general.storyVoice === true;
   general.storyPrefetch = general.storyPrefetch !== false;
+  general.storyAuto = general.storyAuto === true;
+  general.storyAutoTts = general.storyAutoTts === true;
+  general.storyChannel = general.storyChannel === 'main' ? 'main' : 'sub';
 
   const connections: Record<string, any> = {};
   for (const [id, factory] of Object.entries(factories)) {
