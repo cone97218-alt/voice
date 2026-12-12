@@ -5,6 +5,7 @@ import { audition } from '@/core/tts';
 import { parseAliases, testLineFor, type RoleBinding, type RoleScope } from '@/core/settings';
 import { translateText } from '@/core/translate';
 import { addFavorite, listFavorites, type FavoriteVoice } from '@/core/voices';
+import { pickVoice } from '@/core/autoVoice';
 import { playBlob, toast } from '@/state/app';
 import { useSettings } from '@/state/useSettings';
 import Icon from './Icon.vue';
@@ -149,6 +150,28 @@ async function favoriteCurrent(): Promise<void> {
   } catch (error) {
     toast('error', error instanceof Error ? error.message : String(error));
   }
+}
+
+/**
+ * 自动挑一个：从音色库候选池里按 语种 + 名字/标签 打分挑（照 §7-E9 的"先池子"那一半）。
+ * 被独占绑定给别人的音色不会进池子。
+ */
+async function autoPick(): Promise<void> {
+  const all = await listFavorites();
+  if (!all.length) {
+    toast('warning', '音色库还是空的，先去音色页收藏几个');
+    return;
+  }
+  const want = [draft.name, draft.alias].filter(Boolean);
+  const picked = pickVoice(all, { name: draft.name, language: draft.language, want });
+  if (!picked) {
+    toast('warning', '池子里没有能用的音色（可能都被独占绑定了）');
+    return;
+  }
+  draft.voice = picked.voice;
+  if (picked.engine !== draft.engine) draft.engine = picked.engine;
+  if (picked.lang) draft.language = picked.lang;
+  toast('success', `挑中了：${picked.name}`);
 }
 
 function save(): void {
@@ -310,6 +333,9 @@ async function translateLine(): Promise<void> {
             </button>
             <button class="vv-btn is-icon is-ghost" title="把这个音色收藏进音色库" @click="favoriteCurrent">
               <Icon name="plus" :size="14" />
+            </button>
+            <button class="vv-btn is-icon is-ghost" title="自动挑一个（从音色库里按语种和标签挑）" @click="autoPick">
+              <Icon name="sparkles" :size="14" />
             </button>
           </div>
 

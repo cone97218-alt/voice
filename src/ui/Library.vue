@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { getEngine } from '@/engines';
 import { cacheBlob, cacheClear, cacheList, cacheRemove, cacheSetFavorite, cacheStats } from '@/core/cache';
 import { downloadBlob, makeZip, type ZipEntry } from '@/core/zip';
@@ -26,12 +26,22 @@ const filter = ref('');
 /** 全部 / 只看收藏 */
 const onlyFavorite = ref(false);
 const search = ref('');
+/** 搜索防抖：打字时先不动列表（§6.14 铁律第 5 条） */
+const appliedSearch = ref('');
+let searchTimer: ReturnType<typeof setTimeout> | null = null;
+watch(search, (value) => {
+  if (searchTimer) clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => (appliedSearch.value = value), 180);
+});
+/** 分页：一次只渲染 60 条，点「显示更多」再加（长列表不卡） */
+const limit = ref(60);
+const shown = computed(() => filtered.value.slice(0, limit.value));
 const loading = ref(false);
 const confirmClear = ref(false);
 const settings = useSettings();
 
 const filtered = computed(() => {
-  const q = search.value.trim().toLowerCase();
+  const q = appliedSearch.value.trim().toLowerCase();
   return rows.value.filter((row) => {
     if (onlyFavorite.value && !row.favorite) return false;
     if (filter.value && row.meta.engine !== filter.value) return false;
@@ -212,7 +222,7 @@ onMounted(reload);
   </div>
 
   <div v-else class="vv-list">
-    <div v-for="row in filtered" :key="row.key" class="vv-list-row">
+    <div v-for="row in shown" :key="row.key" class="vv-list-row">
       <button class="vv-play" :class="{ 'is-on': app.playing === row.key }" :title="app.playing === row.key ? '停止' : '播放'" @click="play(row)">
         <Icon :name="app.playing === row.key ? 'stop' : 'play'" :size="12" />
       </button>

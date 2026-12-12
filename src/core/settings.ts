@@ -1,4 +1,5 @@
 import { hostWindow, notify } from './env';
+import { DEFAULT_FORMAT } from './protocol';
 
 /**
  * 设置：整个脚本只有这一份配置，全部放在宿主 localStorage（跟着酒馆账号走）。
@@ -106,6 +107,8 @@ export interface GeneralSettings {
    * 试听时按角色的台词语言取；取不到就回落 zh，再取不到就用第一句非空的。
    */
   testLines: Record<string, string>;
+  /** 正文里台词的写法（可编译的格式，见 core/protocol.ts） */
+  dialogueFormat: string;
   /**
    * 用户导入的样式文件（css 文本），注入在 root 之后，可以覆盖所有 `.vv-*`。
    * 2026-12-12 起只在设置里「导入文件 / 清除」，不再提供在线编辑。
@@ -200,6 +203,7 @@ export function defaultSettings(): Settings {
       cacheEnabled: true,
       cacheLimitMB: 200,
       testLines: { ...DEFAULT_TEST_LINES },
+      dialogueFormat: DEFAULT_FORMAT,
       customCss: '',
     },
     connections: { fish: defaultFish() },
@@ -278,6 +282,7 @@ export function normalize(value: Partial<Settings> | null | undefined): Settings
   general.timeoutMs = clamp(Math.round(Number(general.timeoutMs) || 60000), 5000, 180000);
   general.cacheLimitMB = clamp(Math.round(Number(general.cacheLimitMB) || 200), 0, 4096);
   general.testLines = normalizeTestLines(general.testLines);
+  if (!compileFormatOk(general.dialogueFormat)) general.dialogueFormat = DEFAULT_FORMAT;
 
   const connections: Record<string, any> = {};
   for (const [id, factory] of Object.entries(factories)) {
@@ -407,6 +412,11 @@ export function roleLayers(name: string, roles?: RoleBinding[]): RoleBinding[] {
 }
 
 const clamp = (n: number, min: number, max: number): number => Math.min(max, Math.max(min, n));
+
+function compileFormatOk(format: unknown): boolean {
+  const text = String(format || '');
+  return ['{译文}', '{角色}', '{情绪}', '{文本}'].every((tag) => text.split(tag).length - 1 === 1);
+}
 
 /** 试听台词表：只收字符串、语种代码去掉空格；出厂三句始终垫底，用户删光了也能念。 */
 function normalizeTestLines(raw: unknown): Record<string, string> {

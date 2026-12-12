@@ -40,6 +40,8 @@ let bedAudio: HTMLAudioElement | null = null;
 let bedUrl = '';
 let dotTimer: ReturnType<typeof setTimeout> | null = null;
 const busy = reactive<Record<string, string>>({});
+/** 分页：一次 40 个音效名，点「显示更多」再加（§6.14） */
+const limit = ref(40);
 
 const groups = computed(() => groupSounds(rows.value));
 
@@ -69,6 +71,7 @@ const filtered = computed(() => {
 });
 
 const total = computed(() => rows.value.length);
+const shownGroups = computed(() => filtered.value.slice(0, limit.value));
 
 async function reload(): Promise<void> {
   rows.value = await listSounds();
@@ -266,7 +269,7 @@ onBeforeUnmount(stopAmbience);
     <p>{{ total ? '换个关键词或把筛选切回全部。' : '点右上角「导入音频」选几个文件，它们会存在本地数据库里。' }}</p>
   </div>
 
-  <div v-for="group in filtered" :key="group.name" class="vv-card">
+  <div v-for="group in shownGroups" :key="group.name" class="vv-card">
     <div class="vv-card-head">
       <span class="vv-card-title">{{ group.name }}</span>
       <span class="vv-badge">{{ group.rows.length }} 版</span>
@@ -347,6 +350,12 @@ onBeforeUnmount(stopAmbience);
         <p class="vv-hint vv-mono">{{ row.mime }} · {{ (row.size / 1024).toFixed(0) }} KB</p>
       </div>
     </template>
+  </div>
+
+  <div v-if="filtered.length > shownGroups.length" class="vv-card">
+    <div class="vv-chips is-right">
+      <button class="vv-btn is-tiny" @click="limit += 40">显示更多（还有 {{ filtered.length - shownGroups.length }} 个）</button>
+    </div>
   </div>
 
   <div v-if="app.playing" class="vv-card is-playing">

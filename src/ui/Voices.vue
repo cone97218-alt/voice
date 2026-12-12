@@ -42,6 +42,10 @@ const editing = ref('');
 const favQuery = ref('');
 const langFilter = ref('');
 const tagFilter = ref('');
+/** 分页：一次 60 条（§6.14） */
+const limit = ref(60);
+const shownFavorites = computed(() => filteredFavorites.value.slice(0, limit.value));
+const shownGroups = computed(() => groupByLang(shownFavorites.value));
 
 const langOptions = computed(() => {
   const langs = [...new Set(favorites.value.map((row) => row.lang).filter(Boolean))];
@@ -70,7 +74,7 @@ const filteredFavorites = computed(() => {
   });
 });
 
-const groups = computed(() => groupByLang(filteredFavorites.value));
+
 
 const previewText = computed(() => testLineFor(settings.value.general.defaultLanguage, settings.value.general.testLines));
 
@@ -306,7 +310,7 @@ onMounted(() => {
       </p>
     </div>
 
-    <div v-for="group in groups" :key="group.lang || 'none'" class="vv-card">
+    <div v-for="group in shownGroups" :key="group.lang || 'none'" class="vv-card">
       <div class="vv-card-head">
         <span class="vv-card-title">{{ group.lang || '未分类' }}</span>
         <span class="vv-badge">{{ group.rows.length }}</span>
@@ -381,6 +385,12 @@ onMounted(() => {
       </template>
     </div>
   </template>
+
+  <div v-if="filteredFavorites.length > shownFavorites.length" class="vv-card">
+    <div class="vv-chips is-right">
+      <button class="vv-btn is-tiny" @click="limit += 60">显示更多（还有 {{ filteredFavorites.length - shownFavorites.length }} 条）</button>
+    </div>
+  </div>
 
   <div v-if="app.playing" class="vv-card is-playing">
     <div class="vv-bar">

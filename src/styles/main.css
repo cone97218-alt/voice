@@ -2244,3 +2244,66 @@
   word-break: break-all;
   user-select: text;
 }
+/* ── 正文配音：声波按钮与规则预览（v0.2.16） ───────────────────────── */
+
+.vv-demo {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px;
+  border: 1px dashed var(--vv-border);
+  border-radius: var(--vv-radius-btn);
+  min-height: 44px;
+}
+
+.vv-wave {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  padding: 7px 12px;
+  border: 1px solid var(--vv-accent-line);
+  border-radius: 999px;
+  background: var(--vv-accent-soft);
+  color: var(--vv-text);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.vv-wave:hover {
+  border-color: var(--vv-accent);
+}
+
+.vv-wave-bars {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 12px;
+  flex: none;
+}
+
+.vv-wave-bars i {
+  width: 2px;
+  height: 6px;
+  border-radius: 1px;
+  background: var(--vv-accent);
+}
+
+.vv-wave-bars i:nth-child(2) {
+  height: 11px;
+}
+
+.vv-wave-bars i:nth-child(3) {
+  height: 8px;
+}
+
+.vv-wave-bars i:nth-child(4) {
+  height: 4px;
+}
+
+.vv-wave-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

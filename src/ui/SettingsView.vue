@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { reactive, ref } from 'vue';
+import { computed, reactive, ref } from 'vue';
 import Field from './Field.vue';
 import Icon from './Icon.vue';
 import LangChips from './LangChips.vue';
@@ -8,6 +8,8 @@ import { defaultConnections, defaultSettings, getSettings, updateSettings, type 
 import { useSettings } from '@/state/useSettings';
 import { toast } from '@/state/app';
 import { bootstrapEngines } from '@/engines';
+import { compileFormat, dialogueProblems, parseDialogue, renderDialogue } from '@/core/protocol';
+import { DEFAULT_RULES, RULE_TITLES, loadRules, rulesFor, saveRules, type RuleId } from '@/core/promptRules';
 
 /**
  * 设置弹层：和具体引擎无关的全局项（WORK.md §6.11）。
@@ -23,6 +25,10 @@ import { bootstrapEngines } from '@/engines';
 const settings = useSettings();
 const confirmReset = ref(false);
 const newTestLang = ref('');
+/** 正文配音：格式草稿 + 8 段规则（规则单独存，不进主设置） */
+const formatDraft = ref(settings.value.general.dialogueFormat);
+const rules = reactive<Record<RuleId, string>>(loadRules());
+const ruleOpen = ref<RuleId | ''>('');
 
 /** 折叠状态：只有「外观」是常开的 */
 const open = reactive<Record<string, boolean>>({});
@@ -44,7 +50,7 @@ type Section = {
   summary?: () => string;
   fields?: import('@/engines/types').Field[];
   /** 特殊内容的卡片 */
-  slot?: 'lang' | 'style' | 'data';
+  slot?: 'lang' | 'style' | 'data' | 'story';
 };
 
 const SECTIONS: Section[] = [
@@ -92,8 +98,51 @@ const SECTIONS: Section[] = [
     slot: 'style',
     summary: () => (settings.value.general.customCss ? `已导入 ${settings.value.general.customCss.length} 字符` : '默认外观'),
   },
+  { id: 'story', title: '正文配音', fold: true, slot: 'story', summary: () => '台词格式 · 朗读规则' },
   { id: 'data', title: '数据', fold: true, slot: 'data' },
 ];
+
+/* ── 正文配音：格式校验 + 试解析 + 规则编辑 ───────────────────────── */
+
+const formatCheck = computed(() => compileFormat(formatDraft.value));
+
+const demoSource = computed(() => {
+  const format = settings.value.general.dialogueFormat;
+  return format
+    .replace('{译文}', 'The rain has not stopped.')
+    .replace('{角色}', '柏宝')
+    .replace('{情绪}', '平静')
+    .replace('{文本}', '雨还没停。再坐一会儿吧。');
+});
+
+const demoLines = computed(() => parseDialogue(demoSource.value, settings.value.general.dialogueFormat));
+const demoProblems = computed(() => dialogueProblems(demoLines.value));
+const demoHtml = computed(() => renderDialogue(demoLines.value));
+
+const rulesPreview = computed(() =>
+  rulesFor([{ name: '柏宝', engine: 'fish', model: 's2.1-pro' }], { rules: rules as Record<RuleId, string> }),
+);
+
+function saveFormat(): void {
+  const check = compileFormat(formatDraft.value);
+  if (!check.ok) {
+    toast('warning', check.error);
+    return;
+  }
+  patch('dialogueFormat', check.format);
+  toast('success', '台词格式已保存');
+}
+
+function commitRules(): void {
+  saveRules(rules);
+  toast('success', '朗读规则已保存');
+}
+
+function resetRules(): void {
+  for (const key of Object.keys(DEFAULT_RULES) as RuleId[]) rules[key] = DEFAULT_RULES[key];
+  saveRules(rules);
+  toast('info', '规则已恢复出厂');
+}
 
 function patch(key: keyof GeneralSettings, value: unknown): void {
   updateSettings({ general: { ...settings.value.general, [key]: value } });
@@ -270,6 +319,63 @@ function resetAll(): void {
       </div>
     </div>
 
+    <!-- 正文配音：台词格式 + 8 段朗读规则 -->
+    <div v-if="section.slot === 'story' && isOpen(section.id)" class="vv-set-group">
+      <p class="vv-hint">
+        正文里的台词照这个格式写，才能被认出来变成声波按钮。四个字段
+        <code>{译文}</code> <code>{角色}</code> <code>{情绪}</code> <code>{文本}</code> 各出现一次，中间要有固定文字。
+      </p>
+      <div class="vv-set-row is-column">
+        <div class="vv-set-text">
+          <span>台词格式</span>
+          <small :style="{ color: formatCheck.ok ? '' : 'var(--vv-danger)' }">
+            {{ formatCheck.ok ? '格式合法' : (formatCheck as any).error }}
+          </small>
+        </div>
+        <textarea class="vv-textarea" rows="3" spellcheck="false" v-model="formatDraft" />
+        <div class="vv-chips is-right">
+          <button class="vv-btn is-tiny" @click="formatDraft = settings.general.dialogueFormat">还原</button>
+          <button class="vv-btn is-tiny is-primary" @click="saveFormat">保存格式</button>
+        </div>
+      </div>
+
+      <div class="vv-section" style="margin: 10px 0 4px">
+        <span>试解析</span>
+        <i />
+      </div>
+      <p class="vv-hint vv-mono" style="word-break: break-all">{{ demoSource }}</p>
+      <p class="vv-hint">
+        解析出 <b>{{ demoLines.length }}</b> 句
+        <span v-if="demoProblems.length"> · {{ demoProblems.join('；') }}</span>
+        <span v-else-if="demoLines.length === 1"> · 第 1 句：{{ demoLines[0].role }} / {{ demoLines[0].emotion }} / {{ demoLines[0].text }}</span>
+      </p>
+      <div class="vv-demo" v-html="demoHtml"></div>
+
+      <div class="vv-section" style="margin: 10px 0 4px">
+        <span>朗读规则（8 段）</span>
+        <i />
+      </div>
+      <p class="vv-hint">只发在场的角色；未登记的角色只写规则不写名字。点开一段就能改。</p>
+      <div v-for="(title, id) in RULE_TITLES" :key="id">
+        <button class="vv-group-head" type="button" @click="ruleOpen = ruleOpen === id ? '' : id">
+          <Icon name="chevronDown" :size="13" class="vv-chevron" :class="{ 'is-closed': ruleOpen !== id }" />
+          <span>{{ title }}</span>
+          <i />
+          <span class="vv-hint">{{ (rules[id] || '').length }} 字</span>
+        </button>
+        <textarea v-if="ruleOpen === id" class="vv-textarea" rows="6" v-model="rules[id]" spellcheck="false" />
+      </div>
+      <div class="vv-chips is-right" style="padding-top: 8px">
+        <button class="vv-btn is-tiny is-ghost is-danger" @click="resetRules">恢复出厂规则</button>
+        <button class="vv-btn is-tiny is-primary" @click="commitRules">保存规则</button>
+      </div>
+
+      <div class="vv-section" style="margin: 10px 0 4px">
+        <span>拼出来的提示词（示例）</span>
+        <i />
+      </div>
+      <pre class="vv-json">{{ rulesPreview }}</pre>
+    </div>
     <!-- 数据 -->
     <div v-if="section.slot === 'data' && isOpen(section.id)" class="vv-set-group">
       <p class="vv-hint">
