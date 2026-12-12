@@ -33,6 +33,12 @@
   --vv-border: rgba(255, 255, 255, 0.08);
   --vv-line: rgba(255, 255, 255, 0.07);
   --vv-scrim: rgba(4, 4, 8, 0.62);
+  /* 面纱：切换卡 / 弹层底下那层「只模糊、不压黑」的遮罩（旧版是纯黑 18%，像盖了块灰布） */
+  --vv-veil: rgba(6, 6, 10, 0.1);
+  --vv-veil-blur: 10px;
+  /* 左上角光晕：深色下用主题橙，浅色下要单独加浓才看得见（同一透明度在奶油底上被吃掉大半） */
+  --vv-glow-rgb: 255, 157, 122;
+  --vv-glow-a: 0.16;
   --vv-bar-bg: rgba(19, 19, 25, 0.94);
   --vv-recessed: rgba(0, 0, 0, 0.22);
   --vv-card: rgba(255, 255, 255, 0.035);
@@ -88,6 +94,10 @@
   --vv-border: rgba(38, 32, 28, 0.1);
   --vv-line: rgba(38, 32, 28, 0.08);
   --vv-scrim: rgba(54, 42, 32, 0.32);
+  --vv-veil: rgba(74, 56, 42, 0.1);
+  /* 浅底上橙光对比度天然更低：同一个光斑要更浓、更暖，才和深色下看起来是「同一层光」 */
+  --vv-glow-rgb: 255, 148, 100;
+  --vv-glow-a: 0.65;
   --vv-bar-bg: rgba(252, 249, 244, 0.95);
   --vv-recessed: rgba(38, 32, 28, 0.05);
   --vv-card: rgba(38, 32, 28, 0.035);
@@ -186,12 +196,15 @@
   opacity: 0.45;
 }
 
+/* 左上角那层光：位置和旧版基本一致（深色下原本长这样，别大改），只是把浓度抽成
+   --vv-glow-*，好让浅色单独加浓——同一个透明度在奶油底上会被吃掉大半，浅色下等于没有。 */
 .vv-ambient i:nth-child(1) {
-  width: 420px;
-  height: 420px;
-  left: -130px;
-  top: -170px;
-  background: radial-gradient(circle, rgba(var(--vv-accent-rgb), 0.34), transparent 70%);
+  width: 440px;
+  height: 480px;
+  left: -140px;
+  top: -190px;
+  opacity: 1;
+  background: radial-gradient(ellipse 70% 70% at 32% 24%, rgba(var(--vv-glow-rgb), var(--vv-glow-a)), transparent 70%);
 }
 
 .vv-ambient i:nth-child(2) {
@@ -211,7 +224,8 @@
 }
 
 .vv-root[data-mode='light'] .vv-ambient {
-  opacity: 0.5;
+  /* 浅色下光斑靠 --vv-glow-a 加浓，这里不再整体压暗（压暗之后就彻底看不见了） */
+  opacity: 1;
 }
 
 @media (max-width: 720px) {
@@ -1356,6 +1370,12 @@
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
   }
+  /* 触屏不给全屏 backdrop-filter：只留一层极淡的面纱，靠卡片自身阴影分层 */
+  .vv-root .vv-menu,
+  .vv-root .vv-sheet-wrap {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
 }
 
 /* 手机端全屏：贴边、不留圆角。
@@ -1419,7 +1439,10 @@
   display: grid;
   place-items: start center;
   padding: 62px 16px 16px;
-  background: rgba(0, 0, 0, 0.18);
+  /* 只模糊、几乎不压黑：以前是 rgba(0,0,0,0.18) 一整块灰，顶栏被压出一层脏阴影 */
+  background: var(--vv-veil);
+  backdrop-filter: blur(var(--vv-veil-blur)) saturate(1.04);
+  -webkit-backdrop-filter: blur(var(--vv-veil-blur)) saturate(1.04);
 }
 
 .vv-menu-card {
@@ -1506,7 +1529,10 @@
   display: grid;
   place-items: center;
   padding: 20px;
-  background: rgba(0, 0, 0, 0.22);
+  /* 和切换卡同一层「面纱」：只模糊不压黑（原来盖的是一整块 rgba(0,0,0,0.22)） */
+  background: var(--vv-veil);
+  backdrop-filter: blur(var(--vv-veil-blur)) saturate(1.04);
+  -webkit-backdrop-filter: blur(var(--vv-veil-blur)) saturate(1.04);
 }
 
 .vv-sheet {
