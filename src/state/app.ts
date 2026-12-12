@@ -43,6 +43,8 @@ export const app = reactive({
   menuOpen: false,
   /** 顶栏右侧的弹层：'' = 没有 */
   sheet: '' as '' | 'settings' | 'usage',
+  /** 底下有几个自绘选择器开着（Esc 先关它们，再关弹层/切换卡） */
+  picker: 0,
   /** 明暗由宿主主题决定时用 'system' */
   mode: 'dark' as 'dark' | 'light',
   toast: '',

@@ -5,6 +5,7 @@ import { cacheBlob, cacheClear, cacheList, cacheRemove, cacheStats } from '@/cor
 import { stopAudio, app, playBlob, toast } from '@/state/app';
 import { useSettings } from '@/state/useSettings';
 import { excerpt, formatBytes, formatTime } from './format';
+import SheetSelect from './SheetSelect.vue';
 import Icon from './Icon.vue';
 
 /**
@@ -137,10 +138,15 @@ onMounted(reload);
 
     <div class="vv-chips" style="margin-top: 2px">
       <input v-model="search" class="vv-input" style="flex: 1 1 200px; min-width: 0" placeholder="搜索台词、音色或模型" />
-      <select v-if="engines.length > 1" v-model="filter" class="vv-select" style="flex: 0 0 130px">
-        <option value="">全部引擎</option>
-        <option v-for="id in engines" :key="id" :value="id">{{ nameOf(id) }}</option>
-      </select>
+      <SheetSelect
+        v-if="engines.length > 1"
+        compact
+        style="flex: 0 0 132px"
+        title="按引擎筛选"
+        :model-value="filter"
+        :options="[{ value: '', label: '全部引擎' }, ...engines.map((id) => ({ value: String(id), label: nameOf(String(id)) }))]"
+        @update="(value) => (filter = value)"
+      />
       <button class="vv-btn is-tiny" :disabled="loading" @click="reload">
         <Icon name="refresh" :size="12" />
         刷新

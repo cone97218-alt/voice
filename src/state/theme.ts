@@ -5,12 +5,14 @@ import { reactive } from 'vue';
 /**
  * 外观：**全部通过 CSS 变量换皮，不改组件**。
  *
- * 三层，由里到外优先级递增：
- * 1. styles/main.css 里 `.vv-root` 的默认变量（和相册同一套视觉语言）；
- * 2. 设置里的「皮肤旋钮」：主题色、圆角、密度 —— 由这里写到根节点的 style 上；
- * 3. 用户的 customCss —— 原样注入到 `<style id="st-voice-custom">`，排在最后，所以能覆盖前面所有。
+ * 2026-12-12 起简化了（WORK.md §6.11）：主题色 / 圆角 / 密度 / 自定义 CSS 输入框四样都删了——
+ * 它们是"旋钮"，用户调不出更好看的界面，只调得出更坏的。现在的层次只剩两层：
  *
- * 第三方脚本也可以调 applyTheme() 之外的东西：任何 `.vv-*` 类名都是公开钩子，可以随意加样式。
+ * 1. `styles/main.css` 里 `.vv-root` 的默认变量（和相册同一套视觉语言）；
+ * 2. 用户**导入的样式文件**（`customCss`）——原样注入到 `<style id="st-voice-custom">`，
+ *    排在最后，所以能覆盖前面所有。不提供在线编辑，只能导入文件。
+ *
+ * 第三方脚本想要更深的改动：任何 `.vv-*` 类名都是公开钩子，可以随意加样式。
  */
 
 const CUSTOM_STYLE_ID = 'st-voice-custom';
@@ -34,29 +36,11 @@ export function resolvedMode(setting: GeneralSettings['theme']): 'dark' | 'light
   return hostPrefersDark() ? 'dark' : 'light';
 }
 
-function hexToRgb(hex: string): string {
-  const value = String(hex || '').trim();
-  const match = /^#?([0-9a-f]{6})$/i.exec(value);
-  if (!match) return '255, 157, 122';
-  const n = parseInt(match[1], 16);
-  return `${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}`;
-}
-
 /** 把设置写进根节点。root 就是 App.vue 的 .vv-root。 */
 export function applyTheme(root: HTMLElement | null, general: GeneralSettings): void {
   theme.mode = resolvedMode(general.theme);
   if (!root) return;
   root.dataset.mode = theme.mode;
-  root.dataset.density = general.density;
-  const accent = /^#?[0-9a-f]{6}$/i.test(String(general.accent || '').trim()) ? general.accent.trim() : '#ff9d7a';
-  const rgb = hexToRgb(accent);
-  root.style.setProperty('--vv-accent', accent.startsWith('#') ? accent : `#${accent}`);
-  root.style.setProperty('--vv-accent-rgb', rgb);
-  root.style.setProperty('--vv-accent-soft', `rgba(${rgb}, 0.13)`);
-  root.style.setProperty('--vv-accent-line', `rgba(${rgb}, 0.32)`);
-  root.style.setProperty('--vv-radius-panel', `${general.radius}px`);
-  root.style.setProperty('--vv-radius-card', `${Math.max(6, Math.round(general.radius * 0.54))}px`);
-  root.style.setProperty('--vv-radius-btn', `${Math.max(6, Math.round(general.radius * 0.38))}px`);
   injectCustomCss(general.customCss);
 }
 

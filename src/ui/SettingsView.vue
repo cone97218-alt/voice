@@ -9,16 +9,28 @@ import { toast } from '@/state/app';
 import { bootstrapEngines } from '@/engines';
 
 /**
- * 设置页：和具体引擎无关的全局项。
+ * 设置弹层：和具体引擎无关的全局项（WORK.md §6.11）。
  *
- * 和引擎页一样是声明式的：下面的 GROUPS 就是这页的全部内容，加一项 = 加一行声明。
- * 自定义样式（customCss）也在这里：它被原样注入到面板根节点之下，能覆盖所有 `.vv-*` 样式。
+ * 2026-12-12 按用户要求瘦身：**主题色 / 圆角 / 密度 / 自定义 CSS 输入框四样删掉**。
+ * 它们是"旋钮"，调不出更好看的界面，只调得出更坏的。换外观的路子只剩一条：
+ * 导入一份样式文件（`.css`），它照样能覆盖任意 `.vv-*`。
  *
- * 版式照相册的设置面板：小标题 + 一行一项（左说明、右控件）。
+ * 版式照相册：小标题 + 一行一项（左说明、右控件）。默认语言是例外——用胶囊，
+ * 但**允许手动输入**：胶囊是为了省事，不是限制，小众语种要能直接打进去。
  */
 
 const settings = useSettings();
 const confirmReset = ref(false);
+const langDraft = ref('');
+
+/** 常用语种：点一下就切过去。不在这里的直接在下面的框里打。 */
+const LANGS: Array<[string, string]> = [
+  ['zh', '中文'],
+  ['en', 'English'],
+  ['ja', '日本語'],
+  ['yue', '粤语'],
+  ['ko', '한국어'],
+];
 
 const GROUPS: Array<{ id: string; title: string; fields: import('@/engines/types').Field[] }> = [
   {
@@ -26,16 +38,13 @@ const GROUPS: Array<{ id: string; title: string; fields: import('@/engines/types
     title: '外观',
     fields: [
       { key: 'theme', label: '主题', type: 'select', value: 'system', options: [['system', '跟随酒馆'], ['light', '浅色'], ['dark', '深色']] },
-      { key: 'accent', label: '主题色', type: 'color', value: '#ff9d7a', help: '按钮、开关、进度条都跟着它走' },
-      { key: 'radius', label: '圆角', type: 'range', value: 26, min: 0, max: 40, step: 1 },
-      { key: 'density', label: '密度', type: 'select', value: 'comfy', options: [['comfy', '舒适'], ['compact', '紧凑']] },
     ],
   },
   {
     id: 'synth',
     title: '合成',
+    // 默认语言是胶囊 + 手输，不走 Field，所以这里只剩数字和开关
     fields: [
-      { key: 'defaultLanguage', label: '默认语言', type: 'text', value: 'zh', help: 'zh / en / ja / yue …；角色里单独设了就用角色的' },
       { key: 'concurrency', label: '每家引擎并发数', type: 'number', value: 2, min: 1, max: 8, step: 1, help: '同时发几个请求；老报 429 就调小' },
       { key: 'timeoutMs', label: '超时 · 毫秒', type: 'number', value: 60000, min: 5000, max: 180000, step: 1000 },
       { key: 'proxyFallback', label: '直连失败时走酒馆转发', type: 'boolean', value: true, help: '网页直连被跨域拦住时用；App 版酒馆没有这个功能' },
@@ -53,6 +62,31 @@ const GROUPS: Array<{ id: string; title: string; fields: import('@/engines/types
 
 function patch(key: keyof GeneralSettings, value: unknown): void {
   updateSettings({ general: { ...settings.value.general, [key]: value } });
+}
+
+function setLang(code: string): void {
+  patch('defaultLanguage', code);
+}
+
+function commitLang(): void {
+  const next = langDraft.value.trim();
+  langDraft.value = '';
+  if (!next) return;
+  patch('defaultLanguage', next);
+}
+
+function importCss(event: Event): void {
+  const file = (event.target as HTMLInputElement).files?.[0];
+  (event.target as HTMLInputElement).value = '';
+  if (!file) return;
+  void file
+    .text()
+    .then((text) => {
+      if (!text.trim()) throw new Error('这个文件是空的');
+      patch('customCss', text);
+      toast('success', '样式已导入');
+    })
+    .catch((error) => toast('error', error instanceof Error ? error.message : String(error)));
 }
 
 function exportSettings(): void {
@@ -95,12 +129,42 @@ function resetAll(): void {
 </script>
 
 <template>
-  <!-- 三组全局设置 -->
+  <!-- 外观 / 合成 / 缓存 -->
   <div v-for="group in GROUPS" :key="group.id" class="vv-card">
     <div class="vv-section" style="margin: 0 0 4px">
       <span>{{ group.title }}</span>
       <i />
     </div>
+
+    <!-- 默认语言：胶囊一键选，也能自己打（不算限制） -->
+    <div v-if="group.id === 'synth'" class="vv-set-row is-column">
+      <div class="vv-set-text">
+        <span>默认语言</span>
+        <small>角色里单独设了就用角色的；小众语种直接打在下框里</small>
+      </div>
+      <div class="vv-chips">
+        <button
+          v-for="[code, label] in LANGS"
+          :key="code"
+          type="button"
+          class="vv-chip"
+          :class="{ 'is-on': settings.general.defaultLanguage === code }"
+          @click="setLang(code)"
+        >
+          {{ label }}
+        </button>
+        <span class="vv-hint">当前 {{ settings.general.defaultLanguage }}</span>
+      </div>
+      <input
+        class="vv-input"
+        v-model="langDraft"
+        placeholder="也可以直接打：zh / en / ja / yue / fr …"
+        spellcheck="false"
+        @change="commitLang"
+        @keydown.enter.prevent="commitLang"
+      />
+    </div>
+
     <div class="vv-set-group">
       <Field
         v-for="field in group.fields"
@@ -112,24 +176,27 @@ function resetAll(): void {
     </div>
   </div>
 
-  <!-- 自定义样式 -->
+  <!-- 外观：导入样式文件（不提供在线编辑） -->
   <div class="vv-card">
     <div class="vv-card-head">
-      <span class="vv-card-title">自定义样式</span>
+      <span class="vv-card-title">样式</span>
       <span class="vv-badge vv-mono">CSS</span>
     </div>
     <p class="vv-hint">
-      写在这里的样式会原样加在面板根节点 <code>.vv-root</code> 之下，可以覆盖所有 <code>.vv-*</code> 类。
-      常用旋钮：<code>--vv-accent</code>（主题色）、<code>--vv-radius-panel</code>、<code>--vv-panel-bg</code>、<code>--vv-font</code>。
+      导入一份 <code>.css</code>：它会加在所有样式之后，可以覆盖任意 <code>.vv-*</code> 类和
+      <code>--vv-*</code> 变量。想改回原样就点「清除」。
     </p>
-    <textarea
-      class="vv-textarea"
-      rows="8"
-      spellcheck="false"
-      placeholder="例如：&#10;.vv-root { --vv-font: 'LXGW WenKai', serif; }&#10;.vv-panel { backdrop-filter: none; background: #101014; }"
-      :value="settings.general.customCss"
-      @change="patch('customCss', ($event.target as HTMLTextAreaElement).value)"
-    />
+    <div class="vv-chips">
+      <label class="vv-btn is-tiny">
+        <Icon name="upload" :size="12" />
+        导入样式文件
+        <input type="file" accept=".css,text/css" style="display: none" @change="importCss" />
+      </label>
+      <button v-if="settings.general.customCss" class="vv-btn is-tiny is-ghost is-danger" @click="patch('customCss', '')">
+        清除已导入的样式
+      </button>
+      <span v-if="settings.general.customCss" class="vv-hint">{{ settings.general.customCss.length }} 字符</span>
+    </div>
   </div>
 
   <!-- 数据 -->

@@ -76,6 +76,8 @@ const subtitle = computed(() => {
 
 function onKey(event: KeyboardEvent): void {
   if (event.key !== 'Escape') return;
+  // 自绘下拉开着的时候让它自己关（SheetSelect 自己也挂了 Esc），不要把整块面板关掉
+  if (app.picker > 0) return;
   // 一层一层关：先弹层，再切换卡，最后才是整个面板
   if (app.sheet) {
     app.sheet = '';
@@ -202,7 +204,6 @@ onBeforeUnmount(() => {
     ref="root"
     class="vv-root"
     :data-mode="theme.mode"
-    :data-density="settings.general.density"
     role="dialog"
     aria-label="voice"
   >

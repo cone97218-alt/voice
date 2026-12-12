@@ -1640,3 +1640,212 @@
   border-radius: var(--vv-radius-card) var(--vv-radius-card) 0 0;
   border-bottom: 0;
 }
+
+/* ── 自绘下拉（SheetSelect）与分段控件 ────────────────────────────────
+   准则 §6.3：不用原生 <select>。行内是一个「看起来像输入框」的按钮，
+   点开从面板底部弹出选择卡（卡片是面板内的 fixed 层，天然盖满面板、不会溢出）。 */
+
+.vv-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  padding: 8px 10px;
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--vv-text);
+  text-align: left;
+  background: var(--vv-recessed);
+  border: 1px solid var(--vv-border);
+  border-radius: var(--vv-radius-btn);
+  cursor: pointer;
+  transition: border-color 0.16s var(--vv-ease), background 0.16s var(--vv-ease);
+}
+
+.vv-pick:hover {
+  border-color: rgba(var(--vv-ink-rgb), 0.18);
+}
+
+.vv-pick.is-open,
+.vv-pick:focus-visible {
+  border-color: var(--vv-accent-line);
+  background: rgba(var(--vv-ink-rgb), 0.02);
+}
+
+.vv-pick.is-disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.vv-pick-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vv-pick-arrow {
+  flex: none;
+  color: rgba(var(--vv-ink-rgb), 0.45);
+  transition: transform 0.18s var(--vv-ease);
+}
+
+.vv-pick-arrow.is-open {
+  transform: rotate(180deg);
+}
+
+/* 并排在一行里时（一行里 label 在左、控件在右） */
+.vv-set-row > .vv-pick {
+  flex: 0 1 260px;
+  width: auto;
+}
+
+.vv-set-row.is-column > .vv-pick,
+.vv-chips > .vv-pick {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+}
+
+/* 弹出的选择卡：面板内的整屏层 */
+.vv-pick-wrap {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  display: grid;
+  place-items: end center;
+  background: var(--vv-veil);
+}
+
+.vv-pick-card {
+  width: min(520px, 100%);
+  max-height: min(72%, 520px);
+  display: flex;
+  flex-direction: column;
+  padding: 6px 6px max(10px, env(safe-area-inset-bottom));
+  background: var(--vv-panel-solid);
+  border: 1px solid var(--vv-border);
+  border-bottom: 0;
+  border-radius: var(--vv-radius-panel) var(--vv-radius-panel) 0 0;
+  box-shadow: var(--vv-shadow-panel);
+}
+
+.vv-pick-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 4px 4px 6px 12px;
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  color: var(--vv-dim);
+  border-bottom: 1px solid var(--vv-line);
+}
+
+.vv-pick-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 0 2px;
+}
+
+.vv-pick-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 11px 12px;
+  border: 0;
+  border-radius: var(--vv-radius-btn);
+  background: transparent;
+  color: var(--vv-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.14s ease;
+}
+
+.vv-pick-item:hover:not(:disabled) {
+  background: rgba(var(--vv-ink-rgb), 0.05);
+}
+
+.vv-pick-item.is-on {
+  background: var(--vv-accent-soft);
+  color: var(--vv-accent);
+}
+
+.vv-pick-item.is-off {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.vv-pick-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.vv-pick-text strong {
+  font-size: 13px;
+  font-weight: 600;
+  color: inherit;
+}
+
+.vv-pick-text small {
+  font-size: 11px;
+  color: var(--vv-dim);
+}
+
+/* 分段控件：引擎页的参数分组不是折叠条，是一排分段（iOS 那种胶囊） */
+.vv-seg {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  margin: 0 0 10px;
+  border-radius: calc(var(--vv-radius-btn) + 4px);
+  background: var(--vv-recessed);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.vv-seg::-webkit-scrollbar {
+  display: none;
+}
+
+.vv-seg-item {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: var(--vv-radius-btn);
+  background: transparent;
+  color: var(--vv-dim);
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.16s var(--vv-ease), color 0.16s var(--vv-ease);
+}
+
+.vv-seg-item:hover:not(.is-on) {
+  color: var(--vv-text);
+}
+
+.vv-seg-item.is-on {
+  background: rgba(var(--vv-ink-rgb), 0.1);
+  color: var(--vv-text-strong);
+  box-shadow: 0 2px 8px -4px rgba(0, 0, 0, 0.55);
+}
+
+.vv-root[data-mode='light'] .vv-seg-item.is-on {
+  background: var(--vv-panel-solid);
+  box-shadow: 0 2px 8px -4px rgba(80, 55, 35, 0.35);
+}

@@ -51,9 +51,7 @@ export interface RoleRoute {
 export interface GeneralSettings {
   /** 自动 / 亮 / 暗 */
   theme: 'system' | 'light' | 'dark';
-  accent: string;
-  radius: number;
-  density: 'comfy' | 'compact';
+  /** 默认台词语言；角色里单独设了就用角色的 */
   defaultLanguage: string;
   /** 每个引擎同时最多发几个请求 */
   concurrency: number;
@@ -62,7 +60,10 @@ export interface GeneralSettings {
   proxyFallback: boolean;
   cacheEnabled: boolean;
   cacheLimitMB: number;
-  /** 用户自定义样式，注入在 root 之下，可以完全改外观 */
+  /**
+   * 用户导入的样式文件（css 文本），注入在 root 之后，可以覆盖所有 `.vv-*`。
+   * 2026-12-12 起只在设置里「导入文件 / 清除」，不再提供在线编辑。
+   */
   customCss: string;
 }
 
@@ -106,9 +107,6 @@ export function defaultSettings(): Settings {
     version: 1,
     general: {
       theme: 'system',
-      accent: '#ff9d7a',
-      radius: 26,
-      density: 'comfy',
       defaultLanguage: 'zh',
       concurrency: 2,
       timeoutMs: 60000,
@@ -173,7 +171,6 @@ export function normalize(value: Partial<Settings> | null | undefined): Settings
   general.concurrency = clamp(Math.round(Number(general.concurrency) || 2), 1, 8);
   general.timeoutMs = clamp(Math.round(Number(general.timeoutMs) || 60000), 5000, 180000);
   general.cacheLimitMB = clamp(Math.round(Number(general.cacheLimitMB) || 200), 0, 4096);
-  general.radius = clamp(Math.round(Number(general.radius) || 26), 0, 40);
 
   const connections: Record<string, any> = {};
   for (const [id, factory] of Object.entries(factories)) {

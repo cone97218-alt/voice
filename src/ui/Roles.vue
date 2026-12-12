@@ -6,6 +6,7 @@ import { currentCharacterName } from '@/core/env';
 import { updateSettings } from '@/core/settings';
 import { app, playBlob, stopAudio, toast } from '@/state/app';
 import { useSettings } from '@/state/useSettings';
+import SheetSelect from './SheetSelect.vue';
 import Icon from './Icon.vue';
 
 /**
@@ -201,17 +202,27 @@ function fillCurrentCharacter(): void {
 
     <div class="vv-set-row">
       <div class="vv-set-text"><span>引擎</span></div>
-      <select class="vv-select" :value="role.engine" @change="patchRole(role.id, { engine: ($event.target as HTMLSelectElement).value, voice: '' })">
-        <option v-for="def in engines" :key="def.id" :value="def.id">{{ def.name }}</option>
-      </select>
+      <SheetSelect
+        compact
+        title="选择引擎"
+        :model-value="role.engine"
+        :options="engines.map((def) => ({ value: def.id, label: def.name }))"
+        @update="(value) => patchRole(role.id, { engine: value, voice: '' })"
+      />
     </div>
 
     <div class="vv-set-row">
       <div class="vv-set-text"><span>模型</span><small>留空就跟随引擎页的设置</small></div>
-      <select class="vv-select" :value="role.model" @change="patchRole(role.id, { model: ($event.target as HTMLSelectElement).value })">
-        <option value="">跟随引擎设置</option>
-        <option v-for="model in getEngine(role.engine)?.models || []" :key="model" :value="model">{{ model }}</option>
-      </select>
+      <SheetSelect
+        compact
+        title="选择模型"
+        :model-value="role.model"
+        :options="[
+          { value: '', label: '跟随引擎设置' },
+          ...(getEngine(role.engine)?.models || []).map((model) => ({ value: model, label: model })),
+        ]"
+        @update="(value) => patchRole(role.id, { model: value })"
+      />
     </div>
 
     <div class="vv-set-row">

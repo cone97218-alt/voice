@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import type { Field } from '@/engines/types';
+import SheetSelect from './SheetSelect.vue';
+import type { PickOption } from './pick';
 
 /**
  * 通用字段：**引擎卡片和设置页里的每一格都是它渲染的**。
@@ -33,11 +35,15 @@ function onInput(event: Event): void {
   emit('update', target.value);
 }
 
-function onSelect(event: Event): void {
-  const raw = (event.target as HTMLSelectElement).value;
+function onSelect(value: string): void {
   const numeric = props.field.type === 'select' && props.field.options?.every(([v]) => /^-?\d+(\.\d+)?$/.test(String(v)));
-  emit('update', numeric ? Number(raw) : raw);
+  emit('update', numeric ? Number(value) : value);
 }
+
+/** 下拉一律走自绘的选择卡（准则 §6.3：不用原生 select）。 */
+const pickOptions = computed<PickOption[]>(() =>
+  (props.field.options || []).map(([value, label]) => ({ value: String(value), label })),
+);
 </script>
 
 <template>
@@ -47,9 +53,14 @@ function onSelect(event: Event): void {
       <small v-if="field.help">{{ field.help }}</small>
     </div>
 
-    <select v-if="field.type === 'select'" class="vv-select" :value="String(value)" @change="onSelect">
-      <option v-for="[v, text] in field.options || []" :key="String(v)" :value="String(v)">{{ text }}</option>
-    </select>
+    <SheetSelect
+      v-if="field.type === 'select'"
+      compact
+      :title="field.label"
+      :model-value="String(value)"
+      :options="pickOptions"
+      @update="onSelect"
+    />
 
     <button
       v-else-if="field.type === 'boolean'"
