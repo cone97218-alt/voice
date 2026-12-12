@@ -2,6 +2,9 @@ import { listEngines, registerEngine, unregisterEngine } from './registry';
 import { fishEngine } from './fish';
 import { minimaxEngine } from './minimax';
 import { makeCustomEngine } from './custom';
+import { elevenEngine } from './elevenlabs';
+import { mimoEngine } from './mimo';
+import { doubaoEngine } from './doubao';
 import { getSettings } from '../core/settings';
 
 /**
@@ -16,6 +19,9 @@ export function bootstrapEngines(): void {
   done = true;
   registerEngine(fishEngine);
   registerEngine(minimaxEngine);
+  registerEngine(elevenEngine);
+  registerEngine(mimoEngine);
+  registerEngine(doubaoEngine);
 }
 
 export { getEngine, listEngines, registerEngine, unregisterEngine } from './registry';

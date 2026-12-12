@@ -36,6 +36,9 @@ const readyCount = computed(() => list.value.filter((role) => voiceStatus(role.n
 
 const editing = ref<{ role: RoleBinding; creating: boolean } | null>(null);
 const busy = reactive<Record<string, string>>({});
+/** 长按：手指按住 500ms 才算，用来叫人删除（§6.13 手势） */
+let pressTimer: ReturnType<typeof setTimeout> | null = null;
+let pressMoved = false;
 
 const SCOPE_TEXT: Record<RoleScope, string> = { chat: '聊天', role: '角色', global: '全局' };
 
@@ -167,6 +170,32 @@ async function previewRow(role: RoleBinding): Promise<void> {
   }
 }
 
+function rowPressStart(role: RoleBinding, event: TouchEvent): void {
+  pressMoved = false;
+  const startX = event.touches[0]?.clientX || 0;
+  const startY = event.touches[0]?.clientY || 0;
+  if (pressTimer) clearTimeout(pressTimer);
+  pressTimer = setTimeout(() => {
+    pressTimer = null;
+    if (pressMoved) return;
+    // 长按 = 问一句要不要删（不弹原生 confirm，和界面同风格）
+    if (window.confirm(`删掉「${role.name}」？`)) removeRole(role.id);
+  }, 520);
+  const cancel = (moveEvent: TouchEvent) => {
+    const dx = Math.abs((moveEvent.touches[0]?.clientX || 0) - startX);
+    const dy = Math.abs((moveEvent.touches[0]?.clientY || 0) - startY);
+    if (dx > 12 || dy > 12) pressMoved = true;
+  };
+  event.currentTarget?.addEventListener?.('touchmove', cancel as any, { passive: true });
+}
+
+function rowPressEnd(): void {
+  if (pressTimer) {
+    clearTimeout(pressTimer);
+    pressTimer = null;
+  }
+}
+
 function initialOf(name: string): string {
   return String(name || '?').trim().slice(0, 1).toUpperCase();
 }
@@ -219,6 +248,9 @@ function statusOf(name: string): string {
       tabindex="0"
       @click="openEdit(role)"
       @keydown.enter="openEdit(role)"
+      @touchstart.passive="rowPressStart(role, $event)"
+      @touchend="rowPressEnd"
+      @touchcancel="rowPressEnd"
     >
       <span class="vv-avatar">{{ initialOf(role.name) }}</span>
       <span class="vv-role-main">

@@ -1,7 +1,7 @@
 import { getSTContext, hostDocument, hostWindow } from './env';
 import { getSettings } from './settings';
 import { parseDialogue, type DialogueLine } from './protocol';
-import { synthesize } from './tts';
+import { synthesize, voiceStatus } from './tts';
 
 /**
  * 正文配音的注入层（WORK.md §7-D4 / §6.13，照小手机 `index.js` 的 decorate + click + observer 抄的思路）。
@@ -34,6 +34,11 @@ const keyOf = (line: LineRef): string => `${line.role}|${line.emotion}|${line.te
 
 function enabled(): boolean {
   return getSettings().general.storyVoice === true;
+}
+
+/** 提前生成开关（§7-K6）：默认开，关掉就只在点击时合成 */
+function prefetchOn(): boolean {
+  return getSettings().general.storyPrefetch !== false;
 }
 
 function waveMarkup(line: LineRef): string {
@@ -97,6 +102,47 @@ function decorateAll(): void {
   chat.querySelectorAll('.mes_text').forEach((node) => decorateNode(node as HTMLElement));
 }
 
+/* ── 提前生成 / 预读下一句（§7-F5/F6，照 player.js 的 prepare / makeAhead） ── */
+
+let prefetching = false;
+
+/**
+ * 提前生成：**顺序**把这一楼的台词先做出来（优先级 5）。
+ * 跳过没绑音色的角色，别浪费请求；被打断就停（`prefetching` 一把锁，避免多楼同时抢）。
+ */
+async function prefetchLines(lines: LineRef[]): Promise<void> {
+  if (!prefetchOn() || prefetching || !lines.length) return;
+  prefetching = true;
+  try {
+    for (const line of lines) {
+      if (!enabled()) break;
+      const key = keyOf(line);
+      if (ready.has(key) || generating.has(key)) continue;
+      if (!voiceStatus(line.role).ready) continue;
+      try {
+        await synthesize({ role: line.role, text: line.text, emotion: line.emotion, priority: 5 });
+        ready.add(key);
+        setState(key, played.has(key) ? 'played' : 'ready');
+      } catch {
+        /* 这一句做不出来就算了，别打断别的 */
+      }
+    }
+  } finally {
+    prefetching = false;
+  }
+}
+
+/** 预读下一句：播放中顺手把下一句做出来（优先级 5，失败无所谓） */
+function prefetchNext(current: HTMLElement): void {
+  if (!prefetchOn()) return;
+  const all = [...hostDocument.querySelectorAll<HTMLElement>('.vv-wave[data-vv-play]')];
+  const index = all.indexOf(current);
+  const next = index >= 0 ? all[index + 1] : null;
+  if (!next) return;
+  const line: LineRef = { role: next.dataset.vvRole || '', emotion: next.dataset.vvEmotion || '', text: next.dataset.vvText || '' };
+  void prefetchLines([line]);
+}
+
 /* ── 点击 → 合成 → 播放 ─────────────────────────────────────────────── */
 
 function setState(key: string, state: string): void {
@@ -150,6 +196,8 @@ async function playLine(button: HTMLElement): Promise<void> {
     audio = new Audio(audioUrl);
     playingKey = key;
     setState(key, 'playing');
+    // 播这一句的时候，把下一句先做出来（§7-F6）
+    prefetchNext(button);
     audio.onended = () => {
       played.add(key);
       stopAudio();

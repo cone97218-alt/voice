@@ -339,6 +339,38 @@ function resetAll(): void {
         </div>
       </div>
 
+      <div class="vv-set-row is-switch">
+        <div class="vv-set-text">
+          <span>在正文里挂声波按钮</span>
+          <small>打开后聊天里的台词会变成可点的声波；提示词在切换卡的「提示词」页里改</small>
+        </div>
+        <button
+          type="button"
+          class="vv-switch"
+          :class="{ 'is-on': settings.general.storyVoice }"
+          :aria-pressed="settings.general.storyVoice"
+          @click="patch('storyVoice', !settings.general.storyVoice)"
+        >
+          <span />
+        </button>
+      </div>
+
+      <div class="vv-set-row is-switch">
+        <div class="vv-set-text">
+          <span>提前生成</span>
+          <small>新楼层出现时顺序把台词做出来（低优先级）；关掉只在点击时生成</small>
+        </div>
+        <button
+          type="button"
+          class="vv-switch"
+          :class="{ 'is-on': settings.general.storyPrefetch }"
+          :aria-pressed="settings.general.storyPrefetch"
+          @click="patch('storyPrefetch', !settings.general.storyPrefetch)"
+        >
+          <span />
+        </button>
+      </div>
+
       <div class="vv-section" style="margin: 10px 0 4px">
         <span>试解析</span>
         <i />

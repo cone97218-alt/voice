@@ -37,6 +37,25 @@ watch(search, (value) => {
 const limit = ref(60);
 const shown = computed(() => filtered.value.slice(0, limit.value));
 const loading = ref(false);
+/** 左滑删除（§6.13）：手指从右往左滑过 70px 就删这一条 */
+let swipeFrom = 0;
+let swipeTarget = '';
+
+function onSwipeStart(row: Row, event: TouchEvent): void {
+  swipeFrom = event.touches[0]?.clientX || 0;
+  swipeTarget = row.key;
+}
+
+function onSwipeEnd(event: TouchEvent): void {
+  if (!swipeTarget) return;
+  const dx = (event.changedTouches[0]?.clientX || 0) - swipeFrom;
+  const key = swipeTarget;
+  swipeTarget = '';
+  if (dx > -70) return;
+  const row = rows.value.find((item) => item.key === key);
+  if (row) void remove(row);
+}
+
 const confirmClear = ref(false);
 const settings = useSettings();
 
@@ -222,7 +241,7 @@ onMounted(reload);
   </div>
 
   <div v-else class="vv-list">
-    <div v-for="row in shown" :key="row.key" class="vv-list-row">
+    <div v-for="row in shown" :key="row.key" class="vv-list-row" @touchstart.passive="onSwipeStart(row, $event)" @touchend="onSwipeEnd">
       <button class="vv-play" :class="{ 'is-on': app.playing === row.key }" :title="app.playing === row.key ? '停止' : '播放'" @click="play(row)">
         <Icon :name="app.playing === row.key ? 'stop' : 'play'" :size="12" />
       </button>

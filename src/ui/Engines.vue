@@ -38,7 +38,7 @@ import type { PickOption } from './pick';
 const settings = useSettings();
 
 /** 界面上真正给配置的引擎。其余官方引擎一律当壳子排着，等点名再做。 */
-const VISIBLE = new Set(['fish']);
+const VISIBLE = new Set(['fish', 'elevenlabs', 'mimo', 'doubao']);
 
 /** 自定义渠道的 id 前缀（`ch_`），和官方引擎区分开 */
 const isCustomChannel = (id: string): boolean => id.startsWith('ch_');
