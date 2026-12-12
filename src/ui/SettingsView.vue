@@ -22,6 +22,9 @@ import { bootstrapEngines } from '@/engines';
 const settings = useSettings();
 const confirmReset = ref(false);
 const langDraft = ref('');
+/** 试听台词折叠条：低频设置，默认收起 */
+const testOpen = ref(false);
+const newTestLang = ref('');
 
 /** 常用语种：点一下就切过去。不在这里的直接在下面的框里打。 */
 const LANGS: Array<[string, string]> = [
@@ -73,6 +76,28 @@ function commitLang(): void {
   langDraft.value = '';
   if (!next) return;
   patch('defaultLanguage', next);
+}
+
+function setTestLine(code: string, text: string): void {
+  patch('testLines', { ...settings.value.general.testLines, [code]: text });
+}
+
+function addTestLang(): void {
+  const code = newTestLang.value.trim();
+  newTestLang.value = '';
+  if (!code) return;
+  const table = settings.value.general.testLines;
+  if (code in table) {
+    toast('info', '这个语种已经有了');
+    return;
+  }
+  setTestLine(code, '');
+}
+
+function removeTestLang(code: string): void {
+  const table = { ...settings.value.general.testLines };
+  delete table[code];
+  patch('testLines', table);
 }
 
 function importCss(event: Event): void {
@@ -173,6 +198,44 @@ function resetAll(): void {
         :model-value="settings.general[field.key as keyof GeneralSettings]"
         @update="(value) => patch(field.key as keyof GeneralSettings, value)"
       />
+    </div>
+  </div>
+
+  <!-- 试听台词：低频设置，折叠条，默认收起。按语种各备一句 -->
+  <div class="vv-card">
+    <button class="vv-group-head" type="button" :aria-expanded="testOpen" @click="testOpen = !testOpen">
+      <Icon name="chevronDown" :size="13" class="vv-chevron" :class="{ 'is-closed': !testOpen }" />
+      <span>试听台词</span>
+      <i />
+      <span class="vv-hint">{{ Object.keys(settings.general.testLines).length }} 个语种</span>
+    </button>
+
+    <div v-if="testOpen" class="vv-set-group">
+      <p class="vv-hint">
+        试听时按角色的「台词语言」取这一句：先找完全一致的（<code>en-US</code>），再找主语言（<code>en</code>），
+        最后回落 <code>zh</code>。所以每个人说哪种语言，就念那句——不用每人再填一遍。
+      </p>
+      <div v-for="(text, code) in settings.general.testLines" :key="code" class="vv-set-row is-switch">
+        <span class="vv-badge vv-mono" style="flex: none; min-width: 46px; justify-content: center">{{ code }}</span>
+        <input
+          class="vv-input"
+          style="flex: 1 1 auto; min-width: 0"
+          :value="text"
+          :placeholder="`${code} 的试听台词`"
+          @change="setTestLine(String(code), ($event.target as HTMLInputElement).value)"
+        />
+        <button class="vv-btn is-tiny is-icon is-ghost is-danger" title="删掉这个语种" @click="removeTestLang(String(code))">
+          <Icon name="trash" :size="12" />
+        </button>
+      </div>
+      <div class="vv-chips" style="padding-top: 8px">
+        <input v-model="newTestLang" class="vv-input" style="flex: 1 1 auto; min-width: 0" placeholder="加一个语种：fr / ru / th …" @keydown.enter="addTestLang" />
+        <button class="vv-btn is-tiny" @click="addTestLang">
+          <Icon name="plus" :size="12" />
+          加语种
+        </button>
+      </div>
+      <p class="vv-hint">删掉出厂的三句（zh / en / ja）会恢复成默认台词；自己加的语种删了就没了。</p>
     </div>
   </div>
 

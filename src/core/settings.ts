@@ -61,6 +61,12 @@ export interface GeneralSettings {
   cacheEnabled: boolean;
   cacheLimitMB: number;
   /**
+   * 全局试听台词：**按语种各备一句**（WORK.md §6.6.4）。
+   * 键是语言代码（zh / en / ja / yue …），也可以自己加一行。
+   * 试听时按角色的台词语言取；取不到就回落 zh，再取不到就用第一句非空的。
+   */
+  testLines: Record<string, string>;
+  /**
    * 用户导入的样式文件（css 文本），注入在 root 之后，可以覆盖所有 `.vv-*`。
    * 2026-12-12 起只在设置里「导入文件 / 清除」，不再提供在线编辑。
    */
@@ -75,6 +81,28 @@ export interface Settings {
 }
 
 const STORE_KEY = 'st-voice:settings:v1';
+
+/**
+ * 出厂的三句试听台词（按语种）。用户可以在设置里改、也可以自己加语种。
+ * 挑的是"有停顿、有情绪、不拗口"的短句，方便听出音色差别。
+ */
+export const DEFAULT_TEST_LINES: Record<string, string> = {
+  zh: '雨还没停。再坐一会儿吧。',
+  en: 'The rain has not stopped yet. Sit with me a little longer.',
+  ja: '雨はまだ止まない。もう少しだけ、そばにいて。',
+};
+
+/** 按语言代码取试听台词：`en-US` 这种先试整串，再试主语言，最后回落 zh / 第一条非空。 */
+export function testLineFor(language: string | undefined, lines?: Record<string, string>): string {
+  const table = lines || getSettings().general.testLines || {};
+  const want = String(language || '').trim();
+  if (want && table[want]) return table[want];
+  const short = want.split(/[-_]/)[0];
+  if (short && table[short]) return table[short];
+  if (table.zh) return table.zh;
+  const first = Object.values(table).find((text) => String(text || '').trim());
+  return first || '';
+}
 
 export const DEFAULT_FISH_PARAMS: FishParams = {
   speed: 1,
@@ -113,6 +141,7 @@ export function defaultSettings(): Settings {
       proxyFallback: true,
       cacheEnabled: true,
       cacheLimitMB: 200,
+      testLines: { ...DEFAULT_TEST_LINES },
       customCss: '',
     },
     connections: { fish: defaultFish() },
@@ -171,6 +200,7 @@ export function normalize(value: Partial<Settings> | null | undefined): Settings
   general.concurrency = clamp(Math.round(Number(general.concurrency) || 2), 1, 8);
   general.timeoutMs = clamp(Math.round(Number(general.timeoutMs) || 60000), 5000, 180000);
   general.cacheLimitMB = clamp(Math.round(Number(general.cacheLimitMB) || 200), 0, 4096);
+  general.testLines = normalizeTestLines(general.testLines);
 
   const connections: Record<string, any> = {};
   for (const [id, factory] of Object.entries(factories)) {
@@ -214,6 +244,19 @@ function normalizeRole(raw: any): RoleRoute {
 }
 
 const clamp = (n: number, min: number, max: number): number => Math.min(max, Math.max(min, n));
+
+/** 试听台词表：只收字符串、语种代码去掉空格；出厂三句始终垫底，用户删光了也能念。 */
+function normalizeTestLines(raw: unknown): Record<string, string> {
+  const out: Record<string, string> = { ...DEFAULT_TEST_LINES };
+  if (raw && typeof raw === 'object') {
+    for (const [code, text] of Object.entries(raw as Record<string, unknown>)) {
+      const key = String(code || '').trim();
+      if (!key) continue;
+      if (typeof text === 'string') out[key] = text;
+    }
+  }
+  return out;
+}
 
 export function getSettings(): Settings {
   if (!cache) {

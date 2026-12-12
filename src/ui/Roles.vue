@@ -3,7 +3,7 @@ import { reactive, ref } from 'vue';
 import { getEngine, listEngines } from '@/engines';
 import { audition, synthesize, voiceStatus } from '@/core/tts';
 import { currentCharacterName } from '@/core/env';
-import { updateSettings } from '@/core/settings';
+import { testLineFor, updateSettings } from '@/core/settings';
 import { app, playBlob, stopAudio, toast } from '@/state/app';
 import { useSettings } from '@/state/useSettings';
 import SheetSelect from './SheetSelect.vue';
@@ -25,7 +25,16 @@ const picking = reactive<Record<string, boolean>>({});
 const voices = reactive<Record<string, Array<{ id: string; name: string; info?: string }>>>({});
 const query = reactive<Record<string, string>>({});
 const busy = reactive<Record<string, string>>({});
-const testText = ref('雨还没停。再坐一会儿吧。');
+/** 角色卡默认折叠（准则 §6.6.1：人会越来越多） */
+const opened = reactive<Record<string, boolean>>({});
+
+function isOpen(id: string): boolean {
+  return opened[id] === true;
+}
+
+function toggleRole(id: string): void {
+  opened[id] = !isOpen(id);
+}
 
 function addRole(): void {
   const name = newName.value.trim();
@@ -91,7 +100,8 @@ async function preview(role: { id: string; name: string; engine: string; model: 
       model: role.model || undefined,
       voice: role.voice,
       language: role.language,
-      text: testText.value,
+      // 试听台词跟着这个人的「台词语言」走（设置 → 试听台词里按语种各备一句）
+      text: testLineFor(role.language, settings.value.general.testLines),
       emotion: '平静',
     });
     await playBlob(blob, role.id);
@@ -105,7 +115,11 @@ async function preview(role: { id: string; name: string; engine: string; model: 
 async function generateOnce(role: { id: string; name: string; engine: string; model: string; voice: string; language: string }): Promise<void> {
   busy[role.id] = 'gen';
   try {
-    const result = await synthesize({ role: role.name, text: testText.value, emotion: '平静' });
+    const result = await synthesize({
+      role: role.name,
+      text: testLineFor(role.language, settings.value.general.testLines),
+      emotion: '平静',
+    });
     await playBlob(result.blob, role.id);
     toast('info', result.fromCache ? '来自缓存' : '已生成并缓存');
   } catch (error) {
@@ -137,33 +151,29 @@ function fillCurrentCharacter(): void {
       <span class="vv-card-title">角色音色</span>
       <span class="vv-badge">{{ settings.roles.length }} 个</span>
       <span class="vv-spacer" />
-      <button class="vv-btn is-tiny is-ghost" @click="fillCurrentCharacter">
-        <Icon name="user" :size="12" />
-        取当前角色名
-      </button>
+      <span class="vv-hint">点角色卡展开</span>
     </div>
 
     <div class="vv-set-row">
       <div class="vv-set-text">
-        <span>加一个角色</span>
+        <span>加角色</span>
         <small>名字要和正文里说话的那一个完全一致</small>
       </div>
-      <div class="vv-chips vv-set-control">
+      <div class="vv-chips" style="flex: 0 1 320px">
         <input v-model="newName" class="vv-input" style="flex: 1 1 auto; min-width: 0" placeholder="角色名" @keydown.enter="addRole" />
         <button class="vv-btn is-tiny is-primary" @click="addRole">
           <Icon name="plus" :size="12" />
           添加
         </button>
+        <button class="vv-btn is-tiny is-ghost" title="把酒馆当前角色名填进来" @click="fillCurrentCharacter">
+          <Icon name="user" :size="12" />
+          当前
+        </button>
       </div>
     </div>
-
-    <div class="vv-set-row">
-      <div class="vv-set-text">
-        <span>试听台词</span>
-        <small>点角色卡上的试听就念这一句</small>
-      </div>
-      <input v-model="testText" class="vv-input" />
-    </div>
+    <p class="vv-hint" style="padding-top: 6px">
+      试听台词不在这一页了：设置 → 「试听台词」，按语种各备一句，试听会自动挑这个人的语言。
+    </p>
   </div>
 
   <!-- 空状态 -->
@@ -173,13 +183,13 @@ function fillCurrentCharacter(): void {
     <p>在上面加一个角色，再给它选音色。相册留声、正文配音都靠这里的绑定找人。</p>
   </div>
 
-  <!-- 角色卡 -->
+  <!-- 角色卡：默认折叠，点卡头展开 -->
   <div v-for="role in settings.roles" :key="role.id" class="vv-card">
-    <div class="vv-card-head">
+    <div class="vv-card-head is-clickable" role="button" tabindex="0" @click="toggleRole(role.id)" @keydown.enter="toggleRole(role.id)">
       <span class="vv-avatar">{{ initialOf(role.name) }}</span>
       <div class="vv-card-title-wrap">
         <span class="vv-card-title">{{ role.name }}</span>
-        <span class="vv-hint vv-mono vv-ellipsis" style="max-width: 260px">{{ role.voice || '还没有选音色' }}</span>
+        <span class="vv-hint vv-mono vv-ellipsis" style="max-width: 220px">{{ role.voice || '还没有选音色' }}</span>
       </div>
       <span class="vv-spacer" />
       <span v-if="!statusOf(role.name)" class="vv-badge is-ok">
@@ -187,29 +197,25 @@ function fillCurrentCharacter(): void {
         可以出声
       </span>
       <span v-else class="vv-badge is-warn">缺东西</span>
-      <button class="vv-btn is-tiny is-icon" :disabled="busy[role.id] === 'preview'" title="试听" @click="preview(role)">
+      <button class="vv-btn is-tiny is-icon" :disabled="busy[role.id] === 'preview'" title="试听（念设置里这个语种那一句）" @click.stop="preview(role)">
         <Icon :name="busy[role.id] === 'preview' ? 'clock' : 'play'" :size="12" />
       </button>
-      <button class="vv-btn is-tiny is-icon" :disabled="busy[role.id] === 'gen'" title="生成并缓存一句" @click="generateOnce(role)">
-        <Icon :name="busy[role.id] === 'gen' ? 'clock' : 'sparkles'" :size="12" />
-      </button>
-      <button class="vv-btn is-tiny is-icon is-ghost is-danger" title="删除这个角色" @click="removeRole(role.id)">
-        <Icon name="trash" :size="12" />
-      </button>
+      <Icon name="chevronDown" :size="14" class="vv-chevron" :class="{ 'is-closed': !isOpen(role.id) }" />
     </div>
 
     <p v-if="statusOf(role.name)" class="vv-err">{{ statusOf(role.name) }}</p>
 
-    <div class="vv-set-row">
-      <div class="vv-set-text"><span>引擎</span></div>
-      <SheetSelect
-        compact
-        title="选择引擎"
-        :model-value="role.engine"
-        :options="engines.map((def) => ({ value: def.id, label: def.name }))"
-        @update="(value) => patchRole(role.id, { engine: value, voice: '' })"
-      />
-    </div>
+    <div v-if="isOpen(role.id)">
+      <div class="vv-set-row">
+        <div class="vv-set-text"><span>引擎</span></div>
+        <SheetSelect
+          compact
+          title="选择引擎"
+          :model-value="role.engine"
+          :options="engines.map((def) => ({ value: def.id, label: def.name }))"
+          @update="(value) => patchRole(role.id, { engine: value, voice: '' })"
+        />
+      </div>
 
     <div class="vv-set-row">
       <div class="vv-set-text"><span>模型</span><small>留空就跟随引擎页的设置</small></div>
@@ -306,6 +312,20 @@ function fillCurrentCharacter(): void {
           @input="patchRole(role.id, { volume: Number(($event.target as HTMLInputElement).value) })"
         />
         <span>{{ Math.round(role.volume * 100) }}%</span>
+      </div>
+    </div>
+
+      <!-- 展开后底部：生成一句 / 删除 -->
+      <div class="vv-chips" style="padding-top: 10px">
+        <button class="vv-btn is-tiny" :disabled="busy[role.id] === 'gen'" @click="generateOnce(role)">
+          <Icon :name="busy[role.id] === 'gen' ? 'clock' : 'sparkles'" :size="12" />
+          生成并缓存一句
+        </button>
+        <span class="vv-spacer" />
+        <button class="vv-btn is-tiny is-ghost is-danger" @click="removeRole(role.id)">
+          <Icon name="trash" :size="12" />
+          删除这个角色
+        </button>
       </div>
     </div>
   </div>

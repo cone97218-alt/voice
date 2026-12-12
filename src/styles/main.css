@@ -690,12 +690,12 @@
   align-items: center;
   gap: 7px;
   width: 100%;
-  padding: 9px 0 6px;
+  padding: 11px 0 8px;
   border: 0;
   background: none;
-  color: rgba(var(--vv-ink-rgb), 0.5);
+  color: rgba(var(--vv-ink-rgb), 0.55);
   font: inherit;
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.14em;
   text-align: left;
@@ -1696,10 +1696,14 @@
   transform: rotate(180deg);
 }
 
-/* 并排在一行里时（一行里 label 在左、控件在右） */
+/* 并排在一行里时（一行里 label 在左、控件在右）。
+   注意别用 flex-basis 定尺寸：窄屏下 .vv-set-row 会变成竖排，flex-basis 会变成"高度"，
+   下拉框就会被拉成一根 260px 高的柱子（v0.2.8 的 bug）。这里一律用 width。 */
 .vv-set-row > .vv-pick {
-  flex: 0 1 260px;
-  width: auto;
+  flex: 0 0 auto;
+  width: 200px;
+  max-width: 100%;
+  min-height: 34px;
 }
 
 .vv-set-row.is-column > .vv-pick,
@@ -1848,4 +1852,54 @@
 .vv-root[data-mode='light'] .vv-seg-item.is-on {
   background: var(--vv-panel-solid);
   box-shadow: 0 2px 8px -4px rgba(80, 55, 35, 0.35);
+}
+
+/* ── 行内修正（v0.2.9） ───────────────────────────────────────────────── */
+
+/* 开关类的一律**一行到底**：左边文字、右边开关，不跟着窄屏变成上下结构 */
+.vv-set-row.is-switch {
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 12px;
+}
+
+.vv-set-row.is-switch > .vv-set-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.vv-set-row.is-switch > .vv-switch {
+  margin-left: auto;
+  flex: none;
+}
+
+/* 窄屏下 .vv-set-row 会竖排：下拉框吃满整行、开关行保持一行 */
+.vv-set-row > .vv-pick {
+  min-height: 36px;
+}
+
+/* 行内代码：浅浅一层底，不要一圈框（设置在样式卡和说明里用得多） */
+.vv-root code {
+  font-family: var(--vv-mono);
+  font-size: 11px;
+  line-height: 1.5;
+  padding: 1px 5px;
+  margin: 0 1px;
+  border: 0;
+  border-radius: 5px;
+  background: rgba(var(--vv-ink-rgb), 0.07);
+  color: rgba(var(--vv-ink-rgb), 0.86);
+  white-space: nowrap;
+}
+
+/* 可点的卡片头（角色卡折叠用） */
+.vv-card-head.is-clickable {
+  cursor: pointer;
+  user-select: none;
+  gap: 10px;
+}
+
+.vv-card-head.is-clickable:hover .vv-card-title {
+  color: var(--vv-accent);
 }

@@ -51,13 +51,26 @@
 
 **接手顺序**：读 §6 准则 → 读 §7 清单里带 `◐` 的条目 → 读 §3.2 目录 → 动手。
 
-**当前版本**：`0.2.8`（2026-12-12 引擎页重写 / 设置瘦身 / 自绘下拉一起发的：0.2.7 → 0.2.8）。
+**当前版本**：`0.2.9`（2026-12-12 引擎页/角色页打磨 + 试听台词挪进设置）。
 
 ---
 
 ## 工作日志
 
 > 每次改了代码就在这里加一条，最新的在最上面。只写「改了什么、为什么、落地在哪」，不写过程。
+
+### 2026-12-12 · 引擎页/角色页手感打磨 + 试听台词挪进设置（v0.2.9）
+
+| # | 用户说的 | 改了什么 | 落地 |
+|---|---|---|---|
+| 1 | 渠道下拉太大；下面的下拉高度异常增高 | 两个 bug：① `.vv-set-row > .vv-pick` 用了 `flex: 0 1 260px`，窄屏下 `.vv-set-row` 变竖排，flex-basis 就从"宽度"变成"高度"，下拉被拉成 260px 高的柱子 —— 改成一律用 `width: 200px` + `min-height`。② 渠道从"整张卡里塞一个大下拉"改成普通一行：左边「渠道 / 官方 · 3 个」，右边 200px 的下拉。 | `src/styles/main.css`、`src/ui/Engines.vue` |
+| 2 | 密钥、中转默认折叠 | 两段改用折叠条（`.vv-group-head` + `.vv-set-group`），默认全收起；收起时右侧写清状态（「已保存 2 把」/「直连官方」）。折叠条本身也加高了点击区（11px 字号、11/8 padding）。 | `src/ui/Engines.vue`、`main.css` `.vv-group-head` |
+| 3 | 开关要一行、在最右侧，不要上下结构 | `Field.vue` 给布尔字段加 `is-switch`：`.vv-set-row.is-switch` 强制 `flex-direction: row`（窄屏的竖排规则也让路），开关 `margin-left: auto` 贴最右。所有开关统一走这一行。 | `src/ui/Field.vue`、`main.css` |
+| 4 | 反引号包住的文字样式不好看 | 原来是浏览器默认样子。`.vv-root code` 改成安静的浅底小块：mono 11px、`rgba(ink,.07)` 底、5px 圆角、无边框。 | `main.css` `.vv-root code` |
+| 5 | 试听台词挪到设置页做成折叠条 | 新增 `general.testLines`（按语种各一句，出厂 zh / en / ja）；设置页多一张「试听台词」折叠卡（默认收起），每行一个语种 + 台词 + 删除，底部可加语种。角色页那句写死的台词删掉。 | `core/settings.ts`、`ui/SettingsView.vue` |
+| 6 | 角色页整体打磨 | ① 角色卡**默认折叠**（准则 §6.6.1），点卡头展开，副标题显示音色；试听留在卡头，删除 / 生成一句挪进展开区底部。② 「加角色」收成一行：名字输入 + 添加 + 当前。③ 试听用 `testLineFor(role.language)`：**先找完全一致的（en-US）→ 再找主语言（en）→ 回落 zh → 再回落第一条非空**。 | `ui/Roles.vue`、`core/settings.ts` 的 `testLineFor()` |
+
+构建：`npx vue-tsc --noEmit` 0 error；`npm run build` 通过（bundle 191.7 KiB，build `ef4d0f9f54c00db0`）。
 
 ### 2026-12-12 · 引擎页改并列渠道 + 设置瘦身 + 自绘下拉（v0.2.8）
 
@@ -1536,6 +1549,7 @@ voice 只记语音那一路，16 种文字用途不归它管。但「按用途�
 | 遮罩用纯黑半透明画一版 | 顶栏被压成一块灰，很难看 | 统一用 `--vv-veil` 面纱（v0.2.7）：**整屏**均匀压暗（深 16% / 浅 8%）+ 全屏模糊，尺寸跟宿主可见区走；触屏 12px |
 | 用 PowerShell 的 `Get-Content \| Set-Content` 改带中文的源码 | `Set-Content -Encoding utf8` 按 ANSI 读进来，整份中文注释变乱码（`src/styles/main.css` 复现过一次） | **改源码一律用编辑器/edit 工具**；真要批量替换，用 `[System.IO.File]::ReadAllText/WriteAllText` + `UTF8Encoding($false)`，且写完 `git diff --numstat` 看行数有没有暴涨 |
 | 截图时连 `127.0.0.1:5174` 那个 vite 进程 | 它给的是**旧 bundle**（bundle 头部的 build hash 对不上 `dist/version.json`），改完 CSS 截图没变化，白怀疑自己 | 用 `.shots/serve.mjs` 自己起静态服务器（5199，`Cache-Control: no-store`），截图前核对 bundle 头部的 build hash |
+| 在 flex 容器里用 `flex-basis` 给横向控件定尺寸（`.vv-pick` 的 `flex: 0 1 260px`） | 窄屏下 `.vv-set-row` 会变成竖排，basis 从"宽度"变"高度"，下拉框被拉成一根 260px 高的柱子（v0.2.8 截图复现） | 横向尺寸只用 `width` / `max-width`；只在确定是横向的时候才用 basis |
 | `&` 出现在指给 `node` 的参数里 | `node.cmd` 走 cmd.exe 二次解析，URL 被 `&` 截断成 `Invalid parameter - =dark` | 参数走环境变量（`.shots/cap.mjs` 读 `U` / `O` / `W` / `H` / `EXPR`） |
 
 ### 13.2 复刻时一定会撞的（小手机的经验）

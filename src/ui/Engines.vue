@@ -75,6 +75,16 @@ const balances = reactive<Record<string, string>>({});
 const busy = reactive<Record<string, string>>({});
 /** 参数分段：'' = 用第一组 */
 const segment = ref('');
+/** 折叠区（密钥 / 中转）：默认全收起，配一次管很久的东西不占地方 */
+const open = reactive<Record<string, boolean>>({});
+
+function isOpen(key: string): boolean {
+  return open[key] === true;
+}
+
+function toggle(key: string): void {
+  open[key] = !isOpen(key);
+}
 
 const groups = computed(() => def.value?.groups || []);
 const activeGroup = computed(() => {
@@ -182,16 +192,16 @@ const relayApiOptions: PickOption[] = [
 </script>
 
 <template>
-  <!-- 渠道：一排并列，用下拉选 -->
+  <!-- 渠道：一行，下拉选（不占一整块地方） -->
   <div class="vv-card">
-    <div class="vv-card-head">
-      <span class="vv-card-title">渠道</span>
-      <span class="vv-badge vv-mono">{{ channels.length }}</span>
-      <span class="vv-spacer" />
-      <span v-if="pick?.scope" class="vv-hint">{{ pick.scope }}</span>
+    <div class="vv-set-row">
+      <div class="vv-set-text">
+        <span>渠道</span>
+        <small>{{ pick?.scope }} · {{ channels.length }} 个</small>
+      </div>
+      <SheetSelect :model-value="pickId" :options="pickOptions" title="选择渠道" @update="(value) => (pickId = value)" />
     </div>
-    <SheetSelect :model-value="pickId" :options="pickOptions" title="选择渠道" @update="(value) => (pickId = value)" />
-    <p class="vv-hint" style="margin-top: 8px">{{ pick?.note }}</p>
+    <p class="vv-hint" style="padding-top: 8px">{{ pick?.note }}</p>
   </div>
 
   <!-- 壳子：占位置，不给控件 -->
@@ -236,66 +246,82 @@ const relayApiOptions: PickOption[] = [
         />
       </div>
 
-      <div v-if="def?.needsKey !== false" class="vv-set-row is-column">
-        <div class="vv-set-text">
+      <!-- 密钥：低频（配一次管半年），默认收起 -->
+      <template v-if="def?.needsKey !== false">
+        <button class="vv-group-head" type="button" :aria-expanded="isOpen('keys')" @click="toggle('keys')">
+          <Icon name="chevronDown" :size="13" class="vv-chevron" :class="{ 'is-closed': !isOpen('keys') }" />
           <span>密钥</span>
-          <small>一行一个，可以贴多把轮换；只用一把就贴一把</small>
-        </div>
-        <textarea
-          class="vv-textarea"
-          rows="2"
-          spellcheck="false"
-          placeholder="粘贴 API Key，粘贴后点「保存密钥」"
-          v-model="drafts[pickId]"
-        />
-        <div class="vv-chips">
-          <button class="vv-btn is-tiny is-primary" @click="saveKeys(pickId)">
-            <Icon name="plus" :size="12" />
-            保存密钥
-          </button>
-          <span class="vv-hint">已保存 {{ keyRows(pickId).length }} 把</span>
-        </div>
-        <div v-if="keyRows(pickId).length" class="vv-chips">
-          <span
-            v-for="row in keyRows(pickId)"
-            :key="row.index"
-            class="vv-chip"
-            :class="{ 'is-on': row.current }"
-            :title="row.current ? '正在用这把' : '点一下改用这把'"
-            @click="!row.current && useThisKey(pickId, row.index)"
-          >
-            <Icon name="key" :size="11" />
-            •••• {{ row.tail }}
-            <b v-if="row.current" style="font-weight: 600">在用</b>
-            <span class="vv-chip-x" title="删除这把" @click.stop="removeKey(pickId, row.index)">
-              <Icon name="close" :size="10" />
-            </span>
-          </span>
-        </div>
-      </div>
-
-      <template v-if="'relay' in connOf(pickId)">
-        <div class="vv-set-row">
-          <div class="vv-set-text">
-            <span>中转地址</span>
-            <small>留空 = 直连官方</small>
+          <i />
+          <span class="vv-hint">{{ keyRows(pickId).length ? `已保存 ${keyRows(pickId).length} 把` : '还没有密钥' }}</span>
+        </button>
+        <div v-if="isOpen('keys')" class="vv-set-group">
+          <div class="vv-set-row is-column">
+            <div class="vv-set-text"><small>一行一个，可以贴多把轮换；只用一把就贴一把</small></div>
+            <textarea
+              class="vv-textarea"
+              rows="2"
+              spellcheck="false"
+              placeholder="粘贴 API Key，粘贴后点「保存密钥」"
+              v-model="drafts[pickId]"
+            />
+            <div class="vv-chips">
+              <button class="vv-btn is-tiny is-primary" @click="saveKeys(pickId)">
+                <Icon name="plus" :size="12" />
+                保存密钥
+              </button>
+            </div>
+            <div v-if="keyRows(pickId).length" class="vv-chips">
+              <span
+                v-for="row in keyRows(pickId)"
+                :key="row.index"
+                class="vv-chip"
+                :class="{ 'is-on': row.current }"
+                :title="row.current ? '正在用这把' : '点一下改用这把'"
+                @click="!row.current && useThisKey(pickId, row.index)"
+              >
+                <Icon name="key" :size="11" />
+                •••• {{ row.tail }}
+                <b v-if="row.current" style="font-weight: 600">在用</b>
+                <span class="vv-chip-x" title="删除这把" @click.stop="removeKey(pickId, row.index)">
+                  <Icon name="close" :size="10" />
+                </span>
+              </span>
+            </div>
           </div>
-          <input
-            class="vv-input"
-            :value="connOf(pickId).relay || ''"
-            placeholder="留空 = 直连"
-            @change="patch(pickId, 'relay', ($event.target as HTMLInputElement).value)"
-          />
         </div>
-        <div v-if="'relayApi' in connOf(pickId)" class="vv-set-row">
-          <div class="vv-set-text"><span>中转接口格式</span></div>
-          <SheetSelect
-            compact
-            title="中转接口格式"
-            :model-value="connOf(pickId).relayApi || 'fish'"
-            :options="relayApiOptions"
-            @update="(value) => patch(pickId, 'relayApi', value)"
-          />
+      </template>
+
+      <!-- 中转：更低频，默认收起 -->
+      <template v-if="'relay' in connOf(pickId)">
+        <button class="vv-group-head" type="button" :aria-expanded="isOpen('relay')" @click="toggle('relay')">
+          <Icon name="chevronDown" :size="13" class="vv-chevron" :class="{ 'is-closed': !isOpen('relay') }" />
+          <span>中转</span>
+          <i />
+          <span class="vv-hint">{{ connOf(pickId).relay ? '已填中转地址' : '直连官方' }}</span>
+        </button>
+        <div v-if="isOpen('relay')" class="vv-set-group">
+          <div class="vv-set-row is-column">
+            <div class="vv-set-text">
+              <span>中转地址</span>
+              <small>留空 = 直连官方</small>
+            </div>
+            <input
+              class="vv-input"
+              :value="connOf(pickId).relay || ''"
+              placeholder="留空 = 直连"
+              @change="patch(pickId, 'relay', ($event.target as HTMLInputElement).value)"
+            />
+          </div>
+          <div v-if="'relayApi' in connOf(pickId)" class="vv-set-row">
+            <div class="vv-set-text"><span>接口格式</span></div>
+            <SheetSelect
+              compact
+              title="中转接口格式"
+              :model-value="connOf(pickId).relayApi || 'fish'"
+              :options="relayApiOptions"
+              @update="(value) => patch(pickId, 'relayApi', value)"
+            />
+          </div>
         </div>
       </template>
     </div>

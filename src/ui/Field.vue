@@ -47,7 +47,7 @@ const pickOptions = computed<PickOption[]>(() =>
 </script>
 
 <template>
-  <div class="vv-set-row" :class="{ 'is-column': isColumn }">
+  <div class="vv-set-row" :class="{ 'is-column': isColumn, 'is-switch': field.type === 'boolean' }">
     <div class="vv-set-text">
       <span>{{ field.label }}</span>
       <small v-if="field.help">{{ field.help }}</small>
