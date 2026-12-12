@@ -51,7 +51,7 @@
 
 **接手顺序**：读 §6 准则 → 读 §7 清单里带 `◐` 的条目 → 读 §3.2 目录 → 动手。
 
-**当前版本**：`0.2.25`（2026-12-12 小手机备份导入对齐真实字段：收藏的语音→音频缓存、参考音频→音色；收藏不再被淘汰）。
+**当前版本**：`0.2.26`（2026-12-12 UI 收口：只显示版本号、下拉并排、去掉滚动条、组头单行；Fish 查余额换写法并吐原话）。
 
 ---
 
@@ -83,6 +83,21 @@
 | 16 | 对外接口补两块 | `STVoice.story`（annotate / annotateRecent / cancelBatch / decorate）和 `STVoice.sfx`（reason / generate / names / missing），第三方脚本可以自己做「配音」按钮或批量标。 | `api.ts` |
 
 构建：`npx vue-tsc --noEmit` 0 error；`npm run build` 通过（bundle 307.4 KiB，build `42b695bf69374668`）。
+### 2026-12-12 · UI 收口（版本号 / 下拉并排 / 无滚动条 / 组头单行）+ Fish 查余额（v0.2.26）
+
+> 用户实机反馈四条：①顶栏版本号后面那一长串 build 不要；②Fish 测钱包不对、回 400；③音色库「全部语种 / 全部标签」要并排一行；④所有界面去掉滚动条，音效页「现场生成音效」那行的标题和小字挤成两行。
+
+| # | 做了什么 | 细节 | 落地 |
+|---|---|---|---|
+| 1 | **只显示版本号** | 顶栏副标题 `v0.2.26`；设置 → 数据里也是 `v0.2.26`；检查更新的提示也不带 build 哈希。（`build` 仍留在 `/api` 的 `diag()`、`dist/version.json`、bundle 首行里，方便排查，只是界面不显示） | `ui/App.vue`、`ui/SettingsView.vue` |
+| 2 | **下拉并排** | 根因：`.vv-chips > .vv-pick-field` 被写死 `flex: 1 1 auto; width: 100%`，在可换行的 `.vv-chips` 里每个下拉各占一整行。改成 `flex: 1 1 0; width: auto; max-width: 50%`，并让同一行的搜索框 `flex: 2 1 0`（音色页、音效页的筛选行都受益）。 | `styles/main.css` |
+| 3 | **去掉所有滚动条** | `.vv-root` 及其所有后代 `scrollbar-width: none` + `::-webkit-scrollbar { width/height: 0; display: none }`；滚动功能不变，只是不画灰杠（面板、弹层、JSON 预览、列表都覆盖）。 | `styles/main.css` |
+| 4 | **组头始终一行** | `.vv-group-head` 现在 `flex-wrap: nowrap; white-space: nowrap`：标题可缩可省略（`min-width:0 + ellipsis`），小字最多占 52% 且省略号，中间那条细线弹性 `min-width: 12px`。音效页「现场生成音效」的右侧小字从"完整原因"改成短标识（`ElevenLabs` / `需要配置`），完整原因仍在下面那行 `p.vv-hint` 里，并用 `title` 兜住。 | `styles/main.css`、`ui/Sfx.vue` |
+| 5 | **Fish 查余额** | ①请求头只带 `Authorization` + `Accept`（照小手机，GET 上多带 `Content-Type` 有的网关会 400）；②依次试三种写法：`?check_free_credit=true` → 不带参数 → `?check_free_credit=false`（400/404/405/422 才换下一种）；③余额字段宽松解析（`credit / api_credit / credits / balance / remaining / amount`，字符串数字也认），显示成 `余额 X 积分（含免费额度）`；④全都失败时把**服务原话**带出来：`查余额失败：<status> · <打码后的响应体>`，不再只说"格式不符"。 | `engines/fish.ts` |
+| 6 | **测通文案说清楚** | 测通故意用占位音色发空请求，服务器回 400/422 是**预期**（说明地址与鉴权链路活着）。文案改成明确说明这一点，避免把"400"当成故障。 | `ui/Engines.vue` |
+
+构建：`npx vue-tsc --noEmit` 0 error；`npm run build` 通过（bundle 364.9 KiB，build `a30c706ace9ac1d5`）。
+
 ### 2026-12-12 · 小手机备份导入对齐真实字段（v0.2.25）
 
 > 用户澄清：只要**音色、收藏音效、已经生成的音频**，密钥自己填。核对小手机 `core/backup.js` + `core/library.js` 后发现两处映射错了，改正。

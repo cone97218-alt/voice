@@ -716,14 +716,26 @@
   text-align: left;
   cursor: pointer;
   transition: color 0.18s ease;
+  /* 标题 + 小字永远在同一行：谁太长就省略号，不许把行撑成两行 */
+  flex-wrap: nowrap;
+  white-space: nowrap;
 }
 
 .vv-group-head:hover {
   color: rgba(var(--vv-ink-rgb), 0.78);
 }
 
+/* 标题：能缩就缩，缩不下就省略 */
+.vv-group-head > span:first-of-type {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .vv-group-head > i {
-  flex: 1;
+  flex: 1 1 auto;
+  min-width: 12px;
   height: 1px;
   background: var(--vv-line);
 }
@@ -731,6 +743,13 @@
 .vv-group-head .vv-hint {
   letter-spacing: 0.02em;
   font-weight: 400;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 52%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
 }
 
 .vv-chevron {
@@ -1804,11 +1823,29 @@
   max-width: 100%;
 }
 
-.vv-set-row.is-column > .vv-pick-field,
-.vv-chips > .vv-pick-field {
+.vv-set-row.is-column > .vv-pick-field {
   flex: 1 1 auto;
   width: 100%;
   min-width: 0;
+}
+
+/* 一行里并排的下拉（音色页的「全部语种 / 全部标签」、音效页的筛选）：
+   平均分配剩余宽度，**不再各占一整行**（v0.2.26 用户指出） */
+.vv-chips > .vv-pick-field {
+  flex: 1 1 0;
+  width: auto;
+  min-width: 0;
+  max-width: 50%;
+}
+
+.vv-chips > .vv-pick-field .vv-pick {
+  width: 100%;
+  min-width: 0;
+}
+
+/* 有搜索框的那一行：输入框拿两份宽度，下拉各一份 */
+.vv-chips > .vv-input {
+  flex: 2 1 0;
 }
 
 /* 就地展开的选择列：跟着触发行走，撑开所在的行 */
@@ -2623,4 +2660,17 @@
 .vv-sfx-icon {
   font-size: 10px;
   opacity: 0.8;
+}
+
+/* No scrollbars anywhere (user request, v0.2.26): keep scrolling, hide the bar. */
+.vv-root,
+.vv-root * {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.vv-root *::-webkit-scrollbar {
+  width: 0 !important;
+  height: 0 !important;
+  display: none !important;
 }

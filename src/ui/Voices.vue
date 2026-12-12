@@ -290,7 +290,7 @@ onMounted(() => {
   <template v-else>
     <div class="vv-card">
       <div class="vv-chips">
-        <input v-model="favQuery" class="vv-input" style="flex: 1 1 auto; min-width: 0" placeholder="搜索名字、备注、标签" />
+        <input v-model="favQuery" class="vv-input" placeholder="搜索名字、备注、标签" />
         <SheetSelect compact title="按语种筛选" :model-value="langFilter" :options="langOptions" @update="langFilter = $event" />
         <SheetSelect compact title="按标签筛选" :model-value="tagFilter" :options="tagOptions" @update="tagFilter = $event" />
       </div>

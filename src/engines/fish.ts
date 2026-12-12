@@ -1,4 +1,5 @@
 import { readBytes, request } from '../core/http';
+import { maskKey } from '../core/keys';
 import type { FishParams } from '../core/settings';
 import type { Balance, BuiltRequest, EngineContext, EngineDef, SynthRequest, VoiceItem } from './types';
 
@@ -145,6 +146,17 @@ function authHeaders(_conn: FishConn, key: string | null): Record<string, string
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   if (key) headers.Authorization = `Bearer ${key}`;
   return headers;
+}
+
+/** 从几种可能的字段名里取一个数字（各版本/各家中转字段名不一样） */
+function firstNumber(data: any, keys: string[]): number | null {
+  for (const key of keys) {
+    const value = data?.[key];
+    if (value === null || value === undefined || value === '') continue;
+    const number = Number(value);
+    if (Number.isFinite(number)) return number;
+  }
+  return null;
 }
 
 /** 采样率必须和格式对得上（mp3 只认 32k/44.1k，opus 只认 48k） */
@@ -372,18 +384,40 @@ export const fishEngine: EngineDef<FishConn> = {
   async balance(conn: FishConn, ctx: EngineContext): Promise<Balance> {
     const base = baseOf(conn);
     if (isOpenAiRelay(conn)) throw new Error('这个中转不提供余额查询，额度以中转网站显示的为准');
-    const response = await request(`${base}/wallet/self/api-credit?check_free_credit=true`, {
-      headers: authHeaders(conn, ctx.key),
-    });
-    const json = await response.json().catch(() => null);
-    const credit = Number(json?.credit);
-    if (!Number.isFinite(credit)) throw new Error('Fish 返回的余额格式不符');
-    return {
-      engine: 'fish',
-      kind: 'credit',
-      left: credit,
-      text: `${credit} 积分${json?.has_free_credit === true ? '（有免费额度）' : ''}`,
-    };
+    const key = ctx.key || '';
+    // 只带鉴权头（照小手机）：GET 上多带 Content-Type，有的网关会直接回 400
+    const headers = { Authorization: `Bearer ${key}`, Accept: 'application/json' };
+    // 三种写法依次试：带免费额度 → 不带参数 → 显式关掉免费额度
+    const urls = [
+      `${base}/wallet/self/api-credit?check_free_credit=true`,
+      `${base}/wallet/self/api-credit`,
+      `${base}/wallet/self/api-credit?check_free_credit=false`,
+    ];
+    let status = 0;
+    let detail = '';
+    for (const url of urls) {
+      const response = await request(url, { headers });
+      if (!response.ok) {
+        status = response.status;
+        detail = await response.text().catch(() => '');
+        // 400/404/405/422：换一种写法再试；其它（401/403/429/5xx）就此打住
+        if ([400, 404, 405, 422].includes(response.status)) continue;
+        break;
+      }
+      const data = (await response.json().catch(() => null)) as any;
+      const credit = firstNumber(data, ['credit', 'api_credit', 'credits', 'balance', 'remaining', 'amount']);
+      if (credit === null) {
+        throw new Error(`Fish 返回的余额看不懂：${JSON.stringify(data).slice(0, 160)}`);
+      }
+      const free = data?.has_free_credit === true || data?.free_credit === true;
+      return {
+        engine: 'fish',
+        kind: 'credit',
+        left: credit,
+        text: `余额 ${credit} 积分${free ? '（含免费额度）' : ''}`,
+      };
+    }
+    throw new Error(`查余额失败：${status || '没有响应'}${detail ? ` · ${maskKey(detail.slice(0, 200), [key])}` : ''}`);
   },
 
   validate(conn: FishConn): string {

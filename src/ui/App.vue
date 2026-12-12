@@ -18,7 +18,7 @@ import { updateSettings } from '@/core/settings';
 import { queue } from '@/core/queue';
 import { listEngines } from '@/engines';
 import { voiceStatus } from '@/core/tts';
-import { BUILD, VERSION } from '@/core/build';
+import { VERSION } from '@/core/build';
 import { hostWindow } from '@/core/env';
 import { PAGES } from './pages';
 import type { PageId } from '@/state/app';
@@ -83,7 +83,7 @@ const subtitle = computed(() => {
     const { count, bytes } = app.cache;
     return count ? `${count} 条声音 · ${formatBytes(bytes)}` : '还没有生成过声音';
   }
-  return `v${VERSION} · build ${BUILD}`;
+  return `v${VERSION}`;
 });
 
 function onKey(event: KeyboardEvent): void {

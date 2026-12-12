@@ -4,7 +4,7 @@ import Field from './Field.vue';
 import Icon from './Icon.vue';
 import LangChips from './LangChips.vue';
 import SheetSelect from './SheetSelect.vue';
-import { BUILD, VERSION } from '@/core/build';
+import { VERSION } from '@/core/build';
 import { defaultConnections, defaultSettings, getSettings, updateSettings, type GeneralSettings } from '@/core/settings';
 import { useSettings } from '@/state/useSettings';
 import { toast } from '@/state/app';
@@ -140,8 +140,8 @@ async function doCheckUpdate(): Promise<void> {
     const info = await checkUpdate();
     rememberCheck();
     updateNote.value = info.newer
-      ? `GitHub 上是最新的 v${info.latest}（build ${info.build.slice(0, 8)}），比现在这份新。点「现在更新」直接换。`
-      : `已经是最新的（v${info.latest} · build ${info.build.slice(0, 8)}）。`;
+      ? `GitHub 上是最新的 v${info.latest}，比现在这份新。点「现在更新」直接换。`
+      : `已经是最新的 v${info.latest}。`;
   } catch (error) {
     updateNote.value = '';
     toast('error', error instanceof Error ? error.message : String(error));
@@ -747,7 +747,7 @@ function resetAll(): void {
     <div v-if="section.slot === 'data' && isOpen(section.id)" class="vv-set-group">
       <p class="vv-hint">
         密钥存在浏览器本地（跟随酒馆账号），音频缓存、音效库和用量记录在 IndexedDB 里，都不会上传。
-        <span class="vv-mono">v{{ VERSION }} · {{ BUILD.slice(0, 8) }}</span>
+        <span class="vv-mono">v{{ VERSION }}</span>
       </p>
 
       <div class="vv-section" style="margin: 10px 0 4px">
@@ -800,7 +800,7 @@ function resetAll(): void {
         <i />
       </div>
       <p class="vv-hint">
-        当前 <b>v{{ VERSION }}</b> · build <code class="vv-mono">{{ BUILD.slice(0, 8) }}</code>
+        当前 <b>v{{ VERSION }}</b>
         <span v-if="settings.general.lastUpdateCheck"> · 上次检查 {{ checkTimeText }}</span>
       </p>
       <div class="vv-set-row is-switch">

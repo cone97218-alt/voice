@@ -257,7 +257,7 @@ async function probe(id: string): Promise<void> {
     const response = await request(built.url, { method: built.method, headers: built.headers, body: built.body });
     probes[id] = response.ok
       ? '通了：服务器直接返回了音频'
-      : `通了：服务器回了 ${response.status}（${httpReason(response.status)}）—— 说明地址和鉴权链路是活的`;
+      : `通了：服务器回了 ${response.status}（${httpReason(response.status)}）。这是**预期的**——测通故意发一个占位音色的空请求，服务器拒掉它（400/422）就说明地址和鉴权链路是活的；真正能不能出声看下面「查余额」和角色页的试听。`;
   } catch (error) {
     probes[id] = `不通：${error instanceof Error ? error.message : String(error)}（多半是地址不对 / 跨域被拦 / 没有网络）`;
   } finally {

@@ -329,7 +329,7 @@ onBeforeUnmount(stopAmbience);
 
   <div class="vv-card">
     <div class="vv-chips">
-      <input v-model="query" class="vv-input" style="flex: 1 1 auto; min-width: 0" placeholder="搜索音效名" />
+      <input v-model="query" class="vv-input" placeholder="搜索音效名" />
       <SheetSelect compact title="按分组筛选" :model-value="groupFilter" :options="groupOptions" @update="groupFilter = $event" />
       <SheetSelect compact title="按类型筛选" :model-value="kindFilter" :options="kindOptions" @update="kindFilter = $event" />
     </div>
@@ -381,7 +381,7 @@ onBeforeUnmount(stopAmbience);
       <Icon name="chevronDown" :size="13" class="vv-chevron" :class="{ 'is-closed': !genOpen }" />
       <span>现场生成音效</span>
       <i />
-      <span class="vv-hint">{{ genReason || 'ElevenLabs' }}</span>
+      <span class="vv-hint" :title="genReason || 'ElevenLabs'">{{ genReason ? '需要配置' : 'ElevenLabs' }}</span>
     </button>
     <div v-if="genOpen" class="vv-set-group">
       <p class="vv-hint">
