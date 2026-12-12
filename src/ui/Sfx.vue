@@ -3,7 +3,6 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import {
   KIND_TEXT,
   LAYER_TEXT,
-  STRENGTH_TEXT,
   groupSounds,
   listSounds,
   nameFromFile,
@@ -81,8 +80,8 @@ async function makeOne(name: string, prompt: string): Promise<boolean> {
       name: wanted,
       group: '',
       kind: 'sfx',
-      layer: 'bed',
-      strength: 'light',
+      layer: '',
+      strength: '',
       mime: result.mime,
       size: result.blob.size,
       at: Date.now(),
@@ -177,8 +176,8 @@ async function onImport(event: Event): Promise<void> {
         name: nameFromFile(file.name) || '未命名',
         group: '',
         kind: 'sfx',
-        layer: 'bed',
-        strength: 'light',
+        layer: '',
+        strength: '',
         mime: file.type || 'audio/mpeg',
         size: file.size,
         at: Date.now(),
@@ -444,7 +443,7 @@ onBeforeUnmount(stopAmbience);
       <span class="vv-role-main">
         <span class="vv-role-name">{{ row.name }}</span>
         <span class="vv-hint">
-          {{ KIND_TEXT[row.kind] }}{{ row.kind === 'ambience' ? ` · ${LAYER_TEXT[row.layer]}` : '' }} · {{ STRENGTH_TEXT[row.strength] }}{{ row.group ? ` · ${row.group}` : '' }}
+          {{ KIND_TEXT[row.kind] }}{{ row.kind === 'ambience' && row.layer ? ` · ${LAYER_TEXT[row.layer as 'bed' | 'dot']}` : '' }}{{ row.strength ? ` · ${row.strength}` : '' }}{{ row.group ? ` · ${row.group}` : '' }}
         </span>
       </span>
       <button class="vv-btn is-icon is-ghost" :title="editing === row.id ? '收起' : '编辑'" @click="editing = editing === row.id ? '' : row.id">
@@ -493,19 +492,22 @@ onBeforeUnmount(stopAmbience);
           />
         </div>
         <div class="vv-set-row">
-          <div class="vv-set-text"><span>轻重</span></div>
+          <div class="vv-set-text"><span>轻重</span><small>模型写「轻 / 重」时优先挑这一档</small></div>
           <SheetSelect
             compact
             title="轻重"
             :model-value="row.strength"
             :options="[
-              { value: 'light', label: '轻' },
-              { value: 'heavy', label: '重' },
+              { value: '', label: '不标' },
+              { value: '轻', label: '轻' },
+              { value: '重', label: '重' },
             ]"
             @update="(value) => patch(row, { strength: value as SoundStrength })"
           />
         </div>
-        <p class="vv-hint vv-mono">{{ row.mime }} · {{ (row.size / 1024).toFixed(0) }} KB</p>
+        <p class="vv-hint vv-mono">
+          {{ row.mime }} · {{ (row.size / 1024).toFixed(0) }} KB{{ row.seconds ? ` · ${row.seconds.toFixed(1)}s` : '' }}{{ row.source === 'eleven' ? ' · 现场生成' : '' }}
+        </p>
       </div>
     </template>
   </div>

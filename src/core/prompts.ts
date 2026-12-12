@@ -163,31 +163,70 @@ export function planPrompts(blocks: PromptBlock[]): PlannedPrompt[] {
     }));
 }
 
+/** 清掉我们自己的插槽（position = -1 才是"删掉"，用空串会留一堆空条目） */
+function clearPrompts(ctx: any, count: number): void {
+  for (let index = 0; index < count; index++) {
+    const key = `stvoice.prompt.${String(index).padStart(4, '0')}`;
+    try {
+      ctx.setExtensionPrompt(key, '', -1, 0);
+    } catch {
+      break;
+    }
+  }
+}
+
 /**
  * 推到酒馆的提示词插槽（`ctx.setExtensionPrompt`）。
+ * 签名是 6 个参数：`(key, value, position, depth, scan, role)` ——
+ * 少写一个 `scan` 会让 role 落进 scan 槽位，注入块的角色永远是 system。
  * 返回推了几条；酒馆不支持时返回 -1（界面照常能编辑，只是不生效）。
  */
 export function pushPrompts(blocks: PromptBlock[]): number {
   const ctx = getSTContext() as any;
   if (!ctx?.setExtensionPrompt) return -1;
   const plan = planPrompts(blocks);
-  // 先清掉上一轮的（key 是按序号的，块数变少时残留会被清空）
-  for (let index = 0; index < Math.max(plan.length, 40); index++) {
-    try {
-      ctx.setExtensionPrompt(`stvoice.prompt.${String(index).padStart(4, '0')}`, '', 1, 0, 0);
-    } catch {
-      break;
-    }
-  }
+  // 先清掉上一轮的（块数变少时，多出来的那几条会残留）
+  clearPrompts(ctx, Math.max(plan.length, 40));
   for (const item of plan) {
     try {
-      ctx.setExtensionPrompt(item.key, item.text, item.position, item.depth, item.role);
+      ctx.setExtensionPrompt(item.key, item.text, item.position, item.depth, false, item.role);
     } catch (error) {
       console.warn('[voice] 提示词注入失败', error);
       return -1;
     }
   }
   return plan.length;
+}
+
+let offPush: (() => void) | null = null;
+
+/**
+ * 每轮生成前把提示词推一遍（照小手机的 `GENERATION_AFTER_COMMANDS`）：
+ * 用户在提示词页改完就生效，不用记着再点一次「推送」。酒馆没这个事件就算了。
+ */
+export function attachPrompts(): void {
+  if (offPush) return;
+  const ctx = getSTContext() as any;
+  const name = ctx?.eventTypes?.GENERATION_AFTER_COMMANDS;
+  if (!ctx?.eventSource?.on || typeof ctx.eventSource.removeListener !== 'function' || typeof name !== 'string') return;
+  const handler = (): void => {
+    try {
+      pushPrompts(loadBlocks());
+    } catch (error) {
+      console.warn('[voice] 自动推送提示词失败', error);
+    }
+  };
+  try {
+    ctx.eventSource.on(name, handler);
+    offPush = () => ctx.eventSource.removeListener(name, handler);
+  } catch {
+    offPush = null;
+  }
+}
+
+export function detachPrompts(): void {
+  offPush?.();
+  offPush = null;
 }
 
 /** 提示词预览：最终会发出去的样子（给界面上"看一眼"用） */

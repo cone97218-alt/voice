@@ -1,5 +1,5 @@
 import { hostWindow, notify } from './env';
-import { DEFAULT_FORMAT } from './protocol';
+import { DEFAULT_FORMAT, builtinVoiceFormat, compileFormat } from './protocol';
 
 /**
  * 设置：整个脚本只有这一份配置，全部放在宿主 localStorage（跟着酒馆账号走）。
@@ -109,6 +109,12 @@ export interface GeneralSettings {
   testLines: Record<string, string>;
   /** 正文里台词的写法（可编译的格式，见 core/protocol.ts） */
   dialogueFormat: string;
+  /**
+   * 新输出用**短标签** `<i-tts></i-tts>` 而不是 `<tts></tts>`（照小手机的 `shortTags`）。
+   * 两种写法**永远都能读**，这个开关只决定内置格式往哪边写；
+   * 自定义格式不受影响（小手机也是"自定义格式按预设输出"）。
+   */
+  shortTags: boolean;
   /** 正文配音：把台词换成声波按钮挂到聊天楼层里（默认关，免得吓到人） */
   storyVoice: boolean;
   /** 正文配音：新楼层出现时顺序提前生成（§7-F5） */
@@ -119,6 +125,13 @@ export interface GeneralSettings {
   storyAutoTts: boolean;
   /** 调模型走哪条通道：柏宝绘副 API / 酒馆主 API */
   storyChannel: 'sub' | 'main';
+  /**
+   * 发给模型时去掉旧楼层里的配音标签（照小手机的 `stripVoice`，**默认开**）。
+   * 酒馆里的正文照样保留标签（声波靠它画），只是交给模型的那份只留译文。
+   */
+  stripVoice: boolean;
+  /** 去掉旧标签时保留最近一条做格式示范（照 `voiceExample`，默认关：留着它模型会照着学） */
+  voiceExample: boolean;
   /**
    * 用户导入的样式文件（css 文本），注入在 root 之后，可以覆盖所有 `.vv-*`。
    * 2026-12-12 起只在设置里「导入文件 / 清除」，不再提供在线编辑。
@@ -214,11 +227,14 @@ export function defaultSettings(): Settings {
       cacheLimitMB: 200,
       testLines: { ...DEFAULT_TEST_LINES },
       dialogueFormat: DEFAULT_FORMAT,
+      shortTags: false,
       storyVoice: false,
       storyPrefetch: true,
       storyAuto: false,
       storyAutoTts: false,
       storyChannel: 'sub',
+      stripVoice: true,
+      voiceExample: false,
       customCss: '',
     },
     connections: { fish: defaultFish() },
@@ -298,11 +314,14 @@ export function normalize(value: Partial<Settings> | null | undefined): Settings
   general.cacheLimitMB = clamp(Math.round(Number(general.cacheLimitMB) || 200), 0, 4096);
   general.testLines = normalizeTestLines(general.testLines);
   if (!compileFormatOk(general.dialogueFormat)) general.dialogueFormat = DEFAULT_FORMAT;
+  general.shortTags = general.shortTags === true;
   general.storyVoice = general.storyVoice === true;
   general.storyPrefetch = general.storyPrefetch !== false;
   general.storyAuto = general.storyAuto === true;
   general.storyAutoTts = general.storyAutoTts === true;
   general.storyChannel = general.storyChannel === 'main' ? 'main' : 'sub';
+  general.stripVoice = general.stripVoice !== false;
+  general.voiceExample = general.voiceExample === true;
 
   const connections: Record<string, any> = {};
   for (const [id, factory] of Object.entries(factories)) {
@@ -434,8 +453,16 @@ export function roleLayers(name: string, roles?: RoleBinding[]): RoleBinding[] {
 const clamp = (n: number, min: number, max: number): number => Math.min(max, Math.max(min, n));
 
 function compileFormatOk(format: unknown): boolean {
-  const text = String(format || '');
-  return ['{译文}', '{角色}', '{情绪}', '{文本}'].every((tag) => text.split(tag).length - 1 === 1);
+  return compileFormat(String(format || '')).ok;
+}
+
+/**
+ * 现在**真正生效**的台词格式：内置格式会跟着「短标签」开关在 `<tts>` / `<i-tts>` 之间切；
+ * 自定义格式原样返回（小手机也是这个规矩：自定义格式按预设输出）。
+ */
+export function activeDialogueFormat(): string {
+  const general = getSettings().general;
+  return builtinVoiceFormat(general.dialogueFormat, general.shortTags === true);
 }
 
 /** 试听台词表：只收字符串、语种代码去掉空格；出厂三句始终垫底，用户删光了也能念。 */

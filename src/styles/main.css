@@ -2265,6 +2265,21 @@
   min-height: 44px;
 }
 
+/* 试解析那格里的一条：译文 + 声波（和正文里的样子一致） */
+.vv-utterance {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+
+.vv-demo-said {
+  font-size: 12px;
+  color: var(--vv-text);
+  line-height: 1.5;
+}
+
 .vv-wave {
   display: inline-flex;
   align-items: center;

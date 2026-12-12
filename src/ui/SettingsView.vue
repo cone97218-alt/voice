@@ -9,7 +9,7 @@ import { defaultConnections, defaultSettings, getSettings, updateSettings, type 
 import { useSettings } from '@/state/useSettings';
 import { toast } from '@/state/app';
 import { bootstrapEngines } from '@/engines';
-import { compileFormat, dialogueProblems, parseDialogue, renderDialogue } from '@/core/protocol';
+import { compileFormat, parseDialogue, renderDialogue, dialogueProblems, builtinVoiceFormat, DEFAULT_FORMAT } from '@/core/protocol';
 import { DEFAULT_RULES, RULE_TITLES, loadRules, rulesFor, saveRules, type RuleId } from '@/core/promptRules';
 import { annotateRecent, cancelBatch, type BatchProgress } from '@/core/story';
 
@@ -126,17 +126,27 @@ const SECTIONS: Section[] = [
 
 const formatCheck = computed(() => compileFormat(formatDraft.value));
 
-const demoSource = computed(() => {
-  const format = settings.value.general.dialogueFormat;
-  return format
-    .replace('{译文}', 'The rain has not stopped.')
-    .replace('{角色}', '柏宝')
-    .replace('{情绪}', '平静')
-    .replace('{文本}', '雨还没停。再坐一会儿吧。');
+/** 真正生效的格式（跟着「短标签」开关在 <tts> / <i-tts> 之间切） */
+const effectiveFormat = computed(() => {
+  const draft = String(formatDraft.value || '').trim();
+  return builtinVoiceFormat(draft, settings.value.general.shortTags === true) || DEFAULT_FORMAT;
 });
 
-const demoLines = computed(() => parseDialogue(demoSource.value, settings.value.general.dialogueFormat));
-const demoProblems = computed(() => dialogueProblems(demoLines.value));
+const demoSource = computed(() => {
+  const format = effectiveFormat.value;
+  return format
+    .split('{译文}')
+    .join('The rain has not stopped.')
+    .split('{角色}')
+    .join('柏宝')
+    .split('{情绪}')
+    .join('平静')
+    .split('{文本}')
+    .join('雨还没停。再坐一会儿吧。');
+});
+
+const demoLines = computed(() => parseDialogue(demoSource.value, effectiveFormat.value));
+const demoProblems = computed(() => dialogueProblems(demoSource.value, demoLines.value).map((problem) => problem.reason));
 const demoHtml = computed(() => renderDialogue(demoLines.value));
 
 const rulesPreview = computed(() =>
@@ -361,6 +371,22 @@ function resetAll(): void {
 
       <div class="vv-set-row is-switch">
         <div class="vv-set-text">
+          <span>新输出用短标签 &lt;i-tts&gt;</span>
+          <small>和出图、手机消息的短标签统一，别的插件排除成对标签时不会漏；两种写法永远都能读</small>
+        </div>
+        <button
+          type="button"
+          class="vv-switch"
+          :class="{ 'is-on': settings.general.shortTags }"
+          :aria-pressed="settings.general.shortTags"
+          @click="patch('shortTags', !settings.general.shortTags)"
+        >
+          <span />
+        </button>
+      </div>
+
+      <div class="vv-set-row is-switch">
+        <div class="vv-set-text">
           <span>在正文里挂声波按钮</span>
           <small>打开后聊天里的台词会变成可点的声波；提示词在切换卡的「提示词」页里改</small>
         </div>
@@ -417,6 +443,38 @@ function resetAll(): void {
           :class="{ 'is-on': settings.general.storyAutoTts }"
           :aria-pressed="settings.general.storyAutoTts"
           @click="patch('storyAutoTts', !settings.general.storyAutoTts)"
+        >
+          <span />
+        </button>
+      </div>
+
+      <div class="vv-set-row is-switch">
+        <div class="vv-set-text">
+          <span>发给模型时去掉旧配音标签</span>
+          <small>旧楼层只发中文译文，标签和原文都不发：省上下文，模型也不会照着旧楼层学格式</small>
+        </div>
+        <button
+          type="button"
+          class="vv-switch"
+          :class="{ 'is-on': settings.general.stripVoice }"
+          :aria-pressed="settings.general.stripVoice"
+          @click="patch('stripVoice', !settings.general.stripVoice)"
+        >
+          <span />
+        </button>
+      </div>
+
+      <div v-if="settings.general.stripVoice" class="vv-set-row is-switch">
+        <div class="vv-set-text">
+          <span>保留最近一条做示范</span>
+          <small>最新那条带台词的回复原样发，让模型看到格式；打开后它容易照着这条学</small>
+        </div>
+        <button
+          type="button"
+          class="vv-switch"
+          :class="{ 'is-on': settings.general.voiceExample }"
+          :aria-pressed="settings.general.voiceExample"
+          @click="patch('voiceExample', !settings.general.voiceExample)"
         >
           <span />
         </button>

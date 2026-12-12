@@ -1,7 +1,8 @@
 import { getSTContext, hostDocument, notify } from './env';
-import { getSettings } from './settings';
-import { parseDialogue, type DialogueLine } from './protocol';
-import { synthesize, voiceStatus } from './tts';
+import { activeDialogueFormat, getSettings } from './settings';
+import { parseDialogue, plainDialogue, tagRangeOf, type DialogueLine } from './protocol';
+import { findSounds, listSounds, parseSounds, pickSound, variation } from './sounds';
+import { findRole, synthesize, voiceStatus } from './tts';
 import { app, toast } from '../state/app';
 
 /**
@@ -24,9 +25,8 @@ import { app, toast } from '../state/app';
 
 type LineRef = { role: string; emotion: string; text: string };
 
-const FREE = /<tts>([^<|]*)\|([^<|]*)\|([^<]*)<\/tts>/g;
-const LEGACY = /<tts\s+role=["“]?([^"”>]+)["”]?\s+emotion=["”]?([^"”>]*)["”]?\s*>([^<]*)<\/tts>/g;
-const SFX_RE = /<(sfx|ambience)>([^<|]*)(?:\|([^<]*))?<\/\1>/g;
+/** 一眼就能看出这段文字里有配音标签（`<tts>` 和小手机的 `<i-tts>` 都算） */
+const HAS_TAG = /<i?-tts[\s>/]/i;
 
 /** 已经生成过/播过的（内存里记一份，用来点亮"可播放 / 已播放"两态） */
 const ready = new Set<string>();
@@ -35,6 +35,8 @@ const generating = new Set<string>();
 let playingKey = '';
 let audio: HTMLAudioElement | null = null;
 let audioUrl = '';
+/** 每次"要播"就 +1：await 回来的人先比对，过期的就不建音轨了 */
+let playToken = 0;
 
 const keyOf = (line: LineRef): string => `${line.role}|${line.emotion}|${line.text}`;
 
@@ -89,42 +91,47 @@ function decorateNode(root: HTMLElement): void {
   const fingerprint = `${root.textContent?.length || 0}:${root.innerHTML.length}`;
   if (root.dataset.vvDone === fingerprint) return;
 
+  const format = activeDialogueFormat();
   const walker = hostDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   const targets: Text[] = [];
   let node = walker.nextNode();
   while (node) {
     const text = node.nodeValue || '';
-    if (text.includes('<tts')) targets.push(node as Text);
+    if (HAS_TAG.test(text)) targets.push(node as Text);
     node = walker.nextNode();
   }
 
   for (const textNode of targets) {
     const source = textNode.nodeValue || '';
+    // 用和小手机同一套解析（认 i-tts、全角竖线、大小写、漏引号…），只换标签本身，译文留在正文里
+    const lines = parseDialogue(source, format);
+    if (!lines.length) continue;
+    let out = '';
+    let cursor = 0;
     let changed = false;
-    const replaced = source.replace(FREE, (raw, role: string, emotion: string, body: string) => {
+    for (const line of lines) {
+      const range = tagRangeOf(source, line);
+      if (range.start < cursor) continue;
+      out += source.slice(cursor, range.start);
+      out += waveMarkup({ role: line.role, emotion: line.emotion, text: line.text });
+      cursor = range.end;
       changed = true;
-      return waveMarkup({ role: role.trim(), emotion: emotion.trim(), text: body.trim() }) || raw;
-    });
-    const finalText = replaced.replace(LEGACY, (raw, role: string, emotion: string, body: string) => {
-      changed = true;
-      return waveMarkup({ role: role.trim(), emotion: emotion.trim(), text: body.trim() }) || raw;
-    });
+    }
     if (!changed) continue;
+    out += source.slice(cursor);
     const holder = hostDocument.createElement('span');
-    holder.innerHTML = finalText;
+    holder.innerHTML = out;
     textNode.parentNode?.replaceChild(holder, textNode);
   }
 
-  root.dataset.vvDone = fingerprint;
+  root.dataset.vvDone = `${root.textContent?.length || 0}:${root.innerHTML.length}`;
 }
 
-/** 把 `<sfx>名字|轻重</sfx>` / `<ambience>名字</ambience>` 换成可以点的音效小按钮 */
+/** 把 `<sfx>名字|轻</sfx>` / `<ambience>名字</ambience>` 换成可以点的音效小按钮 */
 function decorateSounds(root: HTMLElement): void {
   if (!enabled()) return;
   const mark = (): string =>
-    `${root.querySelectorAll('.vv-sfx').length}:${(root.textContent || '').includes('<sfx') ? 1 : 0}:${
-      (root.textContent || '').includes('<ambience') ? 1 : 0
-    }`;
+    `${root.querySelectorAll('.vv-sfx').length}:${/<(?:sfx|ambience)\b/i.test(root.textContent || '') ? 1 : 0}`;
   if (root.dataset.vvSfxMark === mark()) return;
 
   const walker = hostDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT);
@@ -132,28 +139,46 @@ function decorateSounds(root: HTMLElement): void {
   let node = walker.nextNode();
   while (node) {
     const text = node.nodeValue || '';
-    if (text.includes('<sfx>') || text.includes('<ambience>')) targets.push(node as Text);
+    if (/<(?:sfx|ambience)\b/i.test(text)) targets.push(node as Text);
     node = walker.nextNode();
   }
   for (const textNode of targets) {
     const source = textNode.nodeValue || '';
-    let changed = false;
-    const replaced = source.replace(SFX_RE, (_raw, tag: string, name: string, strength: string) => {
-      changed = true;
-      const label = String(name || '').trim();
-      if (!label) return '';
-      return (
-        `<button type="button" class="vv-sfx" data-vv-sfx="${escapeAttr(label)}" data-vv-sfx-kind="${tag}"` +
-        ` title="${escapeAttr(`${tag === 'ambience' ? '氛围音' : '音效'}：${label}${strength ? ` · ${strength}` : ''}`)}">` +
-        `<span class="vv-sfx-icon" aria-hidden="true">♪</span><span class="vv-sfx-text">${escapeHtml(label)}</span></button>`
-      );
-    });
-    if (!changed) continue;
+    const tags = parseSounds(source);
+    if (!tags.length) continue;
+    let out = '';
+    let cursor = 0;
+    for (const tag of tags) {
+      if (tag.index < cursor) continue;
+      out += escapeHtml(source.slice(cursor, tag.index));
+      const label = tag.stop ? '停' : tag.name;
+      const title = tag.stop
+        ? '停掉现在的氛围音'
+        : `${tag.kind === 'ambience' ? '氛围音' : '音效'}：${tag.name}${tag.strength ? ` · ${tag.strength}` : ''}（点一下听）`;
+      out +=
+        `<button type="button" class="vv-sfx${tag.stop ? ' is-stop' : ''}" data-vv-sfx="${escapeAttr(tag.name)}"` +
+        ` data-vv-sfx-kind="${tag.kind}" data-vv-sfx-strength="${escapeAttr(tag.strength)}"` +
+        ` data-vv-sfx-stop="${tag.stop ? '1' : ''}" title="${escapeAttr(title)}">` +
+        `<span class="vv-sfx-icon" aria-hidden="true">${tag.stop ? '◼' : '♪'}</span>` +
+        `<span class="vv-sfx-text">${escapeHtml(label)}</span></button>`;
+      cursor = tag.index + tag.raw.length;
+    }
+    out += escapeHtml(source.slice(cursor));
     const holder = hostDocument.createElement('span');
-    holder.innerHTML = replaced;
+    holder.innerHTML = out;
     textNode.parentNode?.replaceChild(holder, textNode);
   }
   root.dataset.vvSfxMark = mark();
+}
+
+/** 只处理 AI 楼；跳过 user 楼、便签、正在编辑的楼层 */
+function isStoryTextNode(node: Element): boolean {
+  const mes = node.closest('.mes') as HTMLElement | null;
+  if (!mes) return false;
+  if (mes.getAttribute('is_user') === 'true' || mes.classList.contains('is_user')) return false;
+  if (mes.getAttribute('is_system') === 'true') return false;
+  if (node.closest('.mes_reasoning, pre, code, #curEditTextarea, textarea, .vv-json')) return false;
+  return true;
 }
 
 function decorateAll(): void {
@@ -162,6 +187,7 @@ function decorateAll(): void {
   if (!chat) return;
   chat.querySelectorAll('.mes_text').forEach((node) => {
     const host = node as HTMLElement;
+    if (!isStoryTextNode(host)) return;
     decorateNode(host);
     decorateSounds(host);
   });
@@ -232,6 +258,7 @@ function cssEscape(value: string): string {
 }
 
 function stopAudio(): void {
+  playToken++;
   if (audio) {
     try {
       audio.pause();
@@ -262,14 +289,20 @@ async function playLine(button: HTMLElement): Promise<void> {
     return;
   }
   stopAudio();
+  // 连点两句时，只有**最后一次点击**能真正建音轨，否则两个 <audio> 会同时念
+  const token = ++playToken;
   generating.add(key);
   setState(key, 'generating');
   try {
     const result = await synthesize({ role: line.role, text: line.text, emotion: line.emotion, priority: 10 });
     ready.add(key);
     generating.delete(key);
+    if (token !== playToken) return;
     audioUrl = URL.createObjectURL(result.blob);
     audio = new Audio(audioUrl);
+    // 角色音量是**播放增益**（和小手机一致），不进引擎参数、不影响缓存
+    const gain = Number(findRole(line.role)?.volume ?? 1);
+    audio.volume = Number.isFinite(gain) && gain > 0 ? Math.min(1, gain) : 1;
     playingKey = key;
     setState(key, 'playing');
     // 播这一句的时候，把下一句先做出来（§7-F6）
@@ -290,29 +323,123 @@ async function playLine(button: HTMLElement): Promise<void> {
   }
 }
 
-/** 音效：从音效库里按名字找，同名多版本随机挑一个（§6.9 G2/G4） */
-async function playSfx(name: string): Promise<void> {
+/* ── 音效：独立音轨，不打断正在念的台词（§6.9 G2/G4） ────────────────── */
+
+/** 每个名字上次播的是哪条（多版本随机时排除它，别每次都一样） */
+const lastSound = new Map<string, string>();
+let sfxAudio: HTMLAudioElement | null = null;
+let bedAudio: HTMLAudioElement | null = null;
+let bedUrl = '';
+let bedName = '';
+let dotTimer: ReturnType<typeof setTimeout> | null = null;
+
+function clearSfx(): void {
+  if (sfxAudio) {
+    try {
+      sfxAudio.pause();
+    } catch {
+      /* ignore */
+    }
+    sfxAudio = null;
+  }
+}
+
+async function playSfx(name: string, kind: 'sfx' | 'ambience' = 'sfx', strength: '' | '轻' | '重' = ''): Promise<void> {
   const wanted = String(name || '').trim();
   if (!wanted) return;
   try {
-    const { listSounds, pickVersion } = await import('./sounds');
     const rows = await listSounds();
-    const exact = rows.filter((row) => row.name === wanted);
-    const fuzzy = exact.length ? exact : rows.filter((row) => row.name.includes(wanted) || wanted.includes(row.name));
-    if (!fuzzy.length) {
+    const picked = pickSound(rows, wanted, { kind, strength, last: lastSound.get(wanted) });
+    if (!picked) {
       report('warning', `音效库里没有「${wanted}」：去音效页导入，或者用「现场生成」做一个`);
       return;
     }
-    const picked = pickVersion(rows, fuzzy[0].name) || fuzzy[0];
-    stopAudio();
-    audioUrl = URL.createObjectURL(picked.blob);
-    audio = new Audio(audioUrl);
-    audio.onended = () => stopAudio();
-    audio.onerror = () => stopAudio();
-    await audio.play();
+    lastSound.set(wanted, picked.id);
+    const { rate, gain } = variation(strength);
+    const url = URL.createObjectURL(picked.blob);
+    const track = new Audio(url);
+    track.playbackRate = rate;
+    track.volume = gain;
+    track.onended = () => URL.revokeObjectURL(url);
+    track.onerror = () => URL.revokeObjectURL(url);
+    if (kind === 'ambience') {
+      // 氛围音：当底子循环放着；同名再来就先停旧的
+      if (bedAudio) stopAmbience(300);
+      bedAudio = track;
+      bedUrl = url;
+      bedName = picked.name;
+      track.loop = true;
+      track.volume = Math.min(1, gain * 0.7);
+      void track.play().catch(() => undefined);
+      scheduleDots();
+      report('info', `氛围音：${picked.name}（用 <ambience>停</ambience> 或再点一次停）`);
+      return;
+    }
+    clearSfx();
+    sfxAudio = track;
+    await track.play().catch(() => undefined);
   } catch (error) {
     console.warn('[voice] 播音效失败', error);
     report('error', `播音效失败：${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+/** 点缀：只从**这个氛围音名下**的 dot 版本里挑，8–25 秒随机一个 */
+function scheduleDots(): void {
+  if (dotTimer) clearTimeout(dotTimer);
+  if (!bedAudio) return;
+  const delay = 8000 + Math.random() * 17000;
+  dotTimer = setTimeout(() => {
+    dotTimer = null;
+    if (!bedAudio) return;
+    void (async () => {
+      try {
+        const rows = await listSounds();
+        const dots = findSounds(rows, bedName, 'ambience').filter((row) => row.layer === 'dot');
+        if (dots.length) {
+          const pick = dots[Math.floor(Math.random() * dots.length)];
+          const { rate, gain } = variation(pick.strength);
+          const url = URL.createObjectURL(pick.blob);
+          const track = new Audio(url);
+          track.playbackRate = rate;
+          track.volume = Math.min(1, gain * 0.9);
+          track.onended = () => URL.revokeObjectURL(url);
+          void track.play().catch(() => undefined);
+        }
+      } catch {
+        /* 放不出来就算了，别打断底子 */
+      }
+      scheduleDots();
+    })();
+  }, delay);
+}
+
+/** 停氛围音（带一点淡出，别硬切） */
+function stopAmbience(fadeMs = 800): void {
+  if (dotTimer) {
+    clearTimeout(dotTimer);
+    dotTimer = null;
+  }
+  const track = bedAudio;
+  bedAudio = null;
+  bedName = '';
+  if (track) {
+    const start = Date.now();
+    const from = track.volume;
+    const timer = setInterval(() => {
+      const left = Math.max(0, 1 - (Date.now() - start) / fadeMs);
+      track.volume = Math.max(0, from * left);
+      if (left <= 0) {
+        clearInterval(timer);
+        try {
+          track.pause();
+        } catch {
+          /* ignore */
+        }
+        URL.revokeObjectURL(bedUrl);
+        bedUrl = '';
+      }
+    }, 60);
   }
 }
 
@@ -340,12 +467,19 @@ function onClick(event: MouseEvent): void {
     return;
   }
 
-  // 音效小按钮 → 从音效库里播
+  // 音效小按钮 → 从音效库里播（氛围音循环 + 点缀）
   const sfx = target.closest('.vv-sfx') as HTMLElement | null;
   if (sfx) {
     event.preventDefault();
     event.stopPropagation();
-    void playSfx(sfx.dataset.vvSfx || '');
+    if (sfx.dataset.vvSfxStop === '1') {
+      stopAmbience();
+      report('info', '氛围音停了');
+      return;
+    }
+    const kind = sfx.dataset.vvSfxKind === 'ambience' ? 'ambience' : 'sfx';
+    const strength = (sfx.dataset.vvSfxStrength || '') as '' | '轻' | '重';
+    void playSfx(sfx.dataset.vvSfx || '', kind, strength);
     return;
   }
 
@@ -363,6 +497,8 @@ let decorateTimer: ReturnType<typeof setTimeout> | null = null;
 let hooked = false;
 let hookOff: (() => void) | null = null;
 let lastEnabled = false;
+/** 上一次生效的台词格式：格式变了也要重画（原来只有开关翻转才重画） */
+let lastFormat = '';
 
 /** messageFormatter 钩子：支持自定义格式（带 {译文} 的那种） */
 function attachFormatter(): void {
@@ -371,15 +507,18 @@ function attachFormatter(): void {
   if (!formatter?.addHook) return;
   try {
     const off = formatter.addHook((text: string, meta: any) => {
-      if (!enabled()) return text;
       if (meta?.isUser || meta?.isReasoning) return text;
-      const format = getSettings().general.dialogueFormat;
+      const format = activeDialogueFormat();
+      // 配音关掉时：标签换成"只留译文"，正文里不留 <tts> 这种字样（小手机 plainDialogue 的做法）
+      if (!enabled()) return plainDialogue(text, format);
       const lines: DialogueLine[] = parseDialogue(text, format);
       if (!lines.length) return text;
       let out = '';
       let at = 0;
       for (const line of lines) {
         out += text.slice(at, line.start);
+        // 译文继续显示（读者要看的本来就是它），声波接在后面；自由正文里 tagOnly 的前文已经在正文里
+        if (!line.tagOnly && line.translation) out += `“${escapeHtml(line.translation)}” `;
         out += waveMarkup({ role: line.role, emotion: line.emotion, text: line.text });
         at = line.end;
       }
@@ -395,6 +534,7 @@ function attachFormatter(): void {
 export function attachStory(): void {
   if (observer) return;
   lastEnabled = enabled();
+  lastFormat = activeDialogueFormat();
   attachFormatter();
   hookAuto();
   hostDocument.addEventListener('click', onClick, true);
@@ -422,6 +562,8 @@ export function detachStory(): void {
   hookOff = null;
   hooked = false;
   stopAudio();
+  clearSfx();
+  stopAmbience(0);
 }
 
 /** 让酒馆按 message.mes 重画每一楼（切开关、换格式之后要重来一遍才干净） */
@@ -443,10 +585,13 @@ function rerenderChat(): boolean {
 /** 设置里改了开关 / 格式之后，立刻按新状态重刷一遍正文 */
 export function refreshStory(): void {
   const now = enabled();
+  const format = activeDialogueFormat();
+  const formatChanged = format !== lastFormat;
   const flipped = now !== lastEnabled;
-  if (flipped) {
-    lastEnabled = now;
-    // 开关变了：先让酒馆把楼层按原始正文重画，再决定要不要重新注入
+  lastFormat = format;
+  if (flipped) lastEnabled = now;
+  if (flipped || formatChanged) {
+    // 开关或台词格式变了：先让酒馆按原始正文重画，再决定要不要重新注入
     if (!rerenderChat() && !now) restorePlain();
   }
   hostDocument.querySelectorAll('.mes_text').forEach((node) => {
@@ -456,7 +601,7 @@ export function refreshStory(): void {
   if (!now) {
     hostDocument.querySelectorAll('.vv-mes-voice').forEach((node) => node.remove());
     // 顶一下重画：有的版本 updateMessageBlock 是异步渲染
-    if (flipped) {
+    if (flipped || formatChanged) {
       setTimeout(() => {
         if (!enabled()) restorePlain();
       }, 260);
@@ -465,7 +610,7 @@ export function refreshStory(): void {
   }
   decorateAll();
   // 只有开关/格式真的变了才需要补一遍（宿主那边是异步重画的）
-  if (flipped) {
+  if (flipped || formatChanged) {
     setTimeout(() => {
       if (enabled()) decorateAll();
     }, 260);
@@ -520,7 +665,7 @@ function isAiMessage(mesid: number): boolean {
 }
 
 function hasTags(text: string): boolean {
-  return text.includes('<tts>') || text.includes('<i-tts>');
+  return HAS_TAG.test(text);
 }
 
 /** 把标注过的标记全部去掉，还原成模型当初看到的正文（整篇重标用） */
@@ -646,7 +791,7 @@ async function annotateMessage(mesid: number, options: { auto?: boolean; force?:
       soundNames = [];
     }
     const result = await annotateReply(storyText, {
-      format: getSettings().general.dialogueFormat,
+      format: activeDialogueFormat(),
       rulesText,
       channel: getSettings().general.storyChannel === 'main' ? 'main' : 'sub',
       soundNames,

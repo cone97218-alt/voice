@@ -1,0 +1,139 @@
+import { getSTContext } from './env';
+import { activeDialogueFormat, getSettings } from './settings';
+import { knownFormats, parseDialogue } from './protocol';
+
+/**
+ * 发给模型的正文副本（照小手机 `core/outgoing.js`）。
+ *
+ * 酒馆里的聊天记录**保留**标签（声波和 ♪ 都靠它们画出来），但交给模型的那份可以不带：
+ * - 旧楼层的每句台词只留**中文译文**，标签和原文都不发（省上下文，模型也不会照着旧楼层学格式）；
+ * - 音效标记整段不发（音效怎么写到规则里说）；
+ * - 「保留最近一条做示范」打开时，最新那条带台词的回复原样发，让模型看到一次格式。
+ *
+ * 只替换、不改原对象：`chat[i] = { ...message, mes }`。
+ * 挂的钩子是酒馆的 `CHAT_COMPLETION_PROMPT_READY`（交给模型的 prompt 数组），
+ * 同时也认 `{role, content}` 这种形状，万一宿主给的就是 prompt。
+ */
+
+const TAG = /<(?:i-tts|tts)(?=[\s/>])/i;
+const SOUND = /<(?:sfx|ambience)\b/i;
+
+/** 一句台词还原成"只有译文" */
+export function withoutVoice(message: string, formats: string[] = knownFormats(activeDialogueFormat())): string {
+  const text = String(message ?? '');
+  if (!TAG.test(text) && !SOUND.test(text)) return text;
+  for (const format of formats) {
+    let lines;
+    try {
+      lines = parseDialogue(text, format);
+    } catch {
+      continue;
+    }
+    if (!lines.length) continue;
+    let out = '';
+    let at = 0;
+    for (const line of lines) {
+      out += text.slice(at, line.start) + (line.tagOnly ? '' : `“${line.translation}”`);
+      at = line.end;
+    }
+    return out + text.slice(at);
+  }
+  return text;
+}
+
+/** 音效标记整段去掉（留着也没人念，只是 token） */
+export function withoutSounds(message: string): string {
+  return String(message ?? '').replace(/<(sfx|ambience)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '');
+}
+
+export interface OutgoingOptions {
+  /** 去掉配音标签 */
+  voice?: boolean;
+  /** 最新那条带台词的回复保留标签做示范 */
+  keepLatest?: boolean;
+  /** 去掉音效标记 */
+  sounds?: boolean;
+}
+
+/** 把一份聊天/prompt 里的标签按设置改掉（原地替换数组元素，返回同一份） */
+export function stripChat<T extends Record<string, any>>(chat: T[], options: OutgoingOptions = {}): T[] {
+  if (!Array.isArray(chat)) return chat;
+  const general = getSettings().general;
+  const voice = options.voice ?? general.stripVoice !== false;
+  const sounds = options.sounds ?? true;
+  const keepLatest = options.keepLatest ?? (voice && general.voiceExample === true);
+  const formats = knownFormats(activeDialogueFormat());
+
+  const field = (item: any): 'mes' | 'content' => (typeof item?.mes === 'string' ? 'mes' : 'content');
+  const voiced = (item: any): boolean => {
+    const raw = item?.[field(item)];
+    return typeof raw === 'string' && TAG.test(raw) && withoutVoice(raw, formats) !== raw;
+  };
+
+  let keep = -1;
+  if (voice && keepLatest) {
+    for (let index = chat.length - 1; index >= 0; index--) {
+      if (!chat[index]?.is_user && voiced(chat[index])) {
+        keep = index;
+        break;
+      }
+    }
+  }
+
+  for (let index = 0; index < chat.length; index++) {
+    const item = chat[index];
+    if (!item || typeof item !== 'object') continue;
+    const key = field(item);
+    let text = item[key];
+    if (typeof text !== 'string') continue;
+    if (sounds && SOUND.test(text)) text = withoutSounds(text);
+    if (voice && index !== keep && TAG.test(text)) text = withoutVoice(text, formats);
+    if (text !== item[key]) chat[index] = { ...item, [key]: text } as T;
+  }
+  return chat;
+}
+
+let off: (() => void) | null = null;
+
+/** 挂上"发给模型的副本"钩子。酒馆不支持就算了，不影响别的。 */
+export function attachOutgoing(): void {
+  if (off) return;
+  const ctx = getSTContext() as any;
+  const types = ctx?.eventTypes;
+  const source = ctx?.eventSource;
+  if (!source?.on || !types) return;
+  const events = [types.CHAT_COMPLETION_PROMPT_READY, types.GENERATE_AFTER_DATA].filter((name: unknown) => typeof name === 'string');
+  const handlers: Array<() => void> = [];
+  for (const name of events) {
+    const handler = (payload: any): void => {
+      try {
+        const list = Array.isArray(payload) ? payload : payload?.chat;
+        if (Array.isArray(list)) stripChat(list);
+      } catch (error) {
+        console.warn('[voice] 发送前处理失败', error);
+      }
+    };
+    try {
+      const remove = source.on(name, handler);
+      handlers.push(typeof remove === 'function' ? remove : () => source.removeListener?.(name, handler));
+    } catch {
+      /* 这个版本没有这个事件，跳过 */
+    }
+  }
+  if (!handlers.length) return;
+  off = () => {
+    for (const remove of handlers) {
+      try {
+        remove();
+      } catch {
+        /* ignore */
+      }
+    }
+    handlers.length = 0;
+  };
+}
+
+export function detachOutgoing(): void {
+  off?.();
+  off = null;
+}

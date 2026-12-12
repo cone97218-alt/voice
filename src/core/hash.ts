@@ -23,6 +23,8 @@ export interface HashParts {
   engine: string;
   model: string;
   voice: string;
+  /** 台词语言：换语种要重新生成（MiniMax / ElevenLabs 会真的换读法） */
+  language?: string;
   emotion?: string;
   text: string;
   format?: string;
@@ -35,6 +37,7 @@ export function hashParts(parts: HashParts): string {
     engine: parts.engine,
     model: parts.model,
     voice: parts.voice,
+    language: parts.language || '',
     emotion: parts.emotion || '',
     text: parts.text,
     format: parts.format || '',

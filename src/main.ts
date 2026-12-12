@@ -8,6 +8,8 @@ import { bootstrapEngines } from './engines';
 import { app, normalizePage, restoreUi } from './state/app';
 import { createApi, emitSettings, notifyOpen, notifyReady, type OpenOptions, type VoiceApi } from './api';
 import { attachStory, detachStory, refreshStory } from './core/story';
+import { attachOutgoing, detachOutgoing, stripChat } from './core/outgoing';
+import { attachPrompts, detachPrompts, loadBlocks, pushPrompts } from './core/prompts';
 
 /**
  * 入口。酒馆助手把整份 bundle 当全局脚本执行，这里做四件事：
@@ -175,6 +177,8 @@ function mount(): Runtime {
       }
     }
     detachStory();
+    detachOutgoing();
+    detachPrompts();
     api.dispose();
     if ((hostWindow as any).STVoice === api) delete (hostWindow as any).STVoice;
     if ((hostWindow as any)[RT_KEY] === dispose) delete (hostWindow as any)[RT_KEY];
@@ -202,3 +206,24 @@ restoreUi();
 mount();
 // 正文配音：把台词换成声波按钮（开关在 设置 → 正文配音；关着就什么都不做）
 attachStory();
+// 发给模型的副本：旧楼层只留译文（照小手机的 stripVoice，默认开）
+attachOutgoing();
+// 提示词：每轮生成前自动推一遍（照着 GENERATION_AFTER_COMMANDS），启动也先推一次
+try {
+  pushPrompts(loadBlocks());
+} catch {
+  /* 还没有块就算了 */
+}
+attachPrompts();
+/**
+ * 酒馆的 manifest 式生成拦截器（`generate_interceptor`）要找的是全局函数。
+ * 我们是以全局脚本加载的，正常情况下用不到；但有的整合版会统一转发，
+ * 留一个同名入口不吃亏：有就调，没有也不影响。
+ */
+(hostWindow as any).voiceGenerateInterceptor = async (chat: any): Promise<void> => {
+  try {
+    if (Array.isArray(chat)) stripChat(chat);
+  } catch (error) {
+    console.warn('[voice] 生成拦截器出错', error);
+  }
+};

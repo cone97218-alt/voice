@@ -67,14 +67,10 @@ export function findRole(role: string): RoleRoute | null {
 function tuningOf(conn: Record<string, any> | undefined, route: RoleBinding | null, options: SynthOptions): Record<string, any> {
   if (!conn) return conn as any;
   const params = { ...(conn.params || {}) };
+  // 只把**引擎真的认**的语速折进参数；音量是播放端增益（和小手机一致），
+  // 折进参数会让"调音量"变成"重新计费生成一遍"。
   const speed = Number(options.speed ?? route?.speed ?? 1);
-  const volume = Number(options.volume ?? route?.volume ?? 1);
   if (Number.isFinite(speed) && speed > 0 && speed !== 1 && 'speed' in params) params.speed = Math.min(2, Math.max(0.5, speed));
-  if (Number.isFinite(volume) && volume > 0 && volume !== 1) {
-    // 音量按线性倍数存，引擎那边多是 dB：20·log10(倍数)
-    const db = Math.round(20 * Math.log10(volume) * 10) / 10;
-    if ('volume' in params) params.volume = Math.max(-40, Math.min(40, Number(params.volume || 0) + db));
-  }
   return { ...conn, params };
 }
 
@@ -130,8 +126,8 @@ function keyOrder(engine: string, conn: Record<string, any> | undefined): string
   if (!keys.length) return [''];
   const start = Math.min(Math.max(0, Number(conn?.current) || 0), keys.length - 1);
   const ordered = [...keys.slice(start), ...keys.slice(0, start)];
-  const usable = ordered.filter((key) => !isRefused(engine, key));
-  return usable.length ? usable : ordered;
+  // 全都被拒过：这次就别再拿它们挨个试了（照小手机：本次直接失败，别浪费请求）
+  return ordered.filter((key) => !isRefused(engine, key));
 }
 
 function markRefused(engine: string, key: string): void {
@@ -157,12 +153,29 @@ function soundOf(conn: Record<string, any>): Record<string, unknown> {
   return rest;
 }
 
-async function cacheKeyOf(engineId: string, model: string, voice: string, emotion: string, text: string, built: BuiltRequest, conn: Record<string, any>): Promise<string> {
+/**
+ * 缓存签名。和声音有关的东西都要进来，否则"改了设置还放旧音频"：
+ * - `language` 必须进（换台词语言还播旧音频是 MiniMax / ElevenLabs 最明显的坑）；
+ * - 语速等**真正会进请求**的参数由 `params` 带进来；
+ * - 音量不在里面：它是播放端增益，不是引擎参数。
+ * 密钥 / 当前密钥 / 中转地址不进：换账号、换中转不该让整库音频重新计费。
+ */
+async function cacheKeyOf(
+  engineId: string,
+  model: string,
+  voice: string,
+  language: string,
+  emotion: string,
+  text: string,
+  built: BuiltRequest,
+  conn: Record<string, any>,
+): Promise<string> {
   return hashKey(
     hashParts({
       engine: engineId,
       model,
       voice,
+      language,
       emotion,
       text,
       format: built.format,
@@ -203,7 +216,7 @@ export async function synthesize(options: SynthOptions): Promise<SynthResult> {
 
   const req: SynthRequest = { text, emotion, voice, model, language };
   const probe = def.build(conn, req, null);
-  const key = await cacheKeyOf(engineId, model, voice, emotion, text, probe, conn);
+  const key = await cacheKeyOf(engineId, model, voice, language, emotion, text, probe, conn);
 
   const cached = await cacheGet(key);
   if (cached) {
@@ -320,7 +333,7 @@ export function cancel(key: string): void {
   queue.cancel(key);
 }
 
-/** 先算出某句话的缓存 key（不生成），给"预取/取消"用。 */
+/** 先算出某句话的缓存 key（不生成），给"预取/取消/点亮状态"用。 */
 export async function peekKey(options: SynthOptions): Promise<string | null> {
   const route = options.role ? findRole(options.role) : null;
   const engineId = options.engine || route?.engine || '';
@@ -329,6 +342,9 @@ export async function peekKey(options: SynthOptions): Promise<string | null> {
   const def = requireEngine(engineId);
   const model = String(options.model || route?.model || conn.model || def.defaultModel).trim();
   const voice = String(options.voice || route?.voice || '').trim();
-  const built = def.build(conn, { text: options.text, voice, model }, null);
-  return cacheKeyOf(engineId, model, voice, options.emotion || '', options.text, built, conn);
+  // 和 synthesize 用同一份参数（原来 peek 少带 language，预取和点击会算出两条 key，各付一次）
+  const language = String(options.language || route?.language || getSettings().general.defaultLanguage || 'zh');
+  const tuned = tuningOf(conn, route, options);
+  const built = def.build(tuned, { text: options.text, voice, model, language, emotion: options.emotion || '' }, null);
+  return cacheKeyOf(engineId, model, voice, language, options.emotion || '', options.text, built, tuned);
 }

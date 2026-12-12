@@ -36,11 +36,35 @@ const readyCount = computed(() => list.value.filter((role) => voiceStatus(role.n
 
 const editing = ref<{ role: RoleBinding; creating: boolean } | null>(null);
 const busy = reactive<Record<string, string>>({});
-/** 长按：手指按住 500ms 才算，用来叫人删除（§6.13 手势） */
+/** 长按 / 点 ⋯ 打开的行内动作卡（试听 · 修改 · 删除）。不再用原生 confirm，也不再把"长按"直接等于删人 */
+const menu = ref<{ role: RoleBinding; confirmDelete: boolean } | null>(null);
+/** 搜索 + 筛选（照小手机的"搜索 + 计数 chips"） */
+const query = ref('');
+const filter = ref<'' | 'ready' | 'missing'>('');
+/** 长按计时器；按下时记录起点，滑动超过 12px 就当作滚动，不算长按 */
 let pressTimer: ReturnType<typeof setTimeout> | null = null;
 let pressMoved = false;
+let pressX = 0;
+let pressY = 0;
+/** 动作卡刚关掉的那一下不要顺带把编辑页打开 */
+let suppressClick = 0;
 
 const SCOPE_TEXT: Record<RoleScope, string> = { chat: '聊天', role: '角色', global: '全局' };
+
+const missingCount = computed(() => list.value.filter((role) => !voiceStatus(role.name).ready).length);
+const readyCountText = computed(() => list.value.length - missingCount.value);
+
+const filtered = computed(() => {
+  const key = query.value.trim().toLowerCase();
+  return list.value.filter((role) => {
+    const status = voiceStatus(role.name);
+    if (filter.value === 'ready' && !status.ready) return false;
+    if (filter.value === 'missing' && status.ready) return false;
+    if (!key) return true;
+    const haystack = `${role.name} ${role.alias} ${role.voice} ${role.language}`.toLowerCase();
+    return haystack.includes(key);
+  });
+});
 
 function blank(): RoleBinding {
   const cardId = currentCardId();
@@ -95,6 +119,14 @@ function closeEditor(): void {
   editing.value = null;
 }
 
+/** 同作用域算不算"同名冲突"：聊天档看聊天，角色档看角色卡，全局档两头都没有才算同一层 */
+function clashes(a: RoleBinding, b: RoleBinding): boolean {
+  if (a.name !== b.name || a.scope !== b.scope) return false;
+  if (a.scope === 'chat') return String(a.chatId || '') === String(b.chatId || '');
+  if (a.scope === 'role') return String(a.cardId || '') === String(b.cardId || '');
+  return true;
+}
+
 function saveRole(next: RoleBinding): void {
   const current = editing.value;
   if (!current) return;
@@ -107,13 +139,7 @@ function saveRole(next: RoleBinding): void {
   };
 
   // 同一个档位里不允许同名（不同档可以同名——那正是作用域存在的意义）
-  const clash = rows.some(
-    (row) =>
-      row.id !== cleaned.id &&
-      row.name === cleaned.name &&
-      row.scope === cleaned.scope &&
-      (cleaned.scope !== 'chat' || row.chatId === cleaned.chatId),
-  );
+  const clash = rows.some((row) => row.id !== cleaned.id && clashes(row, cleaned));
   if (clash) {
     toast('warning', '同一个作用域里已经有同名的人了，换个作用域或换个名字');
     return;
@@ -172,21 +198,21 @@ async function previewRow(role: RoleBinding): Promise<void> {
 
 function rowPressStart(role: RoleBinding, event: TouchEvent): void {
   pressMoved = false;
-  const startX = event.touches[0]?.clientX || 0;
-  const startY = event.touches[0]?.clientY || 0;
+  pressX = event.touches[0]?.clientX || 0;
+  pressY = event.touches[0]?.clientY || 0;
   if (pressTimer) clearTimeout(pressTimer);
   pressTimer = setTimeout(() => {
     pressTimer = null;
     if (pressMoved) return;
-    // 长按 = 问一句要不要删（不弹原生 confirm，和界面同风格）
-    if (window.confirm(`删掉「${role.name}」？`)) removeRole(role.id);
+    // 长按 = 打开动作卡（和小手机一样：长按出菜单，不是直接删）
+    openMenu(role);
   }, 520);
-  const cancel = (moveEvent: TouchEvent) => {
-    const dx = Math.abs((moveEvent.touches[0]?.clientX || 0) - startX);
-    const dy = Math.abs((moveEvent.touches[0]?.clientY || 0) - startY);
-    if (dx > 12 || dy > 12) pressMoved = true;
-  };
-  event.currentTarget?.addEventListener?.('touchmove', cancel as any, { passive: true });
+}
+
+function rowPressMove(event: TouchEvent): void {
+  const dx = Math.abs((event.touches[0]?.clientX || 0) - pressX);
+  const dy = Math.abs((event.touches[0]?.clientY || 0) - pressY);
+  if (dx > 12 || dy > 12) pressMoved = true;
 }
 
 function rowPressEnd(): void {
@@ -194,6 +220,45 @@ function rowPressEnd(): void {
     clearTimeout(pressTimer);
     pressTimer = null;
   }
+}
+
+function openMenu(role: RoleBinding): void {
+  suppressClick = Date.now() + 420;
+  menu.value = { role, confirmDelete: false };
+}
+
+function closeMenu(): void {
+  suppressClick = Date.now() + 320;
+  menu.value = null;
+}
+
+/** 点行：动作卡刚关掉就吞掉这一次（不然会顺带打开编辑页，甚至把刚删的人复活） */
+function onRowClick(role: RoleBinding): void {
+  if (Date.now() < suppressClick) return;
+  openEdit(role);
+}
+
+function menuPreview(): void {
+  const role = menu.value?.role;
+  if (!role) return;
+  void previewRow(role);
+}
+
+function menuEdit(): void {
+  const role = menu.value?.role;
+  closeMenu();
+  if (role) openEdit(role);
+}
+
+function menuDelete(): void {
+  const current = menu.value;
+  if (!current) return;
+  if (!current.confirmDelete) {
+    current.confirmDelete = true;
+    return;
+  }
+  removeRole(current.role.id);
+  closeMenu();
 }
 
 function initialOf(name: string): string {
@@ -231,6 +296,22 @@ function statusOf(name: string): string {
     </p>
   </div>
 
+  <!-- 找人：搜索 + 计数筛选（人多了才出现） -->
+  <div v-if="list.length > 3" class="vv-card">
+    <div class="vv-chips">
+      <input v-model="query" class="vv-input" style="flex: 1 1 auto; min-width: 0" placeholder="搜名字 / 别名 / 音色" />
+    </div>
+    <div class="vv-chips" style="padding-top: 8px">
+      <button class="vv-btn is-tiny" :class="{ 'is-primary': filter === '' }" @click="filter = ''">全部 · {{ list.length }}</button>
+      <button class="vv-btn is-tiny" :class="{ 'is-primary': filter === 'ready' }" @click="filter = 'ready'">
+        可以出声 · {{ readyCountText }}
+      </button>
+      <button class="vv-btn is-tiny" :class="{ 'is-primary': filter === 'missing' }" @click="filter = 'missing'">
+        待配音 · {{ missingCount }}
+      </button>
+    </div>
+  </div>
+
   <!-- 空状态 -->
   <div v-if="!list.length" class="vv-empty">
     <span class="vv-empty-icon"><Icon name="users" :size="22" /></span>
@@ -240,15 +321,17 @@ function statusOf(name: string): string {
 
   <!-- 列表 -->
   <div v-else class="vv-card" style="padding: 4px 12px">
+    <p v-if="!filtered.length" class="vv-hint" style="padding: 10px 2px">没有符合条件的人，换个搜索词或把筛选切回「全部」。</p>
     <div
-      v-for="role in list"
+      v-for="role in filtered"
       :key="role.id"
       class="vv-role-row"
       role="button"
       tabindex="0"
-      @click="openEdit(role)"
-      @keydown.enter="openEdit(role)"
+      @click="onRowClick(role)"
+      @keydown.enter="onRowClick(role)"
       @touchstart.passive="rowPressStart(role, $event)"
+      @touchmove.passive="rowPressMove"
       @touchend="rowPressEnd"
       @touchcancel="rowPressEnd"
     >
@@ -258,11 +341,13 @@ function statusOf(name: string): string {
           {{ role.name }}
           <em v-if="role.alias" class="vv-role-alias">@{{ role.alias }}</em>
         </span>
-        <span class="vv-hint vv-ellipsis">{{ role.voice || '还没有选音色' }} · {{ role.language }}</span>
+        <!-- 不能出声的原因直接写出来，别只挂个"缺东西" -->
+        <span class="vv-hint vv-ellipsis" :style="statusOf(role.name) ? 'color: var(--vv-warn)' : ''">
+          {{ statusOf(role.name) || `${role.voice || '还没有选音色'} · ${role.language}` }}
+        </span>
       </span>
       <span class="vv-scope" :class="`is-${role.scope}`">{{ SCOPE_TEXT[role.scope] }}</span>
       <span v-if="!statusOf(role.name)" class="vv-badge is-ok"><Icon name="check" :size="10" />可以出声</span>
-      <span v-else class="vv-badge is-warn">缺东西</span>
       <button
         class="vv-btn is-tiny is-icon"
         :disabled="busy[role.id] === 'preview'"
@@ -271,7 +356,38 @@ function statusOf(name: string): string {
       >
         <Icon :name="busy[role.id] === 'preview' ? 'clock' : 'play'" :size="12" />
       </button>
+      <button class="vv-btn is-tiny is-icon is-ghost" title="更多：试听 / 修改 / 删除（长按这一行也一样）" @click.stop="openMenu(role)">
+        <Icon name="sliders" :size="12" />
+      </button>
       <Icon name="chevronRight" :size="14" class="vv-role-go" />
+    </div>
+  </div>
+
+  <!-- 行内动作卡：长按或点 ⋯ 打开；删除要再点一次（不带原生 confirm） -->
+  <div v-if="menu" class="vv-modal-wrap" @click.self="closeMenu">
+    <div class="vv-action-card">
+      <div class="vv-card-head">
+        <span class="vv-card-title">{{ menu.role.name }}</span>
+        <span class="vv-scope" :class="`is-${menu.role.scope}`">{{ SCOPE_TEXT[menu.role.scope] }}</span>
+        <span class="vv-spacer" />
+        <button class="vv-btn is-icon is-ghost" title="关闭" @click="closeMenu">
+          <Icon name="close" :size="14" />
+        </button>
+      </div>
+      <p class="vv-hint">{{ statusOf(menu.role.name) || `${menu.role.voice} · ${menu.role.language}` }}</p>
+      <button class="vv-btn" @click="menuPreview">
+        <Icon name="play" :size="12" />
+        试听这一句
+      </button>
+      <button class="vv-btn" @click="menuEdit">
+        <Icon name="sliders" :size="12" />
+        修改设置
+      </button>
+      <button class="vv-btn is-ghost is-danger" @click="menuDelete">
+        <Icon name="trash" :size="12" />
+        {{ menu.confirmDelete ? '再点一次：真的删掉' : '删除这个人' }}
+      </button>
+      <p class="vv-hint">删除只影响这一档的记录，用着它的角色不受影响。</p>
     </div>
   </div>
 
