@@ -381,7 +381,16 @@ export async function synthesize(options: SynthOptions): Promise<SynthResult> {
   void ledgerVoice(engineId, decorated);
   // 用量页只给"真用过"的渠道显示余额（用户 2026-12-12 的要求）
   markUsed(engineId, 'voice');
-  void cachePut(key, blob, { engine: engineId, model, voice, text, role: options.role || route?.name || '', emotion: asked });
+  void cachePut(key, blob, {
+    engine: engineId,
+    model,
+    voice,
+    text,
+    role: options.role || route?.name || '',
+    cardId: currentCardId(),
+    chatId: currentChatId(),
+    emotion: asked,
+  });
 
   return { blob, engine: engineId, model, voice, fromCache: false, key };
 }
@@ -423,7 +432,16 @@ export async function audition(options: SynthOptions): Promise<Blob> {
       const shaped = await applyVoiceEffect(toBlob(bytes, built.format, built.sampleRate, built.channels), effect);
       // 试听也是真花了额度，同样算"用过这家渠道"
       markUsed(engineId, 'voice');
-      void cachePut(cacheKey, shaped, { engine: engineId, model, voice, text, role: options.role || route?.name || '', emotion: asked });
+      void cachePut(cacheKey, shaped, {
+        engine: engineId,
+        model,
+        voice,
+        text,
+        role: options.role || route?.name || '',
+        cardId: currentCardId(),
+        chatId: currentChatId(),
+        emotion: asked,
+      });
       return shaped;
     } catch (error) {
       if (error instanceof DOMException) throw error;
@@ -516,7 +534,10 @@ export async function findAltCached(options: {
     currentKey = '';
   }
   const roleName = String(options.role || '').trim();
-  const hit = await cacheFindByText(text, currentKey, roleName);
+  const hit = await cacheFindByText(text, currentKey, roleName, {
+    cardId: currentCardId(),
+    chatId: currentChatId(),
+  });
   if (!hit?.blob) return null;
 
   const voiceId = String(hit.meta?.voice || '');
