@@ -17,6 +17,8 @@ export interface CacheMeta {
   model: string;
   voice: string;
   text: string;
+  /** 说话人名字：跨音色缓存复用时限定/优先匹配同名角色，避免不同角色说「嗯。」串音 */
+  role?: string;
   emotion?: string;
   /** 从小手机（或别的脚本）搬过来时，记一笔它原来的 key，方便核对 */
   legacyKey?: string;
@@ -149,20 +151,32 @@ export async function cacheBlob(key: string): Promise<Blob | null> {
   return row?.blob || null;
 }
 
-/** 按台词原文查找其他音色/引擎下已有的缓存音频（跨音色复用提示用） */
-export async function cacheFindByText(text: string, excludeKey = ''): Promise<CacheRow | null> {
+/** 按台词原文 + 角色名查找其他音色/引擎下已有的缓存音频（跨音色复用提示用） */
+export async function cacheFindByText(text: string, excludeKey = '', role = ''): Promise<CacheRow | null> {
   if (!cacheEnabled()) return null;
   const target = String(text || '').trim();
   if (!target) return null;
+  const wantedRole = String(role || '').trim();
   try {
     const rows = await idbAll<CacheRow>(STORE_AUDIO);
-    let best: CacheRow | null = null;
+    let exactRoleBest: CacheRow | null = null;
+    let legacyBest: CacheRow | null = null;
     for (const row of rows) {
       if (!row?.blob || row.key === excludeKey) continue;
       if (String(row.meta?.text || '').trim() !== target) continue;
-      if (!best || (row.at || 0) > (best.at || 0)) best = row;
+      const rowRole = String(row.meta?.role || '').trim();
+      if (wantedRole) {
+        if (rowRole === wantedRole) {
+          if (!exactRoleBest || (row.at || 0) > (exactRoleBest.at || 0)) exactRoleBest = row;
+        } else if (!rowRole && target.length >= 4) {
+          // 兼容旧缓存（写入时还没有 role 字段）：仅对 >= 4 字的台词兜底，避免「嗯。」「好的」误串角色
+          if (!legacyBest || (row.at || 0) > (legacyBest.at || 0)) legacyBest = row;
+        }
+      } else {
+        if (!exactRoleBest || (row.at || 0) > (exactRoleBest.at || 0)) exactRoleBest = row;
+      }
     }
-    return best;
+    return exactRoleBest || legacyBest;
   } catch {
     return null;
   }

@@ -120,6 +120,22 @@ export function toBlob(bytes: Uint8Array, format: string, sampleRate = 24000, ch
     kind = 'wav';
   }
   if (!data.length) throw new Error('语音接口没有返回音频');
+  // 拦截中转/网关以 HTTP 200 返回的 JSON/HTML 错误文本，避免被当成坏音频缓存进 IDB
+  if (kind !== 'wav' && data.length >= 8) {
+    const headLen = Math.min(64, data.length);
+    let allAsciiText = true;
+    for (let i = 0; i < headLen; i += 1) {
+      const b = data[i];
+      if (!(b === 9 || b === 10 || b === 13 || (b >= 32 && b <= 126))) {
+        allAsciiText = false;
+        break;
+      }
+    }
+    if (allAsciiText) {
+      const snippet = new TextDecoder().decode(data.subarray(0, 300)).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
+      throw new Error(`语音接口返回的不是音频，而是文本：「${snippet}」（多半是密钥、余额或中转配置问题）`);
+    }
+  }
   return new Blob([data as unknown as BlobPart], { type: mimeOf(kind) });
 }
 

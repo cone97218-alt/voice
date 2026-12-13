@@ -66,6 +66,14 @@
 
 > 每次改了代码就在这里加一条，最新的在最上面。只写「改了什么、为什么、落地在哪」，不写过程。
 
+### 2026-12-14 · 7 项运行时稳定性与逻辑缺口集中修复（v0.4.11）
+
+- **跨音色复用精准匹配同名角色**（`src/core/cache.ts`、`src/core/tts.ts`）：`CacheMeta` 补存 `role` 字段，`cacheFindByText()` 优先匹配同名角色，旧无 `role` 缓存仅对 `≥ 4` 字台词兜底，彻底杜绝不同角色说「嗯。」「好的」误串音；并修正弹窗左右按钮说明文案、把整楼播放（`runSession`）也接入跨音色缓存复用。
+- **切聊天与热更新完整清理**（`src/core/story.ts`）：`CHAT_CHANGED` 同步清空 `floorGenState` / `healedFloors` / `soundFiredAt` / `altReuseChoice`；`detachStory()` 卸载时立刻停掉语音、音效与循环氛围音，防止热更新残留幽灵音轨。
+- **酒馆主题切换实时联动声波色**（`src/main.ts`）：新增轻量 `MutationObserver` 监听宿主 `html`/`body` 主题属性变化，切皮肤即刻重刷声波配色。
+- **全量备份补齐**（`src/core/backup.ts`）：导出/导入 `.zip` 补上自动挑音色规则（`pickPrompt`）与缺失音效忽略名单（`ignoredMissingSounds`）。
+- **非音频错误文本拦截**（`src/core/audio.ts`）：`toBlob()` 拦截中转以 HTTP 200 返回的 JSON/HTML 错误文本，避免把错误页当成坏音频缓存进 IDB。
+
 ### 2026-12-14 · 声波柱子配色继承修复、缺失音效忽略开关与跨音色缓存复用提示（v0.4.10）
 
 - **声波 5 根柱子配色修复**（`src/styles/main.css`、`src/ui/SettingsView.vue`）：`[data-vv-bar]` 使用 `<i>` 标签被酒馆 `.mes_text i { color: ... }` 劫持，导致只有底部圆点变色；现强制 `color: inherit !important` 让整排声波与按钮颜色完全同步，并把原版蓝色 `#58a6ff` 内置到自定义快捷色块首位。

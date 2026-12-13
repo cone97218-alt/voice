@@ -476,6 +476,26 @@ function stopAudio(): void {
 /** 跨音色缓存复用记忆（本次会话内同一组「旧音色 -> 当前音色」问一次即可，免得每句都弹） */
 const altReuseChoice = new Map<string, boolean>();
 
+/** 询问或读取本次会话对「旧音色 -> 当前音色」的复用选择；返回复用的 Blob 或 null（走重生成） */
+async function resolveAltBlob(line: LineRef, isAlive: () => boolean): Promise<Blob | null> {
+  const alt = await findAltCached(line);
+  if (!isAlive() || !alt) return null;
+  const curVoice = findRole(line.role)?.voice || '';
+  const pairKey = `${line.role || ''}::${alt.voice}->${curVoice}`;
+  let useAlt = altReuseChoice.get(pairKey);
+  if (useAlt === undefined) {
+    useAlt = await showFloatConfirm(
+      '发现已缓存的旧音色音频',
+      `「${line.role || '本句'}」曾用音色「${alt.voiceName}」生成过缓存。要直接用原缓存播放吗？选左侧将按当前音色重新生成。`,
+      '用原缓存播',
+      '按新音色重生成',
+    );
+    if (!isAlive()) return null;
+    altReuseChoice.set(pairKey, useAlt);
+  }
+  return useAlt ? alt.blob : null;
+}
+
 async function playLine(button: HTMLElement): Promise<void> {
   const line: LineRef = {
     role: button.dataset.vvRole || '',
@@ -493,32 +513,11 @@ async function playLine(button: HTMLElement): Promise<void> {
   generating.add(key);
   setState(key, 'generating');
   try {
-    let blob: Blob | null = null;
-    const alt = await findAltCached(line);
+    let blob = await resolveAltBlob(line, () => token === playToken);
     if (token !== playToken) {
       generating.delete(key);
       setState(key, played.has(key) ? 'played' : ready.has(key) ? 'ready' : 'ungenerated');
       return;
-    }
-    if (alt) {
-      const curVoice = findRole(line.role)?.voice || '';
-      const pairKey = `${alt.voice}->${curVoice}`;
-      let useAlt = altReuseChoice.get(pairKey);
-      if (useAlt === undefined) {
-        useAlt = await showFloatConfirm(
-          '发现已缓存的旧音色音频',
-          `「${line.role || '本句'}」曾用音色「${alt.voiceName}」生成过缓存。要直接用原缓存播放吗？选右侧将按当前音色重新生成。`,
-          '用原缓存播',
-          '按新音色重生成',
-        );
-        if (token !== playToken) {
-          generating.delete(key);
-          setState(key, played.has(key) ? 'played' : ready.has(key) ? 'ready' : 'ungenerated');
-          return;
-        }
-        altReuseChoice.set(pairKey, useAlt);
-      }
-      if (useAlt) blob = alt.blob;
     }
     if (!blob) {
       const result = await synthesize({ role: line.role, text: line.text, emotion: line.emotion, priority: 10 });
@@ -1025,6 +1024,10 @@ function hookEvents(): void {
         ready.clear();
         played.clear();
         generating.clear();
+        floorGenState.clear();
+        healedFloors.clear();
+        soundFiredAt.clear();
+        altReuseChoice.clear();
         healedFloors.clear();
         pendingMarks.clear();
         hostDocument.querySelectorAll('.mes_text').forEach((node) => {
@@ -1067,6 +1070,10 @@ export function attachStory(): void {
 export function detachStory(): void {
   hostDocument.removeEventListener('click', onClick, true);
   hostDocument.getElementById(FLOAT_TOAST_ID)?.remove();
+  stopPlayback(true);
+  stopAudio();
+  clearSfx();
+  stopAmbience(0);
   observer?.disconnect();
   observer = null;
   if (decorateTimer) {
@@ -1479,8 +1486,18 @@ async function runSession(token: number): Promise<void> {
     setState(key, 'generating');
     let blob: Blob;
     try {
-      const result = await synthesize({ role: item.role, text: item.text, emotion: item.emotion, priority: 10 });
-      blob = result.blob;
+      const reused = await resolveAltBlob(item, () => sessionAlive(token));
+      if (!sessionAlive(token)) {
+        generating.delete(key);
+        setState(key, played.has(key) ? 'played' : ready.has(key) ? 'ready' : 'ungenerated');
+        return;
+      }
+      if (reused) {
+        blob = reused;
+      } else {
+        const result = await synthesize({ role: item.role, text: item.text, emotion: item.emotion, priority: 10 });
+        blob = result.blob;
+      }
       ready.add(key);
     } catch (error) {
       generating.delete(key);

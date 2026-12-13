@@ -84,6 +84,18 @@ function mount(): Runtime {
   let disposed = false;
 
   applyWaveVars(getSettings().general);
+  // 监听酒馆切换主题/皮肤：自动刷新「跟随酒馆主题」的声波颜色
+  try {
+    const MO = hostWindow.MutationObserver || MutationObserver;
+    const themeObs = new MO(() => {
+      if (getSettings().general.waveThemeColor !== false) applyWaveVars(getSettings().general);
+    });
+    themeObs.observe(hostDocument.documentElement, { attributes: true, attributeFilter: ['class', 'style', 'data-theme'] });
+    if (hostDocument.body) themeObs.observe(hostDocument.body, { attributes: true, attributeFilter: ['class', 'style'] });
+    disposers.push(() => themeObs.disconnect());
+  } catch {
+    /* ignore */
+  }
   // 设置一变就通知第三方（它们可能自己在相册里画角色音色）
   disposers.push(
     onSettingsChange((settings) => {

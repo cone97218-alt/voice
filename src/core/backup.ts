@@ -3,7 +3,8 @@ import { getSettings, updateSettings, type Settings } from './settings';
 import { compileFormat } from './protocol';
 import { peekKey } from './tts';
 import { idbAll, idbClear, idbPut, STORE_AUDIO, STORE_SOUNDS, STORE_VOICES } from './idb';
-import { loadBlocks, saveBlocks, type PromptBlock } from './prompts';
+import { hostStorage } from './env';
+import { loadBlocks, loadPickPrompt, saveBlocks, savePickPrompt, type PromptBlock } from './prompts';
 import { loadRules, saveRules, type RuleId } from './promptRules';
 import type { CacheRow } from './cache';
 import type { FavoriteVoice } from './voices';
@@ -35,6 +36,8 @@ interface Manifest {
   at: number;
   settings: Settings;
   prompts: PromptBlock[];
+  pickPrompt?: string;
+  ignoredMissingSounds?: string[];
   rules: Record<string, string>;
   counts: { audio: number; sounds: number; voices: number };
 }
@@ -99,6 +102,15 @@ export async function exportAll(): Promise<{ blob: Blob; counts: Manifest['count
     }
   }
 
+  let ignoredMissingSounds: string[] = [];
+  try {
+    const raw = hostStorage().getItem('st-voice:sfx-ignored:v1');
+    const parsed = raw ? JSON.parse(raw) : [];
+    if (Array.isArray(parsed)) ignoredMissingSounds = parsed.map(String).filter(Boolean);
+  } catch {
+    /* ignore */
+  }
+
   const manifest: Manifest = {
     kind: KIND,
     version: VERSION,
@@ -106,6 +118,8 @@ export async function exportAll(): Promise<{ blob: Blob; counts: Manifest['count
     at: Date.now(),
     settings: getSettings(),
     prompts: loadBlocks(),
+    pickPrompt: loadPickPrompt(),
+    ignoredMissingSounds,
     rules: loadRules() as unknown as Record<string, string>,
     counts: { audio: audioIndex.length, sounds: soundsIndex.length, voices: voices.length },
   };
@@ -149,6 +163,14 @@ export async function importAll(file: Blob, options: { merge?: boolean } = {}): 
     updateSettings(manifest.settings);
   }
   if (Array.isArray(manifest.prompts) && manifest.prompts.length) saveBlocks(manifest.prompts);
+  if (typeof manifest.pickPrompt === 'string' && manifest.pickPrompt.trim()) savePickPrompt(manifest.pickPrompt);
+  if (Array.isArray(manifest.ignoredMissingSounds)) {
+    try {
+      hostStorage().setItem('st-voice:sfx-ignored:v1', JSON.stringify(manifest.ignoredMissingSounds));
+    } catch {
+      /* ignore */
+    }
+  }
   if (manifest.rules && typeof manifest.rules === 'object') saveRules(manifest.rules as unknown as Record<RuleId, string>);
 
   let audio = 0;
