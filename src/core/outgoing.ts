@@ -136,6 +136,42 @@ function stripExtraBlocks(text: string, list: Array<{ tag: string } | { re: RegE
   return out === text ? text : out.replace(/\n{3,}/g, '\n\n').trim();
 }
 
+/** 按设置里的「额外剥离」规则删掉指定标签/正则块（发给标注模型前用） */
+export function stripExtraText(text: string): string {
+  const list = compileExtra(String(getSettings().general.stripExtra || ''));
+  return list.length ? stripExtraBlocks(text, list) : text;
+}
+
+/**
+ * 把「额外剥离」命中的段落先换成占位符，让 applyPlan 不会把标签插进被剥离的块里，
+ * 插完再原样还原，既不发给标注模型、又不破坏原文里的 <details>/<status> 等内容。
+ */
+export function maskExtraBlocks(text: string): { masked: string; restore: (input: string) => string } {
+  const list = compileExtra(String(getSettings().general.stripExtra || ''));
+  if (!list.length) return { masked: text, restore: (input) => input };
+  const saved: string[] = [];
+  let masked = text;
+  const hide = (match: string): string => {
+    const idx = saved.length;
+    saved.push(match);
+    return `\uE00E${idx}\uE00F`;
+  };
+  for (const item of list) {
+    if ('re' in item) {
+      masked = masked.replace(item.re, hide);
+    } else {
+      const safe = item.tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      masked = masked.replace(new RegExp(`<${safe}\\b[^>]*>[\\s\\S]*?<\\/${safe}>`, 'gi'), hide);
+      masked = masked.replace(new RegExp(`<${safe}\\b[^>]*\\/>`, 'gi'), hide);
+    }
+  }
+  if (!saved.length) return { masked: text, restore: (input) => input };
+  return {
+    masked,
+    restore: (input: string) => input.replace(/\uE00E(\d+)\uE00F/g, (_, idx) => saved[Number(idx)] ?? ''),
+  };
+}
+
 let off: (() => void) | null = null;
 
 /** 挂上"发给模型的副本"钩子。酒馆不支持就算了，不影响别的。 */

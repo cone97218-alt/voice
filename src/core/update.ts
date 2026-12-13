@@ -129,7 +129,7 @@ export async function checkUpdate(): Promise<UpdateInfo> {
 }
 
 /** 真的换掉当前这份：先编译校验，再卸旧的并跑新的 */
-export async function applyUpdate(): Promise<UpdateInfo> {
+export async function applyUpdate(silent = false): Promise<UpdateInfo> {
   const info = await checkUpdate();
   if (!info.newer) return info;
   let code: string;
@@ -173,19 +173,18 @@ export async function applyUpdate(): Promise<UpdateInfo> {
       /* ignore */
     }
   }
-  notify('success', `voice 已更新到 ${info.latest}`);
+  if (!silent) notify('success', `voice 已更新到 ${info.latest}`);
   return info;
 }
 
 /**
- * 启动时自动检查（设置里的「自动检查更新」开关）。
- * 有新版本只提示，不自动替换——换代码这种事实在不宜悄悄做。
+ * 启动时静默检查并更新（设置里的「自动检查更新」开关）：
+ * 不弹启动提示，有新版本直接在后台静默替换。
  */
 export async function autoCheckOnStart(): Promise<void> {
   if (getSettings().general.autoUpdate !== true) return;
   try {
-    const info = await checkUpdate();
-    if (info.newer) notify('info', `voice 有新版本 ${info.latest}，可在「设置 → 数据」里更新`);
+    await applyUpdate(true);
   } catch {
     /* 网络不通就算了，别打扰用户 */
   }

@@ -83,8 +83,8 @@ export const DEFAULT_BLOCKS: PromptBlock[] = [
     enabled: true,
     text: [
       '【氛围音】用来铺场景底色，插在开头、结尾，或者地点转变、氛围变化等合适的位置：',
-      '- 从本楼开头就响：直接写一行 `<ambience>名字</ambience>`',
-      '- 途中切换场景/氛围：`正文原句 ⇒ <ambience>名字</ambience>`',
+      '- 从本楼开头就响：直接写一行 `<ambience>名字</ambience>`（只写一次，不要在开头重复写两条）',
+      '- 途中切换场景/氛围：`正文原句 ⇒ <ambience>名字</ambience>`（同一氛围持续时不重复标）',
       '- 需要停掉当前氛围音：`正文原句 ⇒ <ambience>停</ambience>`',
       '',
       '【音效】用来配具体动作或突发声响，插在紧挨着那句话的后面：',

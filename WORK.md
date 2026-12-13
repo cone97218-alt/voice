@@ -66,6 +66,17 @@
 
 > 每次改了代码就在这里加一条，最新的在最上面。只写「改了什么、为什么、落地在哪」，不写过程。
 
+### 2026-12-14 · 声波配色修复、静默更新、隐藏楼 CC 按钮、CC 菜单项开关、顶层左上角提示、额外剥离对标注生效、`#楼层号` 与氛围音去重（v0.4.9）
+
+- **声波配色修复**（`src/state/theme.ts`、`src/styles/main.css`、`src/ui/SettingsView.vue`）：声波颜色变量统一写到宿主 `:root`（不再被按钮本地变量或浏览器默认样式覆盖），跟随酒馆主题时直接读取宿主 SmartTheme 实时计算值，关闭跟随主题时立刻切换为自定义色并新增 6 个快捷色块。
+- **启动静默更新**（`loader/loader.js`、`src/core/update.ts`）：开机自动更新与后台检查改为静默生效，不再弹出更新提示。
+- **隐藏楼默认显示 CC 按钮**（`src/core/story.ts`、`src/styles/main.css`）：隐藏楼（`is_system="true"`）把 CC 按钮挂载到外层 `.mes_buttons` 并强制可见，不再藏进默认折叠的 `.extraMesButtons`。
+- **CC 菜单显示项开关**（`src/core/settings.ts`、`src/ui/SettingsView.vue`、`src/core/story.ts`）：在设置中新增 `floorMenuItems`，可自由勾选/隐藏「标注台词和音效」「标注台词」「标注音效」「标注并生成配音」「整楼播放」「暂停氛围音」。
+- **脚本自有顶层左上角提示与确认框**（`src/core/story.ts`、`src/styles/main.css`）：`report()` 与重标确认改用挂在顶层左上角（`z-index: 2147483647`）的磨砂玻璃自绘提示与确认卡，不再弹宿主 `toastr` 或浏览器原生 `confirm`。
+- **额外剥离对标注模型生效**（`src/core/outgoing.ts`、`src/core/model.ts`、`src/ui/SettingsView.vue`）：发给标注模型前按 `stripExtra` 规则剥离指定标签/正则，插回时用占位符保护原文里的 `<details>` / 状态栏不被破坏。
+- **楼层号统一对齐酒馆 `#0` 起**（`src/core/story.ts`）：所有提示、确认框与 CC 菜单标题统一显示 `#${mesid}`（不再自加 1 显示「第 X 楼」）。
+- **氛围音开头重复去重**（`src/core/protocol.ts`、`src/core/prompts.ts`）：`applyPlan` 按位置排序后自动过滤连续重复的同名 `<ambience>` 标签，并在提示词中明确开头不重复写两条。
+
 ### 2026-12-14 · Eleven v4 Turbo WebSocket、氛围音自动压低（Ducking）、CC 菜单防呆与目录脚本接口（v0.4.8）
 
 - **ElevenLabs `eleven_v4_turbo` WebSocket 支持**（`src/engines/types.ts`、`src/core/tts.ts`、`src/engines/elevenlabs.ts`）：为 `EngineDef` 增加可选 `send()` 自定义传输钩子；`eleven_v4_turbo` 按原版 `eleven-dialogue.js` 走 `wss://.../v1/text-to-dialogue/stream-input`，其余模型仍走 HTTP。

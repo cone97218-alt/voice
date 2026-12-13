@@ -148,6 +148,15 @@ export interface GeneralSettings {
   waveThemeColor: boolean;
   /** 关闭跟随主题时的自定义声波颜色 */
   waveColor: string;
+  /** 楼层 CC 菜单里显示哪些按钮（勾选的才显示） */
+  floorMenuItems: {
+    annotateBoth: boolean;
+    annotateVoice: boolean;
+    annotateSound: boolean;
+    annotatePlay: boolean;
+    play: boolean;
+    stopAmbience: boolean;
+  };
   /** 声波按钮的律动动画（省电/看不惯可以关掉） */
   waveMotion: boolean;
   /** 调模型走哪条通道：柏宝绘副 API / 酒馆主 API */
@@ -279,6 +288,14 @@ export function defaultSettings(): Settings {
       waveAmplitude: 0.8,
       waveThemeColor: true,
       waveColor: '#ff9d7a',
+      floorMenuItems: {
+        annotateBoth: true,
+        annotateVoice: true,
+        annotateSound: true,
+        annotatePlay: true,
+        play: true,
+        stopAmbience: true,
+      },
       storyChannel: 'sub',
       stripVoice: true,
       voiceExample: false,
@@ -376,6 +393,15 @@ export function normalize(value: Partial<Settings> | null | undefined): Settings
   general.waveAmplitude = clamp(Number(general.waveAmplitude) || 0.8, 0.2, 1.5);
   general.waveThemeColor = general.waveThemeColor !== false;
   general.waveColor = /^#[0-9a-f]{6}$/i.test(String(general.waveColor || '')) ? String(general.waveColor) : '#ff9d7a';
+  const rawMenu = (general as any).floorMenuItems || {};
+  general.floorMenuItems = {
+    annotateBoth: rawMenu.annotateBoth !== false,
+    annotateVoice: rawMenu.annotateVoice !== false,
+    annotateSound: rawMenu.annotateSound !== false,
+    annotatePlay: rawMenu.annotatePlay !== false,
+    play: rawMenu.play !== false,
+    stopAmbience: rawMenu.stopAmbience !== false,
+  };
   general.sfxVolume = Math.min(1, Math.max(0, Number(general.sfxVolume) || 0));
   general.ambienceVolume = Math.min(1, Math.max(0, Number(general.ambienceVolume) || 0));
   general.waveMotion = general.waveMotion !== false;

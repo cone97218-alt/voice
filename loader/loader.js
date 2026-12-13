@@ -292,7 +292,8 @@
       await dbSet(KEY_HASH, remoteHash);
       await dbSet(KEY_VERSION, remoteVersion);
       var message = 'voice 已更新到 v' + remoteVersion;
-      if (manual || localVersion) notify('success', message);
+      if (manual) notify('success', message);
+      else log(message);
       return finish({ checked: true, updated: true, message: message, version: remoteVersion, build: remoteHash });
     } catch (error) {
       var reason = error && error.message ? error.message : String(error);

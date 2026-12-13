@@ -610,12 +610,58 @@ function resetAll(): void {
           <span>自定义声波颜色</span>
           <small>柱子、已生成圆点、听过横线统一使用这个颜色</small>
         </div>
-        <input
-          class="vv-color"
-          type="color"
-          :value="settings.general.waveColor"
-          @input="patch('waveColor', ($event.target as HTMLInputElement).value)"
-        />
+        <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap">
+          <button
+            v-for="c in ['#ff9d7a', '#e8e8e8', '#e6b450', '#f07198', '#6ad4a4', '#6bb5ff']"
+            :key="c"
+            type="button"
+            :title="c"
+            :style="{
+              width: '20px',
+              height: '20px',
+              borderRadius: '50%',
+              background: c,
+              border: settings.general.waveColor.toLowerCase() === c ? '2px solid #fff' : '1px solid rgba(255,255,255,0.25)',
+              cursor: 'pointer',
+              padding: 0,
+            }"
+            @click="patch('waveColor', c)"
+          />
+          <input
+            class="vv-color"
+            type="color"
+            :value="settings.general.waveColor"
+            @input="patch('waveColor', ($event.target as HTMLInputElement).value)"
+            @change="patch('waveColor', ($event.target as HTMLInputElement).value)"
+          />
+        </div>
+      </div>
+
+      <div class="vv-set-row is-stack">
+        <div class="vv-set-text">
+          <span>楼层按钮（CC 菜单）显示项</span>
+          <small>勾选的动作才会出现在楼层 CC 悬浮菜单里，不勾选则隐藏</small>
+        </div>
+        <div class="vv-chips" style="margin-top: 6px">
+          <button
+            v-for="opt in [
+              ['annotateBoth', '标注台词和音效'],
+              ['annotateVoice', '标注台词'],
+              ['annotateSound', '标注音效'],
+              ['annotatePlay', '标注并生成配音'],
+              ['play', '整楼播放'],
+              ['stopAmbience', '暂停氛围音'],
+            ] as const"
+            :key="opt[0]"
+            type="button"
+            class="vv-btn is-tiny"
+            :class="{ 'is-ghost': !settings.general.floorMenuItems[opt[0]] }"
+            @click="patch('floorMenuItems', { ...settings.general.floorMenuItems, [opt[0]]: !settings.general.floorMenuItems[opt[0]] })"
+          >
+            <Icon :name="settings.general.floorMenuItems[opt[0]] ? 'check' : 'plus'" :size="11" />
+            {{ opt[1] }}
+          </button>
+        </div>
       </div>
 
       <div class="vv-set-row is-switch">
@@ -728,7 +774,7 @@ function resetAll(): void {
             <div class="vv-set-row is-column">
         <div class="vv-set-text">
           <span>额外剥离</span>
-          <small>一行一条：&lt;details&gt; 表示整段删掉同名成对标签；/正则/gi 按正则删。只影响发给正文聊天模型的副本，标注模型看的是原文。</small>
+          <small>一行一条：&lt;details&gt; 表示整段删掉同名成对标签；/正则/gi 按正则删。发给台词/音效标注模型与正文聊天模型前都会剥离（楼层原文仍完整保留）。</small>
         </div>
         <textarea
           class="vv-textarea"

@@ -58,9 +58,31 @@ export function applyWaveVars(general: GeneralSettings): void {
   if (general.waveThemeColor === false && general.waveColor) {
     docEl.dataset.vvWaveColor = 'custom';
     docEl.style.setProperty('--vv-wave-custom', general.waveColor);
+    docEl.style.setProperty('--vv-wave-body', general.waveColor);
+    docEl.style.setProperty('--vv-wave-quote', general.waveColor);
+    docEl.style.setProperty('--vv-wave-em', general.waveColor);
+    docEl.style.setProperty('--vv-wave-under', general.waveColor);
   } else {
     delete docEl.dataset.vvWaveColor;
     docEl.style.removeProperty('--vv-wave-custom');
+    // 跟随酒馆 SmartTheme：从宿主实时读取，读不到再退回 CSS 变量链，避免被浏览器默认按钮蓝覆盖
+    let bodyColor = '';
+    let quoteColor = '';
+    let emColor = '';
+    let underColor = '';
+    try {
+      const cs = hostWindow.getComputedStyle(docEl);
+      bodyColor = cs.getPropertyValue('--SmartThemeBodyColor').trim();
+      quoteColor = cs.getPropertyValue('--SmartThemeQuoteColor').trim();
+      emColor = cs.getPropertyValue('--SmartThemeEmColor').trim();
+      underColor = cs.getPropertyValue('--SmartThemeUnderlineColor').trim();
+    } catch {
+      /* ignore */
+    }
+    docEl.style.setProperty('--vv-wave-body', bodyColor || 'var(--SmartThemeBodyColor, currentColor)');
+    docEl.style.setProperty('--vv-wave-quote', quoteColor || bodyColor || 'var(--SmartThemeQuoteColor, var(--SmartThemeBodyColor, currentColor))');
+    docEl.style.setProperty('--vv-wave-em', emColor || bodyColor || 'var(--SmartThemeEmColor, var(--SmartThemeBodyColor, currentColor))');
+    docEl.style.setProperty('--vv-wave-under', underColor || emColor || bodyColor || 'var(--SmartThemeUnderlineColor, var(--SmartThemeEmColor, currentColor))');
   }
 }
 

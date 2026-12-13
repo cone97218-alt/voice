@@ -1,4 +1,4 @@
-import { currentCardId, getSTContext, hostDocument, hostWindow, notify } from './env';
+import { currentCardId, getSTContext, hostDocument, hostWindow } from './env';
 import { activeDialogueFormat, getSettings, updateSettings, type RoleBinding } from './settings';
 import { escapeHTML, knownFormats, dialogueProblems, parseDialogue, plainDialogue, tagRangeOf, translationShownBefore, type DialogueLine } from './protocol';
 import { ensureBuiltinSounds, findSounds, listSounds, parseSounds, pickSound, resolveSoundBlob, variation, type SoundTag } from './sounds';
@@ -61,13 +61,80 @@ function autoTtsOn(): boolean {
   return getSettings().general.storyAutoTts === true;
 }
 
+const FLOAT_TOAST_ID = 'vv-float-toasts';
+
+function floatToastBox(): HTMLElement {
+  let box = hostDocument.getElementById(FLOAT_TOAST_ID);
+  if (!box) {
+    box = hostDocument.createElement('div');
+    box.id = FLOAT_TOAST_ID;
+    hostDocument.body.appendChild(box);
+  }
+  return box;
+}
+
 /**
- * 提示：面板开着就用自己的轻提示（不弹宿主 toastr），面板关着才退回宿主的。
- * 手动配音是在聊天界面上触发的，用户可能压根没开面板。
+ * 提示：统一用脚本自己的顶层左上角轻提示（绝不走宿主 toastr），面板开着时同步走面板内轻提示。
  */
 function report(kind: 'info' | 'success' | 'warning' | 'error', message: string): void {
-  if (app.open) toast(kind, message, kind === 'error' ? 6000 : 3600);
-  else notify(kind, message);
+  const ms = kind === 'error' ? 5600 : 3400;
+  if (app.open) {
+    toast(kind, message, ms);
+    return;
+  }
+  try {
+    const box = floatToastBox();
+    while (box.children.length >= 4) box.firstElementChild?.remove();
+    const el = hostDocument.createElement('div');
+    el.className = `vv-float-toast is-${kind}`;
+    el.dataset.vvTheme = theme.mode;
+    el.textContent = message;
+    el.addEventListener('click', () => el.remove());
+    box.appendChild(el);
+    setTimeout(() => el.remove(), ms);
+  } catch {
+    console.log(`[voice] ${message}`);
+  }
+}
+
+/** 顶层左上角自绘确认弹框（替代原生 window.confirm，样式与脚本一致） */
+function showFloatConfirm(title: string, message: string, confirmText = '确定重新标注'): Promise<boolean> {
+  return new Promise<boolean>((resolve) => {
+    let settled = false;
+    const backdrop = hostDocument.createElement('div');
+    backdrop.className = 'vv-float-confirm-backdrop';
+    const card = hostDocument.createElement('div');
+    card.className = 'vv-float-confirm';
+    card.dataset.vvTheme = theme.mode;
+    card.innerHTML =
+      `<div class="vv-float-confirm-title">${escapeHtml(title)}</div>` +
+      `<div class="vv-float-confirm-msg">${escapeHtml(message)}</div>` +
+      `<div class="vv-float-confirm-actions">` +
+      `<button type="button" class="vv-float-confirm-btn" data-vv-cf="0">取消</button>` +
+      `<button type="button" class="vv-float-confirm-btn is-primary" data-vv-cf="1">${escapeHtml(confirmText)}</button>` +
+      `</div>`;
+
+    const done = (ok: boolean): void => {
+      if (settled) return;
+      settled = true;
+      hostWindow.removeEventListener('keydown', onKey, true);
+      backdrop.remove();
+      card.remove();
+      resolve(ok);
+    };
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') done(false);
+    };
+    backdrop.addEventListener('click', () => done(false));
+    card.addEventListener('click', (e) => {
+      const btn = (e.target as HTMLElement | null)?.closest<HTMLElement>('[data-vv-cf]');
+      if (!btn) return;
+      done(btn.dataset.vvCf === '1');
+    });
+    hostWindow.addEventListener('keydown', onKey, true);
+    hostDocument.body.appendChild(backdrop);
+    hostDocument.body.appendChild(card);
+  });
 }
 
 function waveMarkup(line: LineRef): string {
@@ -966,6 +1033,7 @@ export function attachStory(): void {
 
 export function detachStory(): void {
   hostDocument.removeEventListener('click', onClick, true);
+  hostDocument.getElementById(FLOAT_TOAST_ID)?.remove();
   observer?.disconnect();
   observer = null;
   if (decorateTimer) {
@@ -1673,38 +1741,62 @@ function openFloorMenu(mesid: number, anchor: HTMLElement): void {
     `<span class="vv-floor-ico">${FLOOR_ICONS[act] || ''}</span>` +
     `<span class="vv-floor-text"><b>${title}</b><small>${hint}</small></span>` +
     `</button>`;
-  box.innerHTML =
-    `<div class="vv-floor-head">第 ${mesid + 1} 楼 · ${headStatus}</div>` +
-    item(
-      'annotate-both',
-      '标注台词和音效',
-      anyTagged ? '本楼已标注，点击会重新标注台词、音效与氛围音' : '同时标注本楼台词、音效与氛围音',
-      isBusy,
-    ) +
-    item(
-      'annotate-voice',
-      '标注台词',
-      voiceTagged ? '本楼已标注台词，点击会重新标注台词' : '只标注台词，不标注音效',
-      isBusy,
-    ) +
-    item(
-      'annotate-sound',
-      '标注音效',
-      soundTagged ? '本楼已标注音效，点击会重新标注音效与氛围音' : '只标注音效与氛围音，不标注台词',
-      isBusy,
-    ) +
-    item(
-      'annotate-play',
-      `标注并生成配音${genSuffix}`,
-      isBusy
-        ? '本楼正在处理中，请稍候'
-        : anyTagged
-          ? '本楼已标注，点击会重新标注并立刻生成配音'
-          : '标注台词与音效，标完立刻生成配音',
-      isBusy,
-    ) +
-    item('play', playTitle, playHint) +
-    (bedAudio ? item('stop-ambience', '暂停氛围音', `正在播放：${bedName || '氛围音'}，点一下停`) : '');
+  const menuCfg = getSettings().general.floorMenuItems;
+  const rows: string[] = [];
+  if (menuCfg.annotateBoth) {
+    rows.push(
+      item(
+        'annotate-both',
+        '标注台词和音效',
+        anyTagged ? '本楼已标注，点击会重新标注台词、音效与氛围音' : '同时标注本楼台词、音效与氛围音',
+        isBusy,
+      ),
+    );
+  }
+  if (menuCfg.annotateVoice) {
+    rows.push(
+      item(
+        'annotate-voice',
+        '标注台词',
+        voiceTagged ? '本楼已标注台词，点击会重新标注台词' : '只标注台词，不标注音效',
+        isBusy,
+      ),
+    );
+  }
+  if (menuCfg.annotateSound) {
+    rows.push(
+      item(
+        'annotate-sound',
+        '标注音效',
+        soundTagged ? '本楼已标注音效，点击会重新标注音效与氛围音' : '只标注音效与氛围音，不标注台词',
+        isBusy,
+      ),
+    );
+  }
+  if (menuCfg.annotatePlay) {
+    rows.push(
+      item(
+        'annotate-play',
+        `标注并生成配音${genSuffix}`,
+        isBusy
+          ? '本楼正在处理中，请稍候'
+          : anyTagged
+            ? '本楼已标注，点击会重新标注并立刻生成配音'
+            : '标注台词与音效，标完立刻生成配音',
+        isBusy,
+      ),
+    );
+  }
+  if (menuCfg.play) {
+    rows.push(item('play', playTitle, playHint));
+  }
+  if (menuCfg.stopAmbience && bedAudio) {
+    rows.push(item('stop-ambience', '暂停氛围音', `正在播放：${bedName || '氛围音'}，点一下停`));
+  }
+  if (!rows.length) {
+    rows.push(`<div class="vv-floor-head" style="opacity:0.7">已在设置里隐藏全部菜单项</div>`);
+  }
+  box.innerHTML = `<div class="vv-floor-head">#${mesid} · ${headStatus}</div>` + rows.join('');
 
   hostDocument.body.appendChild(box);
   const rect = anchor.getBoundingClientRect();
@@ -1756,7 +1848,7 @@ async function runFloorAction(mesid: number, action: string): Promise<void> {
     return;
   }
   if (floorBusy.has(mesid)) {
-    report('info', `第 ${mesid + 1} 楼正在标注中，请稍候…`);
+    report('info', `#${mesid} 正在标注中，请稍候…`);
     return;
   }
 
@@ -1769,8 +1861,9 @@ async function runFloorAction(mesid: number, action: string): Promise<void> {
 
   if (action === 'annotate' || action === 'annotate-both') {
     if (anyTagged) {
-      const ok = hostWindow.confirm(
-        `第 ${mesid + 1} 楼已经标注过（${lines.length} 句台词${soundTagged ? ` · ${sounds.length} 个音效` : ''}），确定要清除旧标记并重新标注吗？`,
+      const ok = await showFloatConfirm(
+        `重新标注 #${mesid}？`,
+        `本楼已有 ${lines.length} 句台词${soundTagged ? ` · ${sounds.length} 个音效` : ''}，确定清除旧标记并重新标注吗？`,
       );
       if (!ok) return;
     }
@@ -1779,7 +1872,10 @@ async function runFloorAction(mesid: number, action: string): Promise<void> {
   }
   if (action === 'annotate-voice') {
     if (voiceTagged) {
-      const ok = hostWindow.confirm(`第 ${mesid + 1} 楼已经标注过 ${lines.length} 句台词，确定要清除旧台词标记并重新标注吗？`);
+      const ok = await showFloatConfirm(
+        `重新标注 #${mesid} 台词？`,
+        `本楼已有 ${lines.length} 句台词标记，确定清除旧台词标记并重新标注吗？`,
+      );
       if (!ok) return;
     }
     await annotateMessage(mesid, { prefetch: false, mode: 'voice', force: voiceTagged });
@@ -1787,7 +1883,10 @@ async function runFloorAction(mesid: number, action: string): Promise<void> {
   }
   if (action === 'annotate-sound') {
     if (soundTagged) {
-      const ok = hostWindow.confirm(`第 ${mesid + 1} 楼已经标注过 ${sounds.length} 个音效/氛围音，确定要清除旧音效标记并重新标注吗？`);
+      const ok = await showFloatConfirm(
+        `重新标注 #${mesid} 音效？`,
+        `本楼已有 ${sounds.length} 个音效/氛围音标记，确定清除旧音效标记并重新标注吗？`,
+      );
       if (!ok) return;
     }
     await annotateMessage(mesid, { prefetch: false, mode: 'sound', force: soundTagged });
@@ -1795,8 +1894,10 @@ async function runFloorAction(mesid: number, action: string): Promise<void> {
   }
   if (action === 'annotate-play') {
     if (anyTagged) {
-      const ok = hostWindow.confirm(
-        `第 ${mesid + 1} 楼已经标注过（${lines.length} 句台词${soundTagged ? ` · ${sounds.length} 个音效` : ''}）。确定要清除旧标记重新标注并生成配音吗？`,
+      const ok = await showFloatConfirm(
+        `重新标注并配音 #${mesid}？`,
+        `本楼已有 ${lines.length} 句台词${soundTagged ? ` · ${sounds.length} 个音效` : ''}，确定清除旧标记重新标注并立刻生成配音吗？`,
+        '重新标注并配音',
       );
       if (!ok) return;
     }
@@ -1867,30 +1968,36 @@ function ensureMessageButtons(): void {
     const raw = String(chat[mesid]?.mes || '');
     const tagged = hasTags(raw);
 
-    // 「更多」里那颗唯一的按钮（点开是这个文件上面的悬浮卡）
+    // 普通楼放进 .extraMesButtons；隐藏楼默认把 CC 按钮挂进外层 .mes_buttons（否则隐藏楼的 .extraMesButtons 默认被酒馆隐藏）
+    const isHiddenFloor =
+      (element as HTMLElement).getAttribute('is_system') === 'true' ||
+      element.classList.contains('is_system') ||
+      chat[mesid]?.is_system === true;
     const extra = element.querySelector('.extraMesButtons');
+    const visibleBar = element.querySelector('.mes_buttons');
+    const desiredHolder = isHiddenFloor ? visibleBar || extra || host.parentElement : extra || visibleBar || host.parentElement;
     let floorBtn = element.querySelector('.vv-floor-btn') as HTMLElement | null;
-    if (!floorBtn) {
-      const holder = extra || host.parentElement;
-      if (holder) {
-        floorBtn = hostDocument.createElement('div');
-        floorBtn.className = 'mes_button vv-floor-btn';
-        floorBtn.dataset.vvFloor = String(mesid);
-        floorBtn.title = FLOOR_TITLE;
-        floorBtn.setAttribute('role', 'button');
-        floorBtn.setAttribute('tabindex', '0');
-        floorBtn.innerHTML = FLOOR_BTN_SVG;
-        floorBtn.addEventListener('click', (event) => {
-          event.preventDefault();
-          event.stopPropagation();
-          if (floorBusy.has(mesid)) {
-            report('info', `第 ${mesid + 1} 楼正在标注中，请稍候…`);
-            return;
-          }
-          openFloorMenu(mesid, floorBtn!);
-        });
-        holder.appendChild(floorBtn);
-      }
+    if (floorBtn && desiredHolder && floorBtn.parentElement !== desiredHolder) {
+      desiredHolder.appendChild(floorBtn);
+    }
+    if (!floorBtn && desiredHolder) {
+      floorBtn = hostDocument.createElement('div');
+      floorBtn.className = 'mes_button vv-floor-btn';
+      floorBtn.dataset.vvFloor = String(mesid);
+      floorBtn.title = FLOOR_TITLE;
+      floorBtn.setAttribute('role', 'button');
+      floorBtn.setAttribute('tabindex', '0');
+      floorBtn.innerHTML = FLOOR_BTN_SVG;
+      floorBtn.addEventListener('click', (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        if (floorBusy.has(mesid)) {
+          report('info', `#${mesid} 正在标注中，请稍候…`);
+          return;
+        }
+        openFloorMenu(mesid, floorBtn!);
+      });
+      desiredHolder.appendChild(floorBtn);
     }
     if (floorBtn) {
       const busy = floorBusy.has(mesid);
@@ -2240,7 +2347,7 @@ async function annotateMessage(
   }
   floorBusy.add(mesid);
   if (!options.auto && !batchQuiet) {
-    report('info', options.prefetch ? `第 ${mesid + 1} 楼：正在标注台词…标完会生成配音` : `第 ${mesid + 1} 楼：正在标注${modeText}…`);
+    report('info', options.prefetch ? `#${mesid}：正在标注台词…标完会生成配音` : `#${mesid}：正在标注${modeText}…`);
   }
   try {
     const { annotateReply } = await import('./model');
@@ -2257,7 +2364,7 @@ async function annotateMessage(
     const sfxCount = host ? host.querySelectorAll('[data-vv-sfx]').length : result.sounds;
 
     if (!batchQuiet) {
-      const bits = [`${mesid + 1} 楼标注好了：${waves} 句台词${sfxCount ? ` · ${sfxCount} 个音效` : ''}`];
+      const bits = [`#${mesid} 标注好了：${waves} 句台词${sfxCount ? ` · ${sfxCount} 个音效` : ''}`];
       if (roles.created) bits.push(`新建 ${roles.created} 个角色（待配音）`);
       if (roles.picked.length) bits.push(`自动挑好了 ${roles.picked.join('、')} 的音色`);
       else if (roles.missing.length && getSettings().general.autoVoice !== true) bits.push(`${roles.missing.join('、')} 还没音色，去配音页配一下`);

@@ -799,20 +799,36 @@ export function applyPlan(
       }
     }
     if (pos < 0) {
-      // 没有锚点的氛围音只能放最前面；没有锚点的 sfx 丢掉（乱放比不放更糟）
-      if (tags.some((tag) => /^<ambience/i.test(tag))) {
+      // 没有锚点的氛围音放最前面（同一氛围音不重复叠插）；没有锚点的 sfx 丢掉（乱放比不放更糟）
+      const headAmb = tags.filter((tag) => /^<ambience/i.test(tag));
+      if (headAmb.length) {
         const head = text.match(/^\s*/)?.[0].length || 0;
-        inserts.push([head, tags.filter((tag) => /^<ambience/i.test(tag)).join('') + '\n']);
+        inserts.push([head, headAmb.join('') + '\n']);
       }
       continue;
     }
     inserts.push([pos, tags.join('')]);
   }
 
-  const sounds = inserts.reduce((sum, [, tag]) => sum + (tag.match(/<(?:sfx|ambience)\b/gi) || []).length, 0);
+  // 按位置排序后过滤连续重复的同名 <ambience>（防止开头或分块标注时连出两条相同氛围音）
+  const sortedInserts = inserts.sort((a, b) => a[0] - b[0]);
+  let lastAmbience = '';
+  const dedupedInserts: Array<[number, string]> = [];
+  for (const [pos, rawTag] of sortedInserts) {
+    const cleaned = rawTag.replace(/<ambience\b[^>]*>([^<>]{0,300}?)<\/ambience\s*>\n?/gi, (full, inner: string) => {
+      const name = String(inner || '').split(/[|｜]/)[0].trim().toLowerCase();
+      if (!name) return '';
+      if (name === lastAmbience) return '';
+      lastAmbience = name;
+      return full;
+    });
+    if (cleaned.trim()) dedupedInserts.push([pos, cleaned]);
+  }
+
+  const sounds = dedupedInserts.reduce((sum, [, tag]) => sum + (tag.match(/<(?:sfx|ambience)\b/gi) || []).length, 0);
   let out = '';
   let from = 0;
-  for (const [pos, tag] of inserts.sort((a, b) => a[0] - b[0])) {
+  for (const [pos, tag] of dedupedInserts) {
     if (pos < from) continue;
     out += text.slice(from, pos) + tag;
     from = pos;

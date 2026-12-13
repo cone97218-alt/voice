@@ -1,4 +1,5 @@
 import { hostWindow } from './env';
+import { maskExtraBlocks, stripExtraText } from './outgoing';
 import { activeDialogueFormat } from './settings';
 import { applyPlan } from './protocol';
 
@@ -187,13 +188,15 @@ export async function annotateReply(
 
   const mode = options.mode || 'both';
   const format = options.format || activeDialogueFormat();
-  const parts = await annotationRules(text, mode);
+  // 按「额外剥离」把思维链/状态栏等标签剥掉再发给标注模型；原文用占位符保护，插回时原样保留
+  const forModel = stripExtraText(text).trim() || text;
+  const parts = await annotationRules(forModel, mode);
   if (!parts.system.trim()) throw new Error('提示词页里一块启用的都没有：先去把「任务」那块打开');
   const system = parts.system;
   const presetId = ensurePreset(PRESET_NAME, LEGACY_PRESET_NAME, annotationEntries(system, parts.afterStory));
   if (!presetId) throw new Error('柏宝绘的文字预设接口不可用（版本太旧？需要 0.6.0+）');
 
-  const chunks = chunkStory(text);
+  const chunks = chunkStory(forModel);
   const replies: string[] = [];
   let channel = options.channel === 'main' ? 'main' : 'sub';
   let model = '';
@@ -214,12 +217,13 @@ export async function annotateReply(
     return { text, channel, model, voices: 0, sounds: 0, speakers: [], unmatched: 0 };
   }
 
-  const applied = applyPlan(text, reply, format, { voices: mode !== 'sound', sounds: mode !== 'voice' });
+  const { masked, restore } = maskExtraBlocks(text);
+  const applied = applyPlan(masked, reply, format, { voices: mode !== 'sound', sounds: mode !== 'voice' });
   if (applied.voices === 0 && applied.sounds === 0) {
     throw new Error('AI 没按「原句 ⇒ 标签」的格式返回，或者一句都对不上正文；这次不要用，可以重试一次');
   }
   return {
-    text: applied.text,
+    text: restore(applied.text),
     channel,
     model,
     voices: applied.voices,

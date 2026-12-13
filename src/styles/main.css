@@ -2362,10 +2362,6 @@
 [data-vv-play='1'],
 .mes_text [data-vv-play='1'],
 #chat .mes_text [data-vv-play='1'] {
-  --vv-wave-body: var(--SmartThemeBodyColor, currentColor);
-  --vv-wave-quote: var(--SmartThemeQuoteColor, var(--vv-wave-body));
-  --vv-wave-em: var(--SmartThemeEmColor, var(--vv-wave-body));
-  --vv-wave-under: var(--SmartThemeUnderlineColor, var(--vv-wave-em));
   --vv-ws: var(--vv-wave-scale, 0.65);
   display: inline-flex !important;
   align-items: center !important;
@@ -2383,18 +2379,15 @@
   background: transparent !important;
   cursor: pointer;
   touch-action: manipulation;
-  color: var(--vv-wave-body) !important;
-  color: color-mix(in srgb, var(--vv-wave-body) 50%, transparent) !important;
+  color: var(--vv-wave-body, var(--SmartThemeBodyColor, currentColor)) !important;
   transition: color 160ms, background 160ms;
 }
 
-:root[data-vv-wave-color='custom'] [data-vv-play='1'],
-:root[data-vv-wave-color='custom'] .mes_text [data-vv-play='1'],
-:root[data-vv-wave-color='custom'] #chat .mes_text [data-vv-play='1'] {
-  --vv-wave-body: var(--vv-wave-custom, #ff9d7a);
-  --vv-wave-quote: var(--vv-wave-custom, #ff9d7a);
-  --vv-wave-em: var(--vv-wave-custom, #ff9d7a);
-  --vv-wave-under: var(--vv-wave-custom, #ff9d7a);
+html[data-vv-wave-color='custom'] [data-vv-play='1'],
+html[data-vv-wave-color='custom'] .mes_text [data-vv-play='1'],
+html[data-vv-wave-color='custom'] #chat .mes_text [data-vv-play='1'],
+html[data-vv-wave-color='custom'] #chat .mes_text [data-vv-play='1'][data-vv-state] {
+  color: var(--vv-wave-custom, #ff9d7a) !important;
 }
 
 @media (hover: hover) {
@@ -2463,8 +2456,10 @@
 }
 
 [data-vv-play='1'][data-vv-state='unbound'],
-.mes_text [data-vv-play='1'][data-vv-state='unbound'] {
-  color: color-mix(in srgb, var(--vv-wave-em) 60%, transparent) !important;
+.mes_text [data-vv-play='1'][data-vv-state='unbound'],
+#chat .mes_text [data-vv-play='1'][data-vv-state='unbound'] {
+  color: var(--vv-wave-em, var(--SmartThemeEmColor, currentColor)) !important;
+  opacity: 0.6;
 }
 
 [data-vv-play='1'][data-vv-state='unbound'] [data-vv-bar],
@@ -2481,8 +2476,9 @@
 }
 
 [data-vv-play='1'][data-vv-state='ready'],
-.mes_text [data-vv-play='1'][data-vv-state='ready'] {
-  color: var(--vv-wave-quote) !important;
+.mes_text [data-vv-play='1'][data-vv-state='ready'],
+#chat .mes_text [data-vv-play='1'][data-vv-state='ready'] {
+  color: var(--vv-wave-quote, var(--SmartThemeQuoteColor, currentColor)) !important;
   background: radial-gradient(circle, currentColor 0 calc(1.6px * var(--vv-ws)), transparent calc(2px * var(--vv-ws))) center bottom 1px / calc(4px * var(--vv-ws)) calc(4px * var(--vv-ws)) no-repeat !important;
 }
 
@@ -2491,8 +2487,11 @@
 [data-vv-play='1'][data-vv-state='paused'],
 .mes_text [data-vv-play='1'][data-vv-state='playing'],
 .mes_text [data-vv-play='1'][data-vv-state='generating'],
-.mes_text [data-vv-play='1'][data-vv-state='paused'] {
-  color: var(--vv-wave-quote) !important;
+.mes_text [data-vv-play='1'][data-vv-state='paused'],
+#chat .mes_text [data-vv-play='1'][data-vv-state='playing'],
+#chat .mes_text [data-vv-play='1'][data-vv-state='generating'],
+#chat .mes_text [data-vv-play='1'][data-vv-state='paused'] {
+  color: var(--vv-wave-quote, var(--SmartThemeQuoteColor, currentColor)) !important;
 }
 
 [data-vv-play='1'][data-vv-state='generating'] [data-vv-bar],
@@ -2531,9 +2530,165 @@
 }
 
 [data-vv-play='1'][data-vv-state='played'],
-.mes_text [data-vv-play='1'][data-vv-state='played'] {
-  color: var(--vv-wave-under) !important;
+.mes_text [data-vv-play='1'][data-vv-state='played'],
+#chat .mes_text [data-vv-play='1'][data-vv-state='played'] {
+  color: var(--vv-wave-under, var(--SmartThemeUnderlineColor, currentColor)) !important;
   background: linear-gradient(currentColor, currentColor) center bottom 2px / calc(16px * var(--vv-ws)) max(1px, calc(2px * var(--vv-ws))) no-repeat !important;
+}
+
+/* 隐藏楼层默认显示 CC 按钮 */
+.mes[is_system='true'] .vv-floor-btn,
+.mes.is_system .vv-floor-btn {
+  display: inline-flex !important;
+  visibility: visible !important;
+  opacity: 0.88;
+}
+
+/* 脚本自带顶层左上角轻提示与确认弹框（不走宿主 toastr / 原生 confirm） */
+#vv-float-toasts {
+  position: fixed;
+  top: max(12px, env(safe-area-inset-top));
+  left: max(12px, env(safe-area-inset-left));
+  z-index: 2147483647;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  max-width: min(340px, calc(100vw - 24px));
+  pointer-events: none;
+}
+
+.vv-float-toast {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 13px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(24, 24, 28, 0.92);
+  color: #f4f4f6;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', sans-serif;
+  font-size: 12.5px;
+  line-height: 1.45;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.38);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  pointer-events: auto;
+  animation: vv-float-in 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.vv-float-toast[data-vv-theme='light'] {
+  background: rgba(255, 255, 255, 0.95);
+  color: #1c1d22;
+  border-color: rgba(15, 23, 42, 0.12);
+  box-shadow: 0 10px 26px rgba(15, 23, 42, 0.16);
+}
+
+.vv-float-toast::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  margin-top: 5px;
+  flex: none;
+  background: #ff9d7a;
+}
+
+.vv-float-toast.is-success::before {
+  background: #52c48c;
+}
+
+.vv-float-toast.is-warning::before {
+  background: #f0b44c;
+}
+
+.vv-float-toast.is-error::before {
+  background: #f26d6d;
+}
+
+.vv-float-confirm-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483647;
+  background: rgba(0, 0, 0, 0.28);
+  backdrop-filter: blur(2px);
+}
+
+.vv-float-confirm {
+  position: fixed;
+  top: max(14px, env(safe-area-inset-top));
+  left: max(14px, env(safe-area-inset-left));
+  z-index: 2147483647;
+  width: min(340px, calc(100vw - 28px));
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  background: rgba(24, 24, 28, 0.96);
+  color: #f4f4f6;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', sans-serif;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  animation: vv-float-in 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.vv-float-confirm[data-vv-theme='light'] {
+  background: rgba(255, 255, 255, 0.97);
+  color: #1c1d22;
+  border-color: rgba(15, 23, 42, 0.12);
+  box-shadow: 0 14px 34px rgba(15, 23, 42, 0.18);
+}
+
+.vv-float-confirm-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+
+.vv-float-confirm-msg {
+  font-size: 12.5px;
+  line-height: 1.5;
+  opacity: 0.86;
+  margin-bottom: 12px;
+}
+
+.vv-float-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.vv-float-confirm-btn {
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.08);
+  color: inherit;
+  border-radius: 9px;
+  padding: 6px 12px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.vv-float-confirm[data-vv-theme='light'] .vv-float-confirm-btn {
+  border-color: rgba(15, 23, 42, 0.12);
+  background: rgba(15, 23, 42, 0.06);
+}
+
+.vv-float-confirm-btn.is-primary {
+  border-color: transparent;
+  background: #ff9d7a;
+  color: #1a120f;
+  font-weight: 600;
+}
+
+@keyframes vv-float-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
 }
 
 @keyframes vv-wave-think {
