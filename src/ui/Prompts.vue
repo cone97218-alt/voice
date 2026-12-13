@@ -33,6 +33,10 @@ import SheetSelect from './SheetSelect.vue';
 const settings = useSettings();
 const activeTab = ref<'annotate' | 'pick'>('annotate');
 const pickPrompt = ref(loadPickPrompt());
+const pickPreview = ref(false);
+const pickPreviewUser = ref('');
+const pickFavCount = ref(0);
+const loadingPickPreview = ref(false);
 const blocks = reactive<PromptBlock[]>(loadBlocks());
 const openId = ref('');
 
@@ -45,6 +49,46 @@ function resetPick(): void {
   pickPrompt.value = DEFAULT_PICK_PROMPT;
   savePickPrompt(DEFAULT_PICK_PROMPT);
   toast('info', '已恢复出厂挑音色提示词');
+}
+
+async function refreshPickPreview(): Promise<void> {
+  loadingPickPreview.value = true;
+  try {
+    const [{ formatPickBrief }, { listFavorites, genderLabel, ageLabel }] = await Promise.all([
+      import('@/core/model'),
+      import('@/core/voices'),
+    ]);
+    const favs = await listFavorites();
+    pickFavCount.value = favs.length;
+    const pool = favs.slice(0, 60);
+    const candidates = pool.length
+      ? pool.map((v) => ({
+          label: [`[${v.engine}]`, v.name || v.voice, v.lang, genderLabel(v.gender), ageLabel(v.age), v.tags.join('、'), v.note]
+            .filter(Boolean)
+            .join(' · '),
+        }))
+      : [{ label: '（你的收藏音色库目前是空的，先去「音色」页收藏几个音色，自动挑才会把它们列在这里）' }];
+    const sampleRoles = [
+      {
+        name: '郁森',
+        profile: '说话人：郁森\n说过的话：「雨还没停。」\n正文里提到过他：夜色很深。“雨还没停。”郁森轻声说。\n台词语言：zh',
+      },
+      {
+        name: '林晚',
+        profile: '说话人：林晚\n说过的话：「我马上到。」\n正文里提到过他：电话那头传来林晚的声音：“我马上到。”\n台词语言：zh',
+      },
+    ];
+    pickPreviewUser.value = formatPickBrief(sampleRoles, candidates);
+  } catch (error) {
+    pickPreviewUser.value = error instanceof Error ? error.message : String(error);
+  } finally {
+    loadingPickPreview.value = false;
+  }
+}
+
+function togglePickPreview(): void {
+  pickPreview.value = !pickPreview.value;
+  if (pickPreview.value) void refreshPickPreview();
 }
 const preview = ref(false);
 const previewSystem = ref('');
@@ -61,7 +105,6 @@ const PREVIEW_STORY = '夜色很深。\n“雨还没停。”郁森轻声说。\
 const VARIABLES: Array<[string, string]> = [
   ['台词格式', '当前设置里的台词格式（<tts> 或 <i-tts> 那套）'],
   ['朗读规则', '按在场角色的引擎自动拼好的情绪 / 声音标签写法'],
-  ['朗读风格', '提示词里「朗读风格」那一段（ASMR 等），可以清空'],
   ['音效清单', '音效库里已有的名字（带备注和分组），模型只能从这里挑'],
   ['角色表', '在场角色 → 引擎 / 模型 / 台词语言'],
 ];
@@ -187,6 +230,10 @@ async function copyPreview(): Promise<void> {
         </button>
       </template>
       <template v-else>
+        <button class="vv-btn is-tiny is-ghost" title="看一眼发给文字模型的真实内容（含角色简介和你的收藏音色列表）" @click="togglePickPreview">
+          <Icon name="info" :size="12" />
+          预览
+        </button>
         <button class="vv-btn is-tiny is-primary" title="保存到本机" @click="commitPick">
           <Icon name="check" :size="12" />
           保存
@@ -210,15 +257,34 @@ async function copyPreview(): Promise<void> {
       </p>
     </template>
     <p v-else class="vv-hint">
-      开启「设置 → 正文配音 → 自动挑音色」时，标注完有缺音色的新角色，会用这段提示词从音色库里挑。
+      开启「设置 → 正文配音 → 自动挑音色」时，标注完同一楼里所有缺音色的新角色，会合并成<strong>一次请求</strong>发给文字模型，从你的收藏音色库里一起挑好。
     </p>
+  </div>
+
+  <div v-if="activeTab === 'pick' && pickPreview" class="vv-card">
+    <div class="vv-card-head">
+      <span class="vv-card-title">自动挑音色发出去的样子</span>
+      <span v-if="loadingPickPreview" class="vv-badge">读取收藏音色…</span>
+      <span v-else class="vv-badge">收藏 {{ pickFavCount }} 个</span>
+      <span class="vv-spacer" />
+      <button class="vv-btn is-tiny is-icon is-ghost" title="收起" @click="pickPreview = false">
+        <Icon name="close" :size="12" />
+      </button>
+    </div>
+    <p class="vv-hint">
+      实际触发时，会把本楼所有缺音色角色的简介（台词 + 正文线索 + 语言）和你「音色」页的收藏音色（最多 60 个）拼成一次 user 消息发出去。
+    </p>
+    <p class="vv-hint vv-mono" style="padding-top: 6px">── system（挑音色规则） ──</p>
+    <pre class="vv-json" style="max-height: 140px">{{ pickPrompt }}</pre>
+    <p class="vv-hint vv-mono" style="padding-top: 6px">── user（示例角色简介 + 你的收藏音色候选列表） ──</p>
+    <pre class="vv-json" style="max-height: 220px">{{ pickPreviewUser }}</pre>
   </div>
 
   <div v-if="activeTab === 'pick'" class="vv-card">
     <div class="vv-set-row is-column">
       <div class="vv-set-text">
         <span>挑音色规则（system）</span>
-        <small>模型收到角色简介 + 收藏音色候选列表后，按这里的要求输出「编号｜理由」或「无」</small>
+        <small>模型收到「角色简介 + 收藏音色候选列表」后，按这里的要求逐行输出「角色名｜编号｜一句话理由」（或「角色名｜无」）。点右上角「预览」可看真实发送的完整内容。</small>
       </div>
       <textarea v-model="pickPrompt" class="vv-textarea" rows="8" spellcheck="false" />
     </div>

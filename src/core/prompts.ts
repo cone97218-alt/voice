@@ -1,6 +1,6 @@
 import { currentCardId, currentChatId, hostWindow } from './env';
 import { activeDialogueFormat, getSettings, parseAliases, visibleRoles, type RoleBinding } from './settings';
-import { fillPrompt, loadRules, rulesFor } from './promptRules';
+import { DEFAULT_RULES, fillPrompt, loadRules, rulesFor } from './promptRules';
 import { formatExample } from './protocol';
 import { listSounds } from './sounds';
 
@@ -105,7 +105,7 @@ export const DEFAULT_BLOCKS: PromptBlock[] = [
     id: 'style',
     title: '朗读风格',
     enabled: true,
-    text: '{{朗读风格}}',
+    text: DEFAULT_RULES.style,
   },
   {
     id: 'slot',
@@ -126,9 +126,9 @@ export const DEFAULT_BLOCKS: PromptBlock[] = [
 
 export const DEFAULT_PICK_PROMPT = [
   '你在给故事里的角色挑配音音色。',
-  '按角色的性别、年龄、身份、性格和说话方式挑。性别和大致年龄必须对得上（小孩不用成年人的声音，男性不用女声）；其次看气质和语气。',
-  '只能从候选里选，选最接近的一个；都对不上就只输出「无」，不要硬选。',
-  '只输出一行：编号｜一句话理由（例如「3｜少女音，清亮活泼，和她的性格对得上」）。不要输出别的。',
+  '按每个角色的性别、年龄、身份、性格和说话方式挑。性别和大致年龄必须对得上（小孩不用成年人的声音，男性不用女声）；其次看气质和语气；不同角色尽量挑不同音色。',
+  '只能从候选列表里选，选最接近的一个；都对不上就写「无」，不要硬选。',
+  '每个角色输出一行：角色名｜编号｜一句话理由（例如「林晚｜3｜少女音，清亮活泼，和她的性格对得上」；都不合适写「林晚｜无」）。不要输出别的。',
 ].join('\n');
 
 export function loadPickPrompt(): string {
@@ -178,6 +178,10 @@ const LEGACY_MARKERS: Record<string, string[]> = {
 };
 
 function migrateFactoryBlock(block: PromptBlock): PromptBlock {
+  // v0.4.4：朗读风格不再用 {{朗读风格}} 宏，直接把文本展开进普通提示词块里供用户开关和改写
+  if (block.id === 'style' && block.text.trim() === '{{朗读风格}}') {
+    return { ...block, text: loadRules().style || DEFAULT_RULES.style };
+  }
   const def = DEFAULT_BLOCKS.find((item) => item.id === block.id);
   const markers = LEGACY_MARKERS[block.id];
   if (!def || !markers) return block;

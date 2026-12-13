@@ -246,20 +246,31 @@ export interface VoicePickCandidate {
   label: string;
 }
 
+export interface VoicePickRole {
+  name: string;
+  profile: string;
+}
+
+/** 构造自动挑音色的 user 消息（供实际调用和提示词页预览共用） */
+export function formatPickBrief(roles: VoicePickRole[], candidates: VoicePickCandidate[]): string {
+  const roleBlock = roles.map((r, i) => `【角色 ${i + 1}：${r.name}】\n${r.profile}`).join('\n\n');
+  const list = candidates.map((candidate, index) => `${index + 1}. ${candidate.label}`).join('\n');
+  return `${roleBlock}\n\n【收藏音色候选列表】\n${list}\n\n请按「角色名｜编号｜一句话理由」（不合适写「角色名｜无」）逐行输出：`;
+}
+
 /**
- * 让 AI 从候选音色里挑一个，返回 0 起的编号；「无」或解析失败返回 null。
- * 用的是另一份文字预设，不动标注预设。
+ * 批量让 AI 一次请求为多个缺音色角色挑音色（不再每个角色单独发一次请求）。
+ * 返回 `角色名 → { index, reason }`；兼容单角色只回「编号｜理由」的写法。
  */
-export async function pickVoiceWithAI(
-  name: string,
-  profile: string,
+export async function pickVoicesBatchWithAI(
+  roles: VoicePickRole[],
   candidates: VoicePickCandidate[],
   options: { channel?: 'sub' | 'main' } = {},
-): Promise<{ index: number; reason: string } | null> {
+): Promise<Map<string, { index: number; reason: string }>> {
+  const out = new Map<string, { index: number; reason: string }>();
   const bridge = api();
   if (!bridge?.generateText) throw new Error('没找到柏宝绘的接口：请先启用柏宝绘扩展');
-  if (!candidates.length) return null;
-  const list = candidates.map((candidate, index) => `${index + 1}. ${candidate.label}`).join('\n');
+  if (!roles.length || !candidates.length) return out;
   const { loadPickPrompt } = await import('./prompts');
   const entries: PresetEntry[] = [
     { id: 'voice_pick_rule', name: '挑音色规则', enabled: true, role: 'system', kind: 'text', content: loadPickPrompt(), builtin: false },
@@ -267,13 +278,46 @@ export async function pickVoiceWithAI(
   ];
   const presetId = ensurePreset(PICK_PRESET_NAME, PICK_PRESET_NAME, entries);
   if (!presetId) throw new Error('柏宝绘的文字预设接口不可用（版本太旧？需要 0.6.0+）');
-  const brief = `【角色】${name}\n${profile}\n\n【候选音色】\n${list}\n\n挑一个：`;
+  const brief = formatPickBrief(roles, candidates);
   const result = await bridge.generateText({ presetId, brief, channel: options.channel === 'main' ? 'main' : 'sub' });
   const body = clean(result?.text || '').replace(/<think(?:ing)?>[\s\S]*?<\/think(?:ing)?>/gi, '').trim();
-  const line = body.split('\n').map((row) => row.trim()).filter(Boolean).find((row) => /^(?:\d+|无)/.test(row.replace(/^[^\d无]*/, ''))) || '';
-  const cleanLine = line.replace(/^[^\d无]*/, '');
-  if (!cleanLine || /^无/.test(cleanLine)) return null;
-  const index = Number(cleanLine.match(/^\d+/)?.[0]) - 1;
-  if (!(index >= 0 && index < candidates.length)) return null;
-  return { index, reason: cleanLine.replace(/^\d+\s*[|｜:：.、]?\s*/, '').slice(0, 80) };
+  const roleNames = roles.map((r) => r.name);
+
+  for (const raw of body.split(/\r?\n/)) {
+    const line = raw.trim().replace(/^[-*•·\d.、)）\s]+/, '');
+    if (!line) continue;
+    const parts = line.split(/[|｜]/).map((p) => p.trim());
+    if (parts.length >= 2) {
+      const matchedName = roleNames.find((n) => n === parts[0] || parts[0].includes(n) || n.includes(parts[0]));
+      if (matchedName) {
+        if (/^无/.test(parts[1])) continue;
+        const idx = Number(parts[1].match(/\d+/)?.[0]) - 1;
+        if (idx >= 0 && idx < candidates.length) {
+          out.set(matchedName, { index: idx, reason: parts.slice(2).join('｜').slice(0, 80) });
+        }
+        continue;
+      }
+    }
+    // 只有 1 个角色时兼容旧格式「编号｜理由」
+    if (roles.length === 1 && !out.size) {
+      const cleanLine = line.replace(/^[^\d无]*/, '');
+      if (!cleanLine || /^无/.test(cleanLine)) continue;
+      const idx = Number(cleanLine.match(/^\d+/)?.[0]) - 1;
+      if (idx >= 0 && idx < candidates.length) {
+        out.set(roles[0].name, { index: idx, reason: cleanLine.replace(/^\d+\s*[|｜:：.、]?\s*/, '').slice(0, 80) });
+      }
+    }
+  }
+  return out;
+}
+
+/** 单角色兼容包装 */
+export async function pickVoiceWithAI(
+  name: string,
+  profile: string,
+  candidates: VoicePickCandidate[],
+  options: { channel?: 'sub' | 'main' } = {},
+): Promise<{ index: number; reason: string } | null> {
+  const map = await pickVoicesBatchWithAI([{ name, profile }], candidates, options);
+  return map.get(name) || null;
 }

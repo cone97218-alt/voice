@@ -2357,43 +2357,37 @@
 }
 
 /* ── 正文声波按钮（完全照小手机 ST-iPhonie/style.css 复刻） ────────────────
-   只画 5 根声波，无外框无胶囊、不显示说话人名字；颜色全部跟随酒馆 SmartTheme：
-   - unbound     未绑音色：斜体色 60%，5 根柱子缩成 5 个小圆点
-   - ungenerated 未生成：  正文色半透明（柱子 opacity 0.55）
-   - ready       已生成未听：引号色 + 底部一个小圆点
-   - generating  生成中：  引号色 + 柱子呼吸起伏
-   - playing     正在播：  引号色 + 柱子律动跳动
-   - paused      已暂停：  引号色静止
-   - played      听过的：  下划线色 + 底部一条短横线 */
-.vv-wave,
-.mes_text .vv-wave {
+   酒馆渲染消息时会把 class 改名成 custom-xxx，所以正文声波必须全部用属性选择器
+   [data-vv-play="1"] / [data-vv-bars] / [data-vv-bar]，绝不依赖 .vv-wave 类名！ */
+[data-vv-play='1'],
+.mes_text [data-vv-play='1'] {
   --vv-wave-body: var(--SmartThemeBodyColor, var(--vv-text, currentColor));
   --vv-wave-quote: var(--SmartThemeQuoteColor, var(--vv-accent, var(--vv-wave-body)));
   --vv-wave-em: var(--SmartThemeEmColor, var(--vv-wave-body));
   --vv-wave-under: var(--SmartThemeUnderlineColor, var(--vv-wave-em));
   --vv-ws: var(--vv-wave-scale, 0.65);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  vertical-align: middle;
-  width: calc(34px * var(--vv-ws));
-  height: calc(28px * var(--vv-ws));
-  min-height: calc(24px * var(--vv-ws));
-  margin: 0 2px;
-  padding: calc(3px * var(--vv-ws)) calc(4px * var(--vv-ws));
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  vertical-align: middle !important;
+  width: calc(34px * var(--vv-ws)) !important;
+  height: calc(28px * var(--vv-ws)) !important;
+  min-height: calc(24px * var(--vv-ws)) !important;
+  margin: 0 2px !important;
+  padding: calc(3px * var(--vv-ws)) calc(4px * var(--vv-ws)) !important;
   font: inherit;
-  border: 0;
-  border-radius: 999px;
-  box-shadow: none;
-  background: transparent;
+  border: 0 !important;
+  border-radius: 999px !important;
+  box-shadow: none !important;
+  background: transparent !important;
   cursor: pointer;
   touch-action: manipulation;
-  color: color-mix(in srgb, var(--vv-wave-body) 50%, transparent);
+  color: color-mix(in srgb, var(--vv-wave-body) 50%, transparent) !important;
   transition: color 160ms, background 160ms;
 }
 
-:root[data-vv-wave-color='custom'] .vv-wave,
-:root[data-vv-wave-color='custom'] .mes_text .vv-wave {
+:root[data-vv-wave-color='custom'] [data-vv-play='1'],
+:root[data-vv-wave-color='custom'] .mes_text [data-vv-play='1'] {
   --vv-wave-body: var(--vv-wave-custom, #ff9d7a);
   --vv-wave-quote: var(--vv-wave-custom, #ff9d7a);
   --vv-wave-em: var(--vv-wave-custom, #ff9d7a);
@@ -2401,136 +2395,142 @@
 }
 
 @media (hover: hover) {
-  .vv-wave:hover .vv-wave-bars,
-  .mes_text .vv-wave:hover .vv-wave-bars {
+  [data-vv-play='1']:hover [data-vv-bars],
+  .mes_text [data-vv-play='1']:hover [data-vv-bars] {
     transform: scale(1.12);
   }
 }
 
-.vv-wave:focus-visible,
-.mes_text .vv-wave:focus-visible {
+[data-vv-play='1']:focus-visible,
+.mes_text [data-vv-play='1']:focus-visible {
   outline: 2px solid var(--vv-wave-quote);
   outline-offset: 2px;
 }
 
-.vv-wave-bars {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: calc(3px * var(--vv-ws));
-  width: calc(22px * var(--vv-ws));
-  height: calc(20px * var(--vv-ws));
-  flex: none;
-  background: none;
-  box-shadow: none;
-  border: 0;
-  padding: 0;
-  margin: 0;
+[data-vv-bars],
+.mes_text [data-vv-bars] {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: calc(3px * var(--vv-ws)) !important;
+  width: calc(22px * var(--vv-ws)) !important;
+  height: calc(20px * var(--vv-ws)) !important;
+  flex: none !important;
+  background: none !important;
+  box-shadow: none !important;
+  border: 0 !important;
+  padding: 0 !important;
+  margin: 0 !important;
   transition: transform 0.22s cubic-bezier(0.3, 1.6, 0.5, 1);
 }
 
-.vv-wave-bars i {
-  display: block;
-  flex: 0 0 calc(2.5px * var(--vv-ws));
-  width: calc(2.5px * var(--vv-ws));
-  height: calc(9px * var(--vv-ws));
-  border-radius: 99px;
-  background: currentColor;
-  box-shadow: none;
-  border: 0;
-  margin: 0;
-  padding: 0;
+[data-vv-bar],
+.mes_text [data-vv-bar] {
+  display: block !important;
+  flex: 0 0 calc(2.5px * var(--vv-ws)) !important;
+  width: calc(2.5px * var(--vv-ws)) !important;
+  height: calc(9px * var(--vv-ws)) !important;
+  border-radius: 99px !important;
+  background: currentColor !important;
+  box-shadow: none !important;
+  border: 0 !important;
+  margin: 0 !important;
+  padding: 0 !important;
   transform-origin: center;
 }
 
-.vv-wave-bars i:nth-child(2) {
-  height: calc(15px * var(--vv-ws));
+[data-vv-bar]:nth-child(2),
+.mes_text [data-vv-bar]:nth-child(2) {
+  height: calc(15px * var(--vv-ws)) !important;
 }
 
-.vv-wave-bars i:nth-child(3) {
-  height: calc(20px * var(--vv-ws));
+[data-vv-bar]:nth-child(3),
+.mes_text [data-vv-bar]:nth-child(3) {
+  height: calc(20px * var(--vv-ws)) !important;
 }
 
-.vv-wave-bars i:nth-child(4) {
-  height: calc(13px * var(--vv-ws));
+[data-vv-bar]:nth-child(4),
+.mes_text [data-vv-bar]:nth-child(4) {
+  height: calc(13px * var(--vv-ws)) !important;
 }
 
-.vv-wave-bars i:nth-child(5) {
-  height: calc(7px * var(--vv-ws));
+[data-vv-bar]:nth-child(5),
+.mes_text [data-vv-bar]:nth-child(5) {
+  height: calc(7px * var(--vv-ws)) !important;
 }
 
-.vv-wave[data-vv-state='unbound'],
-.mes_text .vv-wave[data-vv-state='unbound'] {
-  color: color-mix(in srgb, var(--vv-wave-em) 60%, transparent);
+[data-vv-play='1'][data-vv-state='unbound'],
+.mes_text [data-vv-play='1'][data-vv-state='unbound'] {
+  color: color-mix(in srgb, var(--vv-wave-em) 60%, transparent) !important;
 }
 
-.vv-wave[data-vv-state='unbound'] .vv-wave-bars i,
-.mes_text .vv-wave[data-vv-state='unbound'] .vv-wave-bars i {
+[data-vv-play='1'][data-vv-state='unbound'] [data-vv-bar],
+.mes_text [data-vv-play='1'][data-vv-state='unbound'] [data-vv-bar] {
   height: calc(3px * var(--vv-ws)) !important;
-  flex-basis: calc(3px * var(--vv-ws));
-  width: calc(3px * var(--vv-ws));
-  border-radius: 50%;
+  flex-basis: calc(3px * var(--vv-ws)) !important;
+  width: calc(3px * var(--vv-ws)) !important;
+  border-radius: 50% !important;
 }
 
-.vv-wave[data-vv-state='ungenerated'] .vv-wave-bars i,
-.mes_text .vv-wave[data-vv-state='ungenerated'] .vv-wave-bars i {
+[data-vv-play='1'][data-vv-state='ungenerated'] [data-vv-bar],
+.mes_text [data-vv-play='1'][data-vv-state='ungenerated'] [data-vv-bar] {
   opacity: 0.55;
 }
 
-.vv-wave[data-vv-state='ready'],
-.mes_text .vv-wave[data-vv-state='ready'] {
-  color: var(--vv-wave-quote);
-  background: radial-gradient(circle, currentColor 0 calc(1.6px * var(--vv-ws)), transparent calc(2px * var(--vv-ws))) center bottom 1px / calc(4px * var(--vv-ws)) calc(4px * var(--vv-ws)) no-repeat;
+[data-vv-play='1'][data-vv-state='ready'],
+.mes_text [data-vv-play='1'][data-vv-state='ready'] {
+  color: var(--vv-wave-quote) !important;
+  background: radial-gradient(circle, currentColor 0 calc(1.6px * var(--vv-ws)), transparent calc(2px * var(--vv-ws))) center bottom 1px / calc(4px * var(--vv-ws)) calc(4px * var(--vv-ws)) no-repeat !important;
 }
 
-.vv-wave[data-vv-state='playing'],
-.vv-wave[data-vv-state='generating'],
-.vv-wave[data-vv-state='paused'],
-.mes_text .vv-wave[data-vv-state='playing'],
-.mes_text .vv-wave[data-vv-state='generating'],
-.mes_text .vv-wave[data-vv-state='paused'] {
-  color: var(--vv-wave-quote);
+[data-vv-play='1'][data-vv-state='playing'],
+[data-vv-play='1'][data-vv-state='generating'],
+[data-vv-play='1'][data-vv-state='paused'],
+.mes_text [data-vv-play='1'][data-vv-state='playing'],
+.mes_text [data-vv-play='1'][data-vv-state='generating'],
+.mes_text [data-vv-play='1'][data-vv-state='paused'] {
+  color: var(--vv-wave-quote) !important;
 }
 
-.vv-wave[data-vv-state='generating'] .vv-wave-bars i,
-.mes_text .vv-wave[data-vv-state='generating'] .vv-wave-bars i {
+[data-vv-play='1'][data-vv-state='generating'] [data-vv-bar],
+.mes_text [data-vv-play='1'][data-vv-state='generating'] [data-vv-bar] {
   animation: vv-wave-think 1s ease-in-out infinite;
 }
 
-.vv-wave[data-vv-state='generating'] .vv-wave-bars i:nth-child(2n),
-.mes_text .vv-wave[data-vv-state='generating'] .vv-wave-bars i:nth-child(2n) {
+[data-vv-play='1'][data-vv-state='generating'] [data-vv-bar]:nth-child(2n),
+.mes_text [data-vv-play='1'][data-vv-state='generating'] [data-vv-bar]:nth-child(2n) {
   animation-delay: -0.5s;
 }
 
-.vv-wave[data-vv-state='playing'] .vv-wave-bars i,
-.mes_text .vv-wave[data-vv-state='playing'] .vv-wave-bars i {
+[data-vv-play='1'][data-vv-state='playing'] [data-vv-bar],
+.mes_text [data-vv-play='1'][data-vv-state='playing'] [data-vv-bar] {
   animation: vv-wave-play 0.72s ease-in-out infinite;
 }
 
-.vv-wave[data-vv-state='playing'] .vv-wave-bars i:nth-child(2),
-.mes_text .vv-wave[data-vv-state='playing'] .vv-wave-bars i:nth-child(2) {
+[data-vv-play='1'][data-vv-state='playing'] [data-vv-bar]:nth-child(2),
+.mes_text [data-vv-play='1'][data-vv-state='playing'] [data-vv-bar]:nth-child(2) {
   animation-delay: -0.18s;
 }
 
-.vv-wave[data-vv-state='playing'] .vv-wave-bars i:nth-child(3),
-.mes_text .vv-wave[data-vv-state='playing'] .vv-wave-bars i:nth-child(3) {
+[data-vv-play='1'][data-vv-state='playing'] [data-vv-bar]:nth-child(3),
+.mes_text [data-vv-play='1'][data-vv-state='playing'] [data-vv-bar]:nth-child(3) {
   animation-delay: -0.36s;
 }
 
-.vv-wave[data-vv-state='playing'] .vv-wave-bars i:nth-child(4),
-.mes_text .vv-wave[data-vv-state='playing'] .vv-wave-bars i:nth-child(4) {
+[data-vv-play='1'][data-vv-state='playing'] [data-vv-bar]:nth-child(4),
+.mes_text [data-vv-play='1'][data-vv-state='playing'] [data-vv-bar]:nth-child(4) {
   animation-delay: -0.12s;
 }
 
-.vv-wave[data-vv-state='playing'] .vv-wave-bars i:nth-child(5),
-.mes_text .vv-wave[data-vv-state='playing'] .vv-wave-bars i:nth-child(5) {
+[data-vv-play='1'][data-vv-state='playing'] [data-vv-bar]:nth-child(5),
+.mes_text [data-vv-play='1'][data-vv-state='playing'] [data-vv-bar]:nth-child(5) {
   animation-delay: -0.44s;
 }
 
-.vv-wave[data-vv-state='played'],
-.mes_text .vv-wave[data-vv-state='played'] {
-  color: var(--vv-wave-under);
-  background: linear-gradient(currentColor, currentColor) center bottom 2px / calc(16px * var(--vv-ws)) max(1px, calc(2px * var(--vv-ws))) no-repeat;
+[data-vv-play='1'][data-vv-state='played'],
+.mes_text [data-vv-play='1'][data-vv-state='played'] {
+  color: var(--vv-wave-under) !important;
+  background: linear-gradient(currentColor, currentColor) center bottom 2px / calc(16px * var(--vv-ws)) max(1px, calc(2px * var(--vv-ws))) no-repeat !important;
 }
 
 @keyframes vv-wave-think {
@@ -2550,8 +2550,8 @@
 }
 
 /* 关掉律动动画：柱子不动（省电 / 看不惯） */
-.vv-wave.is-still .vv-wave-bars i,
-.mes_text .vv-wave.is-still .vv-wave-bars i {
+[data-vv-play='1'][data-vv-still='1'] [data-vv-bar],
+.mes_text [data-vv-play='1'][data-vv-still='1'] [data-vv-bar] {
   animation: none !important;
   transition: none;
 }
@@ -2732,30 +2732,30 @@
   }
 }
 
-/* ── 正文里的音效小按钮 ─────────────────────────────────────────────── */
-.mes_text .vv-sfx {
-  display: inline-flex;
+/* ── 正文里的音效小按钮（同样用属性选择器，防酒馆改名 class） ──────────── */
+.mes_text [data-vv-sfx] {
+  display: inline-flex !important;
   align-items: center;
   gap: 4px;
-  padding: 1px 8px;
-  margin: 0 2px;
-  border: 1px dashed currentColor;
-  border-radius: 999px;
-  background: transparent;
-  color: inherit;
+  padding: 1px 8px !important;
+  margin: 0 2px !important;
+  border: 1px dashed currentColor !important;
+  border-radius: 999px !important;
+  background: transparent !important;
+  color: inherit !important;
   font: inherit;
-  font-size: 11px;
+  font-size: 11px !important;
   opacity: 0.66;
   cursor: pointer;
   vertical-align: middle;
   transition: opacity 0.14s ease, color 0.14s ease, border-color 0.14s ease;
 }
 
-.mes_text .vv-sfx:hover {
+.mes_text [data-vv-sfx]:hover {
   opacity: 1;
-  border-style: solid;
-  border-color: #ff9d7a;
-  color: #ff9d7a;
+  border-style: solid !important;
+  border-color: #ff9d7a !important;
+  color: #ff9d7a !important;
 }
 
 .vv-sfx-icon {

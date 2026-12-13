@@ -606,11 +606,22 @@ export function parsePlanRows(reply: string, format: string): PlanRow[] {
   return rows;
 }
 
-/** 原句在原文里的位置：先精确找，再去掉句末标点找，最后用「整句引号内容」匹配；跳过已占用区间 */
-function findPhrase(source: string, said: string, from: number, taken: Array<[number, number]> = []): [number, number] | null {
+/** 原句在原文里的位置：先精确找，再去掉句末标点找，最后用「整句引号内容」匹配；跳过已占用区间；自由正文自动跨过紧随其后的括号译文（照小手机 voice-plan.js） */
+function findPhrase(
+  source: string,
+  said: string,
+  from: number,
+  taken: Array<[number, number]> = [],
+  extendParenTail = false,
+): [number, number] | null {
   const text = String(said || '').trim();
   if (!text) return null;
   const isTaken = (a: number, b: number): boolean => taken.some(([x, y]) => a < y && b > x);
+  const withTail = (b: number): number => {
+    if (!extendParenTail) return b;
+    const tail = /^\s*[（(][^()（）\n]{1,2000}[）)]/.exec(source.slice(b));
+    return tail ? b + tail[0].length : b;
+  };
   const tries = [text, text.replace(/[。！？!?…~～，,、]+$/, '')].filter(Boolean);
   for (const needle of tries) {
     for (let at = source.indexOf(needle, from); at >= 0; at = source.indexOf(needle, at + 1)) {
@@ -623,6 +634,7 @@ function findPhrase(source: string, said: string, from: number, taken: Array<[nu
         a -= 1;
         b += 2;
       }
+      b = withTail(b);
       // 不要落到一个已经存在的标签里面，也不要重复命中已占用区间
       if (insideTag(source, a) || isTaken(a, b)) continue;
       return [a, b];
@@ -633,7 +645,7 @@ function findPhrase(source: string, said: string, from: number, taken: Array<[nu
   let found: [number, number] | null = null;
   for (const match of source.matchAll(/[“「『"]([^”」』"\n]+)[”」』"]/g)) {
     const a = match.index || 0;
-    const b = a + match[0].length;
+    const b = withTail(a + match[0].length);
     if (match[1].replace(/\s+/g, '') !== compact) continue;
     if (insideTag(source, a) || isTaken(a, b)) continue;
     if (found) return null;
@@ -722,8 +734,9 @@ export function applyPlan(
   let cursor = 0;
   let unmatched = 0;
 
+  const freeMode = isFreeFormat(format);
   for (const row of voiceRows) {
-    const found = findPhrase(source, row.said, cursor, taken) || findPhrase(source, row.said, 0, taken);
+    const found = findPhrase(source, row.said, cursor, taken, freeMode) || findPhrase(source, row.said, 0, taken, freeMode);
     if (!found) {
       unmatched += 1;
       continue;
@@ -875,7 +888,7 @@ export function renderLine(line: DialogueLine, extra = ''): string {
     `<button type="button" class="vv-wave" data-vv-play="1" data-vv-role="${attr(line.role)}"` +
     ` data-vv-emotion="${attr(line.emotion)}" data-vv-text="${attr(line.text)}"` +
     ` data-vv-state="ungenerated" title="${attr(label)}" aria-label="${attr(label)}"${extra}>` +
-    `<span class="vv-wave-bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>` +
+    `<span class="vv-wave-bars" data-vv-bars="1" aria-hidden="true"><i data-vv-bar="1"></i><i data-vv-bar="1"></i><i data-vv-bar="1"></i><i data-vv-bar="1"></i><i data-vv-bar="1"></i></span>` +
     `</button>`
   );
 }

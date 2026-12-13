@@ -37,8 +37,8 @@ const kindFilter = ref('');
 const editing = ref('');
 const seeding = ref(false);
 const busy = reactive<Record<string, string>>({});
-/** 分页：一次 40 个音效名，点「显示更多」再加（§6.14） */
-const limit = ref(40);
+/** 分组折叠状态（默认折叠；搜索或选定单一分组时自动展开） */
+const openFolders = reactive<Record<string, boolean>>({});
 
 /* ── 缺失音效 / 现场生成（§6.9 G7） ───────────────────────────────────
    正文里标了、库里没有的名字，可以就地让 ElevenLabs 做一个。
@@ -142,10 +142,13 @@ const filtered = computed(() => {
   const key = query.value.trim().toLowerCase();
   const out: Array<{ name: string; rows: SoundRow[] }> = [];
   for (const group of groups.value) {
-    if (key && !group.name.toLowerCase().includes(key)) continue;
     const hits = group.rows.filter((row) => {
-      if (groupFilter.value && row.group !== groupFilter.value) return false;
+      if (groupFilter.value && (row.group || '未分组') !== groupFilter.value) return false;
       if (kindFilter.value && row.kind !== kindFilter.value) return false;
+      if (key) {
+        const hay = `${group.name} ${row.group || ''} ${row.describe || ''} ${KIND_TEXT[row.kind] || ''}`.toLowerCase();
+        if (!hay.includes(key)) return false;
+      }
       return true;
     });
     if (hits.length) out.push({ name: group.name, rows: hits });
@@ -153,8 +156,59 @@ const filtered = computed(() => {
   return out;
 });
 
+interface SoundFolder {
+  folder: string;
+  items: Array<{ name: string; rows: SoundRow[]; hasAmbience: boolean; hasSfx: boolean; layers: string[] }>;
+  sfxCount: number;
+  ambCount: number;
+}
+
+const folders = computed<SoundFolder[]>(() => {
+  const map = new Map<string, Array<{ name: string; rows: SoundRow[] }>>();
+  for (const item of filtered.value) {
+    const folder = item.rows[0]?.group?.trim() || '未分组';
+    const list = map.get(folder) || [];
+    list.push(item);
+    map.set(folder, list);
+  }
+  const out: SoundFolder[] = [];
+  for (const [folder, rawItems] of map.entries()) {
+    let sfxCount = 0;
+    let ambCount = 0;
+    const items = rawItems.map((item) => {
+      const hasAmbience = item.rows.some((r) => r.kind === 'ambience');
+      const hasSfx = item.rows.some((r) => r.kind !== 'ambience');
+      if (hasAmbience) ambCount++;
+      if (hasSfx) sfxCount++;
+      const layers = [...new Set(item.rows.filter((r) => r.kind === 'ambience' && r.layer).map((r) => LAYER_TEXT[r.layer as 'bed' | 'dot'] || r.layer))];
+      return { ...item, hasAmbience, hasSfx, layers };
+    });
+    out.push({ folder, items, sfxCount, ambCount });
+  }
+  return out.sort((a, b) => {
+    if (a.folder === '未分组') return 1;
+    if (b.folder === '未分组') return -1;
+    return a.folder.localeCompare(b.folder, 'zh');
+  });
+});
+
+function isFolderOpen(folder: string): boolean {
+  if (query.value.trim() || groupFilter.value) return true;
+  return !!openFolders[folder];
+}
+
+function toggleFolder(folder: string): void {
+  openFolders[folder] = !isFolderOpen(folder);
+}
+
+const allFoldersOpen = computed(() => folders.value.length > 0 && folders.value.every((f) => isFolderOpen(f.folder)));
+
+function toggleAllFolders(): void {
+  const next = !allFoldersOpen.value;
+  for (const f of folders.value) openFolders[f.folder] = next;
+}
+
 const total = computed(() => rows.value.length);
-const shownGroups = computed(() => filtered.value.slice(0, limit.value));
 
 async function reload(): Promise<void> {
   rows.value = await listSounds();
@@ -367,10 +421,22 @@ onMounted(async () => {
   </div>
 
   <div class="vv-card">
-    <div class="vv-chips">
-      <input v-model="query" class="vv-input" placeholder="搜索音效名" />
-      <SheetSelect compact title="按分组筛选" :model-value="groupFilter" :options="groupOptions" @update="groupFilter = $event" />
-      <SheetSelect compact title="按类型筛选" :model-value="kindFilter" :options="kindOptions" @update="kindFilter = $event" />
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <input v-model="query" class="vv-input" style="width: 100%" placeholder="搜索音效名 / 分组 / 备注" />
+      <div style="display: flex; gap: 8px; align-items: stretch">
+        <div style="flex: 1 1 0; min-width: 0">
+          <SheetSelect title="按分组筛选" :model-value="groupFilter" :options="groupOptions" @update="groupFilter = $event" />
+        </div>
+        <div style="flex: 1 1 0; min-width: 0">
+          <SheetSelect title="按类型筛选" :model-value="kindFilter" :options="kindOptions" @update="kindFilter = $event" />
+        </div>
+      </div>
+      <div v-if="folders.length" class="vv-chips" style="justify-content: space-between; align-items: center">
+        <span class="vv-hint">{{ folders.length }} 个分组 · {{ filtered.length }} 个声音</span>
+        <button v-if="!query.trim() && !groupFilter" class="vv-btn is-tiny is-ghost" @click="toggleAllFolders">
+          {{ allFoldersOpen ? '全部收起' : '全部展开' }}
+        </button>
+      </div>
     </div>
   </div>
 
@@ -451,99 +517,120 @@ onMounted(async () => {
     <p>{{ total ? '换个关键词或把筛选切回全部。' : '点右上角「导入音频」选几个文件，它们会存在本地数据库里。' }}</p>
   </div>
 
-  <div v-for="group in shownGroups" :key="group.name" class="vv-card">
-    <div class="vv-card-head">
-      <span class="vv-card-title">{{ group.name }}</span>
-      <span class="vv-badge">{{ group.rows.length }} 版</span>
-      <span class="vv-spacer" />
-      <button class="vv-btn is-tiny is-icon is-ghost" title="随机播一个版本" @click="playRandom(group.name)">
-        <Icon name="play" :size="13" />
-      </button>
-    </div>
-
-    <div v-for="row in group.rows" :key="row.id" class="vv-role-row" style="cursor: default">
-      <button class="vv-play" :class="{ 'is-on': app.playing === row.id }" :title="app.playing === row.id ? '停止' : '播放'" @click="play(row)">
-        <Icon :name="app.playing === row.id ? 'stop' : 'play'" :size="12" />
-      </button>
-      <span class="vv-role-main">
-        <span class="vv-role-name">{{ row.name }}</span>
-        <span class="vv-hint">
-          {{ KIND_TEXT[row.kind] }}{{ row.kind === 'ambience' && row.layer ? ` · ${LAYER_TEXT[row.layer as 'bed' | 'dot']}` : '' }}{{ row.strength ? ` · ${row.strength}` : '' }}{{ row.group ? ` · ${row.group}` : '' }}{{ row.describe ? ` · ${row.describe}` : '' }}
-        </span>
+  <div v-for="bucket in folders" :key="bucket.folder" class="vv-card">
+    <button class="vv-group-head" type="button" @click="toggleFolder(bucket.folder)">
+      <Icon name="chevronDown" :size="13" class="vv-chevron" :class="{ 'is-closed': !isFolderOpen(bucket.folder) }" />
+      <span>{{ bucket.folder }}</span>
+      <span v-if="bucket.ambCount" class="vv-badge" style="background: color-mix(in srgb, var(--vv-accent, #7c8cff) 18%, transparent); color: var(--vv-accent, #7c8cff)">
+        氛围音 {{ bucket.ambCount }}
       </span>
-      <button class="vv-btn is-icon is-ghost" :title="editing === row.id ? '收起' : '编辑'" @click="editing = editing === row.id ? '' : row.id">
-        <Icon name="sliders" :size="14" />
-      </button>
-      <button class="vv-btn is-icon is-ghost is-danger" title="删除这个文件" @click="drop(row.id)">
-        <Icon name="trash" :size="14" />
-      </button>
-    </div>
+      <span v-if="bucket.sfxCount" class="vv-badge">音效 {{ bucket.sfxCount }}</span>
+      <i />
+      <span class="vv-hint">{{ bucket.items.length }} 项</span>
+    </button>
 
-    <!-- 就地编辑某个版本 -->
-    <template v-for="row in group.rows" :key="`edit-${row.id}`">
-      <div v-if="editing === row.id" class="vv-picker" style="margin-top: 6px">
-        <div class="vv-set-row">
-          <div class="vv-set-text"><span>名字</span><small>同名 = 同一个音效的不同版本</small></div>
-          <input class="vv-input" :value="row.name" @change="patch(row, { name: ($event.target as HTMLInputElement).value.trim() || row.name })" />
+    <div v-if="isFolderOpen(bucket.folder)" style="display: flex; flex-direction: column; gap: 10px; padding-top: 8px">
+      <div
+        v-for="group in bucket.items"
+        :key="group.name"
+        style="border-top: 1px solid var(--vv-line, rgba(128,128,128,0.16)); padding-top: 8px"
+      >
+        <div class="vv-card-head" style="margin-bottom: 4px">
+          <span class="vv-card-title">{{ group.name }}</span>
+          <span
+            v-if="group.hasAmbience"
+            class="vv-badge"
+            style="background: color-mix(in srgb, var(--vv-accent, #7c8cff) 18%, transparent); color: var(--vv-accent, #7c8cff)"
+          >
+            氛围音{{ group.layers.length ? ` · ${group.layers.join('/')}` : '' }}
+          </span>
+          <span v-if="group.hasSfx" class="vv-badge">音效</span>
+          <span v-if="group.rows.length > 1" class="vv-badge">{{ group.rows.length }} 版</span>
+          <span class="vv-spacer" />
+          <button class="vv-btn is-tiny is-icon is-ghost" title="随机播一个版本" @click="playRandom(group.name)">
+            <Icon name="play" :size="13" />
+          </button>
         </div>
-        <div class="vv-set-row">
-          <div class="vv-set-text"><span>分组</span></div>
-          <input class="vv-input" :value="row.group" placeholder="雨 / 室内 / 战斗 …" @change="patch(row, { group: ($event.target as HTMLInputElement).value.trim() })" />
+
+        <div v-for="row in group.rows" :key="row.id" class="vv-role-row" style="cursor: default">
+          <button class="vv-play" :class="{ 'is-on': app.playing === row.id }" :title="app.playing === row.id ? '停止' : '播放'" @click="play(row)">
+            <Icon :name="app.playing === row.id ? 'stop' : 'play'" :size="12" />
+          </button>
+          <span class="vv-role-main">
+            <span class="vv-role-name">{{ row.name }}</span>
+            <span class="vv-hint">
+              {{ KIND_TEXT[row.kind] }}{{ row.kind === 'ambience' && row.layer ? ` · ${LAYER_TEXT[row.layer as 'bed' | 'dot']}` : '' }}{{ row.strength ? ` · ${row.strength}` : '' }}{{ row.describe ? ` · ${row.describe}` : '' }}
+            </span>
+          </span>
+          <button class="vv-btn is-icon is-ghost" :title="editing === row.id ? '收起' : '编辑'" @click="editing = editing === row.id ? '' : row.id">
+            <Icon name="sliders" :size="14" />
+          </button>
+          <button class="vv-btn is-icon is-ghost is-danger" title="删除这个文件" @click="drop(row.id)">
+            <Icon name="trash" :size="14" />
+          </button>
         </div>
-        <div class="vv-set-row is-column">
-          <div class="vv-set-text"><span>备注（给 AI 看的用途说明）</span><small>标注时会一起发给模型，帮助它挑准音效</small></div>
-          <input class="vv-input" :value="row.describe || ''" placeholder="例如：雨点敲窗、轻微关门声…" @change="patch(row, { describe: ($event.target as HTMLInputElement).value.trim() })" />
-        </div>
-        <div class="vv-set-row">
-          <div class="vv-set-text"><span>类型</span></div>
-          <SheetSelect
-            compact
-            title="类型"
-            :model-value="row.kind"
-            :options="[
-              { value: 'sfx', label: '音效', hint: '响一下就完' },
-              { value: 'ambience', label: '氛围音', hint: '场景的底色，循环播' },
-            ]"
-            @update="(value) => patch(row, { kind: value as SoundKind })"
-          />
-        </div>
-        <div v-if="row.kind === 'ambience'" class="vv-set-row">
-          <div class="vv-set-text"><span>层</span><small>底子一直循环；点缀偶尔冒一下</small></div>
-          <SheetSelect
-            compact
-            title="层"
-            :model-value="row.layer"
-            :options="[
-              { value: 'bed', label: '底子' },
-              { value: 'dot', label: '点缀' },
-            ]"
-            @update="(value) => patch(row, { layer: value as SoundLayer })"
-          />
-        </div>
-        <div class="vv-set-row">
-          <div class="vv-set-text"><span>轻重</span><small>模型写「轻 / 重」时优先挑这一档</small></div>
-          <SheetSelect
-            compact
-            title="轻重"
-            :model-value="row.strength"
-            :options="[
-              { value: '', label: '不标' },
-              { value: '轻', label: '轻' },
-              { value: '重', label: '重' },
-            ]"
-            @update="(value) => patch(row, { strength: value as SoundStrength })"
-          />
-        </div>
-        <p class="vv-hint vv-mono">
-          {{ row.mime }} · {{ (row.size / 1024).toFixed(0) }} KB{{ row.seconds ? ` · ${row.seconds.toFixed(1)}s` : '' }}{{ row.source === 'eleven' ? ' · 现场生成' : '' }}
-        </p>
+
+        <!-- 就地编辑某个版本 -->
+        <template v-for="row in group.rows" :key="`edit-${row.id}`">
+          <div v-if="editing === row.id" class="vv-picker" style="margin-top: 6px">
+            <div class="vv-set-row">
+              <div class="vv-set-text"><span>名字</span><small>同名 = 同一个音效的不同版本</small></div>
+              <input class="vv-input" :value="row.name" @change="patch(row, { name: ($event.target as HTMLInputElement).value.trim() || row.name })" />
+            </div>
+            <div class="vv-set-row">
+              <div class="vv-set-text"><span>分组</span></div>
+              <input class="vv-input" :value="row.group" placeholder="雨 / 室内 / 战斗 …" @change="patch(row, { group: ($event.target as HTMLInputElement).value.trim() })" />
+            </div>
+            <div class="vv-set-row is-column">
+              <div class="vv-set-text"><span>备注（给 AI 看的用途说明）</span><small>标注时会一起发给模型，帮助它挑准音效</small></div>
+              <input class="vv-input" :value="row.describe || ''" placeholder="例如：雨点敲窗、轻微关门声…" @change="patch(row, { describe: ($event.target as HTMLInputElement).value.trim() })" />
+            </div>
+            <div class="vv-set-row">
+              <div class="vv-set-text"><span>类型</span></div>
+              <SheetSelect
+                compact
+                title="类型"
+                :model-value="row.kind"
+                :options="[
+                  { value: 'sfx', label: '音效', hint: '响一下就完' },
+                  { value: 'ambience', label: '氛围音', hint: '场景的底色，循环播' },
+                ]"
+                @update="(value) => patch(row, { kind: value as SoundKind })"
+              />
+            </div>
+            <div v-if="row.kind === 'ambience'" class="vv-set-row">
+              <div class="vv-set-text"><span>层</span><small>底子一直循环；点缀偶尔冒一下</small></div>
+              <SheetSelect
+                compact
+                title="层"
+                :model-value="row.layer"
+                :options="[
+                  { value: 'bed', label: '底子' },
+                  { value: 'dot', label: '点缀' },
+                ]"
+                @update="(value) => patch(row, { layer: value as SoundLayer })"
+              />
+            </div>
+            <div class="vv-set-row">
+              <div class="vv-set-text"><span>轻重</span><small>模型写「轻 / 重」时优先挑这一档</small></div>
+              <SheetSelect
+                compact
+                title="轻重"
+                :model-value="row.strength"
+                :options="[
+                  { value: '', label: '不标' },
+                  { value: '轻', label: '轻' },
+                  { value: '重', label: '重' },
+                ]"
+                @update="(value) => patch(row, { strength: value as SoundStrength })"
+              />
+            </div>
+            <p class="vv-hint vv-mono">
+              {{ row.mime }} · {{ (row.size / 1024).toFixed(0) }} KB{{ row.seconds ? ` · ${row.seconds.toFixed(1)}s` : '' }}{{ row.source === 'eleven' ? ' · 现场生成' : '' }}
+            </p>
+          </div>
+        </template>
       </div>
-    </template>
-  </div>
-
-  <div v-if="filtered.length > shownGroups.length" class="vv-card">
-    <div class="vv-chips is-right">
-      <button class="vv-btn is-tiny" @click="limit += 40">显示更多（还有 {{ filtered.length - shownGroups.length }} 个）</button>
     </div>
   </div>
 

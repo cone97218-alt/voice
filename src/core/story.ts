@@ -87,14 +87,14 @@ function waveMarkup(line: LineRef): string {
   const { effect } = voiceEffect(line.emotion);
   const fx = effect === 'inner' ? '心声' : effect === 'phone' ? '电话' : '';
   const label = `${fx ? `${fx} · ` : ''}${line.role}：${line.text}`;
-  const still = getSettings().general.waveMotion === false ? ' is-still' : '';
+  const still = getSettings().general.waveMotion === false;
   return (
-    `<button type="button" class="vv-wave${still}" data-vv-play="1" data-vv-role="${escapeAttr(line.role)}"` +
+    `<button type="button" class="vv-wave${still ? ' is-still' : ''}" data-vv-play="1"${still ? ' data-vv-still="1"' : ''} data-vv-role="${escapeAttr(line.role)}"` +
     ` data-vv-emotion="${escapeAttr(line.emotion)}" data-vv-text="${escapeAttr(line.text)}"` +
     ` data-vv-fx="${effect}"` +
     ` data-vv-key="${escapeAttr(key)}" data-vv-state="${state}" title="${escapeAttr(label)}" aria-label="${escapeAttr(label)}"` +
     ` aria-busy="${state === 'generating' ? 'true' : 'false'}">` +
-    `<span class="vv-wave-bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>` +
+    `<span class="vv-wave-bars" data-vv-bars="1" aria-hidden="true"><i data-vv-bar="1"></i><i data-vv-bar="1"></i><i data-vv-bar="1"></i><i data-vv-bar="1"></i><i data-vv-bar="1"></i></span>` +
     `</button>`
   );
 }
@@ -257,7 +257,7 @@ function parseWithKnownFormats(raw: string, format: string): DialogueLine[] {
 
 /** 从缓存点亮"可播放"（每层楼一次，别每帧都查 IDB） */
 async function warmStates(host: HTMLElement): Promise<void> {
-  const nodes = [...host.querySelectorAll<HTMLElement>('.vv-wave[data-vv-play]')].slice(0, 80);
+  const nodes = [...host.querySelectorAll<HTMLElement>('[data-vv-play="1"]')].slice(0, 80);
   for (const node of nodes) {
     const key = node.dataset.vvKey || '';
     const text = node.dataset.vvText || '';
@@ -290,7 +290,7 @@ function queueRender(delay = 40): void {
 
 /** 角色绑定变化（含自动挑音色完成）后，立刻同步楼层里已有声波按钮的 unbound / ungenerated 状态 */
 function syncWaveBindings(): void {
-  hostDocument.querySelectorAll<HTMLElement>('.vv-wave[data-vv-play]').forEach((node) => {
+  hostDocument.querySelectorAll<HTMLElement>('[data-vv-play="1"]').forEach((node) => {
     const state = node.dataset.vvState || '';
     const role = node.dataset.vvRole || '';
     const key = node.dataset.vvKey || '';
@@ -312,7 +312,7 @@ function decorateAll(): void {
     if (!isStoryTextNode(host)) return;
     decorateNode(host);
     decorateSounds(host);
-    if (host.dataset.vvWarmed !== '1' && host.querySelector('.vv-wave[data-vv-play]')) {
+    if (host.dataset.vvWarmed !== '1' && host.querySelector('[data-vv-play="1"]')) {
       host.dataset.vvWarmed = '1';
       void warmStates(host);
     }
@@ -368,7 +368,7 @@ async function prefetchLines(lines: LineRef[], onProgress?: (done: number, total
 /** 预读下一句：播放中顺手把下一句做出来（优先级 5，失败无所谓） */
 function prefetchNext(current: HTMLElement): void {
   if (!prefetchOn()) return;
-  const all = [...hostDocument.querySelectorAll<HTMLElement>('.vv-wave[data-vv-play]')];
+  const all = [...hostDocument.querySelectorAll<HTMLElement>('[data-vv-play="1"]')];
   const index = all.indexOf(current);
   const next = index >= 0 ? all[index + 1] : null;
   if (!next) return;
@@ -379,7 +379,7 @@ function prefetchNext(current: HTMLElement): void {
 /* ── 点击 → 合成 → 播放 ─────────────────────────────────────────────── */
 
 function setState(key: string, state: string): void {
-  hostDocument.querySelectorAll(`.vv-wave[data-vv-key="${cssEscape(key)}"]`).forEach((node) => {
+  hostDocument.querySelectorAll(`[data-vv-play="1"][data-vv-key="${cssEscape(key)}"]`).forEach((node) => {
     (node as HTMLElement).dataset.vvState = state;
   });
 }
@@ -603,7 +603,7 @@ function onClick(event: MouseEvent): void {
   // 楼层尾部的「整楼」按钮已经去掉：播放入口在「更多」里的 CC 悬浮卡上。
 
   // 音效小按钮 → 从音效库里播（氛围音循环 + 点缀）
-  const sfx = target.closest('.vv-sfx') as HTMLElement | null;
+  const sfx = target.closest('[data-vv-sfx]') as HTMLElement | null;
   if (sfx) {
     event.preventDefault();
     event.stopPropagation();
@@ -618,7 +618,7 @@ function onClick(event: MouseEvent): void {
     return;
   }
 
-  const button = target.closest('.vv-wave[data-vv-play]') as HTMLElement | null;
+  const button = target.closest('[data-vv-play="1"]') as HTMLElement | null;
   if (!button) return;
   event.preventDefault();
   event.stopPropagation();
@@ -839,7 +839,7 @@ export function refreshStory(): void {
 
 /** 兜底：把已经注入的按钮换回纯文字（正文看起来和原来一样） */
 function restorePlain(): void {
-  hostDocument.querySelectorAll('.vv-wave[data-vv-play]').forEach((node) => {
+  hostDocument.querySelectorAll('[data-vv-play="1"]').forEach((node) => {
     const el = node as HTMLElement;
     const span = hostDocument.createElement('span');
     span.textContent = el.dataset.vvText || '';
@@ -871,7 +871,7 @@ export function storyStatus(): { enabled: boolean; hooked: boolean; observing: b
 /** 给手机调试用：手动跑一次注入 */
 export function decorateNow(): number {
   decorateAll();
-  return hostDocument.querySelectorAll('.vv-wave[data-vv-play]').length;
+  return hostDocument.querySelectorAll('[data-vv-play="1"]').length;
 }
 
 /* ── 整楼播放器（照小手机 DialoguePlayer 裁一版） ─────────────────────────
@@ -1477,7 +1477,7 @@ function ensureMessageButtons(): void {
       (tagged || hasSoundRaw) &&
       hiddenFloor &&
       !element.querySelector('.edit_textarea, #curEditTextarea') &&
-      !host.querySelector('.vv-wave[data-vv-play], .vv-sfx') &&
+      !host.querySelector('[data-vv-play="1"], [data-vv-sfx]') &&
       (HAS_TAG.test(host.textContent || '') || /<(?:sfx|ambience)\b/i.test(host.textContent || '') || Boolean(host.querySelector('tts, i-tts, sfx, ambience')))
     ) {
       redrawHiddenFloor(mesid, raw);
@@ -1575,7 +1575,7 @@ function speakerProfile(name: string, lines: DialogueLine[], story: string): str
   return parts.join('\n\n');
 }
 
-/** 自动挑音色：给还没音色的角色从收藏库里让 AI 挑一个并写回角色 */
+/** 自动挑音色：把本楼所有缺音色的角色合并成**一次** AI 请求统一挑完并写回 */
 async function autoPickRoles(
   names: string[],
   lines: DialogueLine[],
@@ -1589,43 +1589,47 @@ async function autoPickRoles(
   } catch {
     favorites = [];
   }
-  if (!favorites.length) return { picked: [], note: '音色库是空的：先去配音页收藏几个音色，再开自动挑' };
-  const picked: string[] = [];
-  let lastError = '';
-  for (const name of names) {
-    const route = findRole(name);
-    if (!route || route.voice) continue;
-    let pool = favorites.filter((voice) => !voice.exclusiveTo || voice.exclusiveTo === name);
-    const language = String(route.language || '').toLowerCase();
-    const primary = language.split(/[-_]/)[0];
-    const sameLang = pool.filter((voice) => {
-      const lang = String(voice.lang || '').toLowerCase();
-      return !language || !lang || lang === language || (primary && lang.startsWith(primary));
-    });
-    if (sameLang.length) pool = sameLang;
-    if (!pool.length) continue;
-    const candidates = pool.slice(0, 60).map((voice) => ({
-      label: [
-        `[${voice.engine}]`,
-        voice.name || voice.voice,
-        voice.lang,
-        genderLabel(voice.gender),
-        ageLabel(voice.age),
-        voice.tags.join('、'),
-        voice.note,
-      ]
-        .filter(Boolean)
-        .join(' · '),
+  if (!favorites.length) return { picked: [], note: '音色库是空的：先去音色页收藏几个音色，再开自动挑' };
+
+  const targets = names
+    .map((name) => ({ name, route: findRole(name) }))
+    .filter((item): item is { name: string; route: RoleBinding } => !!item.route && !item.route.voice);
+  if (!targets.length) return { picked: [], note: '' };
+
+  const targetNameSet = new Set(targets.map((t) => t.name));
+  const pool = favorites.filter((voice) => !voice.exclusiveTo || targetNameSet.has(voice.exclusiveTo)).slice(0, 60);
+  if (!pool.length) return { picked: [], note: '音色库里没有可用候选（都被其他角色独占了）' };
+
+  const candidates = pool.map((voice) => ({
+    label: [
+      `[${voice.engine}]`,
+      voice.name || voice.voice,
+      voice.lang,
+      genderLabel(voice.gender),
+      ageLabel(voice.age),
+      voice.tags.join('、'),
+      voice.note,
+    ]
+      .filter(Boolean)
+      .join(' · '),
+  }));
+
+  try {
+    const { pickVoicesBatchWithAI } = await import('./model');
+    const roleInputs = targets.map((t) => ({
+      name: t.name,
+      profile: `${speakerProfile(t.name, lines, story)}\n台词语言：${t.route.language || getSettings().general.defaultLanguage || 'zh'}`,
     }));
-    try {
-      const { pickVoiceWithAI } = await import('./model');
-      const choice = await pickVoiceWithAI(name, speakerProfile(name, lines, story), candidates, { channel });
+    const choices = await pickVoicesBatchWithAI(roleInputs, candidates, { channel });
+    const picked: string[] = [];
+    const settings = getSettings();
+    const rows = [...settings.roles];
+    for (const target of targets) {
+      const choice = choices.get(target.name);
       if (!choice) continue;
       const voice = pool[choice.index];
       if (!voice) continue;
-      const settings = getSettings();
-      const rows = [...settings.roles];
-      const current = findRole(name);
+      const current = findRole(target.name);
       if (!current) continue;
       setRoleById(rows, current.id, {
         engine: voice.engine,
@@ -1635,13 +1639,13 @@ async function autoPickRoles(
         autoReason: `自动挑音色：${voice.name || voice.voice}${choice.reason ? `（${choice.reason}）` : ''}`,
         needsVoice: false,
       });
-      updateSettings({ roles: rows });
-      picked.push(name);
-    } catch (error) {
-      lastError = error instanceof Error ? error.message : String(error);
+      picked.push(target.name);
     }
+    if (picked.length) updateSettings({ roles: rows });
+    return { picked, note: '' };
+  } catch (error) {
+    return { picked: [], note: `自动挑音色失败：${error instanceof Error ? error.message : String(error)}` };
   }
-  return { picked, note: lastError ? `自动挑音色失败：${lastError}` : '' };
 }
 
 /**
