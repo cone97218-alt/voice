@@ -35,6 +35,8 @@ export interface SynthOptions {
   volume?: number;
   /** 越大越先做：用户点的 10，提前生成 5，后台预读 1 */
   priority?: number;
+  /** 可选独立作用域（如相册留声的 workId），供跨音色缓存复用严格隔离 */
+  scopeId?: string;
   signal?: AbortSignal;
 }
 
@@ -389,6 +391,7 @@ export async function synthesize(options: SynthOptions): Promise<SynthResult> {
     role: options.role || route?.name || '',
     cardId: currentCardId(),
     chatId: currentChatId(),
+    ...(options.scopeId ? { scopeId: options.scopeId } : {}),
     emotion: asked,
   });
 
@@ -523,6 +526,7 @@ export async function findAltCached(options: {
   role?: string;
   text: string;
   emotion?: string;
+  scopeId?: string;
 }): Promise<AltCachedAudio | null> {
   const text = String(options.text || '').trim();
   if (!text) return null;
@@ -537,6 +541,7 @@ export async function findAltCached(options: {
   const hit = await cacheFindByText(text, currentKey, roleName, {
     cardId: currentCardId(),
     chatId: currentChatId(),
+    scopeId: options.scopeId,
   });
   if (!hit?.blob) return null;
 

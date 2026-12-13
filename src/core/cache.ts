@@ -22,6 +22,8 @@ export interface CacheMeta {
   /** 所属角色卡与聊天档：跨音色缓存复用严格限定在同一张角色卡、同一个聊天档内 */
   cardId?: string;
   chatId?: string;
+  /** 第三方独立作用域（如相册留声的 workId）：有值时仅在同一篇留声内复用，不与正文或其他留声混用 */
+  scopeId?: string;
   emotion?: string;
   /** 从小手机（或别的脚本）搬过来时，记一笔它原来的 key，方便核对 */
   legacyKey?: string;
@@ -162,7 +164,7 @@ export async function cacheFindByText(
   text: string,
   excludeKey = '',
   role = '',
-  scope: { cardId?: string; chatId?: string } = {},
+  scope: { cardId?: string; chatId?: string; scopeId?: string } = {},
 ): Promise<CacheRow | null> {
   if (!cacheEnabled()) return null;
   const target = String(text || '').trim();
@@ -170,17 +172,25 @@ export async function cacheFindByText(
   const wantedRole = String(role || '').trim();
   const wantedCard = String(scope.cardId || '').trim();
   const wantedChat = String(scope.chatId || '').trim();
+  const wantedScope = String(scope.scopeId || '').trim();
   try {
     const rows = await idbAll<CacheRow>(STORE_AUDIO);
     let best: CacheRow | null = null;
     for (const row of rows) {
       if (!row?.blob || row.key === excludeKey) continue;
       if (String(row.meta?.text || '').trim() !== target) continue;
-      // 严格限定同一张角色卡、同一个聊天档
-      const rowCard = String(row.meta?.cardId || '').trim();
-      const rowChat = String(row.meta?.chatId || '').trim();
-      if (wantedChat && rowChat !== wantedChat) continue;
-      if (wantedCard && rowCard !== wantedCard) continue;
+      const rowScope = String(row.meta?.scopeId || '').trim();
+      if (wantedScope) {
+        // 留声/第三方独立作用域：严格限定同一篇作品
+        if (rowScope !== wantedScope) continue;
+      } else {
+        // 正文聊天：不混入留声，且严格限定同一张角色卡、同一个聊天档
+        if (rowScope) continue;
+        const rowCard = String(row.meta?.cardId || '').trim();
+        const rowChat = String(row.meta?.chatId || '').trim();
+        if (wantedChat && rowChat !== wantedChat) continue;
+        if (wantedCard && rowCard !== wantedCard) continue;
+      }
       const rowRole = String(row.meta?.role || '').trim();
       if (wantedRole && rowRole !== wantedRole) continue;
       if (!best || (row.at || 0) > (best.at || 0)) best = row;

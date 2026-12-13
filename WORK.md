@@ -66,6 +66,10 @@
 
 > 每次改了代码就在这里加一条，最新的在最上面。只写「改了什么、为什么、落地在哪」，不写过程。
 
+### 2026-12-14 · 跨音色缓存复用增加独立作品作用域 `scopeId`（v0.4.13）
+
+- **留声按篇独立隔离**（`src/core/cache.ts`、`src/core/tts.ts`、`src/api.ts`）：`SynthOptions` / `CacheMeta` / `findAltCached()` 支持 `scopeId`；留声传入 `voice-work:<workId>`，跨音色复用仅在同一篇留声内部生效，不与正文或其他留声作品混用。
+
 ### 2026-12-14 · 跨音色缓存复用严格限定同角色卡与同聊天档（v0.4.12）
 
 - **同卡同档隔离**（`src/core/cache.ts`、`src/core/tts.ts`）：`CacheMeta` 补存 `cardId` 与 `chatId`，`cacheFindByText()` 严格要求同角色名 + 同角色卡 + 同聊天档才提示复用；新开聊天档或切换角色卡时即使同角色同台词也会正常按当前音色重新生成。
