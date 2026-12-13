@@ -66,13 +66,22 @@ export function findRole(role: string): RoleRoute | null {
  * 引擎自己的 params 是"这台引擎的默认"，角色上的值是"这个人的覆盖"。
  * 参数参与缓存签名，所以改了语速不会听到旧音频。
  */
-function tuningOf(conn: Record<string, any> | undefined, route: RoleBinding | null, options: SynthOptions): Record<string, any> {
+function tuningOf(
+  engineId: string,
+  conn: Record<string, any> | undefined,
+  route: RoleBinding | null,
+  options: SynthOptions,
+): Record<string, any> {
   if (!conn) return conn as any;
   const params = { ...(conn.params || {}) };
   // 只把**引擎真的认**的语速折进参数；音量是播放端增益（和小手机一致），
   // 折进参数会让"调音量"变成"重新计费生成一遍"。
   const speed = Number(options.speed ?? route?.speed ?? 1);
-  if (Number.isFinite(speed) && speed > 0 && speed !== 1 && 'speed' in params) params.speed = Math.min(2, Math.max(0.5, speed));
+  if (Number.isFinite(speed) && speed > 0 && speed !== 1 && 'speed' in params) {
+    const clamped = Math.min(2, Math.max(0.5, speed));
+    // 豆包的 speed 对应 speech_rate（-50 ~ 100 整数，0 为正常倍速）
+    params.speed = engineId === 'doubao' ? Math.round((clamped - 1) * 100) : clamped;
+  }
   return { ...conn, params };
 }
 
@@ -128,8 +137,11 @@ function keyOrder(engine: string, conn: Record<string, any> | undefined): string
   if (!keys.length) return [''];
   const start = Math.min(Math.max(0, Number(conn?.current) || 0), keys.length - 1);
   const ordered = [...keys.slice(start), ...keys.slice(0, start)];
-  // 全都被拒过：这次就别再拿它们挨个试了（照小手机：本次直接失败，别浪费请求）
-  return ordered.filter((key) => !isRefused(engine, key));
+  const available = ordered.filter((key) => !isRefused(engine, key));
+  if (available.length) return available;
+  // 全都被拒过：清掉本轮冷却再从头试一次，避免返回空列表导致丢失真实报错且 10 分钟无法重试
+  refusedOf(engine).clear();
+  return ordered;
 }
 
 function markRefused(engine: string, key: string): void {
@@ -147,11 +159,19 @@ const KEY_SWITCH = new Set([401, 402, 403, 429]);
  * 密钥 / 当前密钥 / 中转地址 / GroupId 不参与 —— 换密钥、换中转、换账号不应该让整库音频重新计费。
  */
 function soundOf(conn: Record<string, any>): Record<string, unknown> {
-  const { keys: _k, current: _c, relay: _r, groupId: _g, ...rest } = conn;
+  const { keys: _k, current: _c, relay: _r, groupId: _g, model: _m, params, ...rest } = conn;
   void _k;
   void _c;
   void _r;
   void _g;
+  void _m;
+  if (params && typeof params === 'object') {
+    const { url: _u, appid: _a, voices: _v, ...soundParams } = params as Record<string, unknown>;
+    void _u;
+    void _a;
+    void _v;
+    return { ...rest, params: soundParams };
+  }
   return rest;
 }
 
@@ -293,7 +313,7 @@ export async function synthesize(options: SynthOptions): Promise<SynthResult> {
   const rawConn = settings.connections[engineId];
   if (!rawConn) throw new Error(`引擎 ${def.name} 没有配置`);
   // 这个人的语速 / 音量盖在引擎默认参数上
-  const conn = tuningOf(rawConn, route, options);
+  const conn = tuningOf(engineId, rawConn, route, options);
 
   const text = String(options.text || '').trim();
   if (!text) throw new Error('配音文本不能为空');
@@ -344,7 +364,7 @@ export async function synthesize(options: SynthOptions): Promise<SynthResult> {
   });
 
   // 只在新生成时记账（缓存命中不算，否则统计会虚高）
-  const decorated = def.decorate ? def.decorate(text, emotion, conn) : text;
+  const decorated = def.decorate ? def.decorate(text, emotion, { ...conn, model }) : text;
   void ledgerVoice(engineId, decorated);
   // 用量页只给"真用过"的渠道显示余额（用户 2026-12-12 的要求）
   markUsed(engineId, 'voice');
@@ -362,7 +382,7 @@ export async function audition(options: SynthOptions): Promise<Blob> {
   if (!rawConn) throw new Error(`引擎 ${def.name} 没有配置`);
   // 试听也吃这份临时的语速 / 音量（角色编辑页里还没保存的那份值）
   const route = options.role ? findRole(options.role) : null;
-  const conn = tuningOf(rawConn, route, options);
+  const conn = tuningOf(engineId, rawConn, route, options);
   const text = String(options.text || '').trim();
   if (!text) throw new Error('试听文本不能为空');
 
@@ -448,8 +468,9 @@ export async function peekKey(options: SynthOptions): Promise<string | null> {
   const voice = String(options.voice || route?.voice || '').trim();
   // 和 synthesize 用同一份参数（原来 peek 少带 language，预取和点击会算出两条 key，各付一次）
   const language = String(options.language || route?.language || getSettings().general.defaultLanguage || 'zh');
-  const tuned = tuningOf(conn, route, options);
+  const text = String(options.text || '').trim();
+  const tuned = tuningOf(engineId, conn, route, options);
   const { effect, emotion } = voiceEffect(options.emotion || '');
-  const built = def.build(tuned, { text: options.text, voice, model, language, emotion }, null);
-  return cacheKeyOf(engineId, model, voice, language, emotion, effect, options.text, built, tuned);
+  const built = def.build(tuned, { text, voice, model, language, emotion }, null);
+  return cacheKeyOf(engineId, model, voice, language, emotion, effect, text, built, tuned);
 }

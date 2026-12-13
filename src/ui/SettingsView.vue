@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue';
+import { computed, reactive, ref, watch } from 'vue';
 import Field from './Field.vue';
 import Icon from './Icon.vue';
 import LangChips from './LangChips.vue';
@@ -33,6 +33,19 @@ const newTestLang = ref('');
 const formatDraft = ref(settings.value.general.dialogueFormat);
 const rules = reactive<Record<RuleId, string>>(loadRules());
 const ruleOpen = ref<RuleId | ''>('');
+
+function syncDrafts(): void {
+  formatDraft.value = settings.value.general.dialogueFormat;
+  const fresh = loadRules();
+  for (const key of Object.keys(DEFAULT_RULES) as RuleId[]) rules[key] = fresh[key];
+}
+
+watch(
+  () => settings.value.general.dialogueFormat,
+  (next) => {
+    formatDraft.value = next;
+  },
+);
 /**
  * 设置里只编辑「朗读规则」本身。
  * 「朗读风格」不在这里（它在提示词页那一段里，用户 v0.3.2 起要求设置页不出现）。
@@ -91,6 +104,7 @@ async function doImportAll(event: Event): Promise<void> {
     backupNote.value = `导入完成（备份来自 v${result.version}）：${result.audio} 条音频 · ${result.sounds} 个音效 · ${result.voices} 个音色。已经是同一份的会跳过。`;
     toast('success', '全量备份导入完成');
     bootstrapEngines();
+    syncDrafts();
   } catch (error) {
     backupNote.value = '';
     toast('error', `导入失败：${error instanceof Error ? error.message : String(error)}`);
@@ -113,6 +127,7 @@ async function doImportPhone(event: Event): Promise<void> {
     backupNote.value = result.note;
     toast('success', '小手机备份导入完成');
     bootstrapEngines();
+    syncDrafts();
   } catch (error) {
     backupNote.value = '';
     toast('error', `导入失败：${error instanceof Error ? error.message : String(error)}`);
@@ -361,6 +376,7 @@ function importSettings(event: Event): void {
       const parsed = JSON.parse(text);
       if (!parsed || typeof parsed !== 'object' || !parsed.general) throw new Error('这不是 voice 的设置文件');
       updateSettings(parsed);
+      syncDrafts();
       toast('success', '设置已导入');
     })
     .catch((error) => toast('error', error instanceof Error ? error.message : String(error)));
@@ -375,6 +391,7 @@ function resetAll(): void {
   bootstrapEngines();
   const base = defaultSettings();
   updateSettings({ general: { ...base.general }, roles: [], connections: defaultConnections() });
+  syncDrafts();
   toast('success', '已恢复默认设置');
 }
 </script>

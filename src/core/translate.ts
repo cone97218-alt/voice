@@ -18,7 +18,7 @@ function normalizeTarget(language: string): string {
   const code = String(language || '').trim().toLowerCase();
   if (!code) return 'zh-CN';
   if (code === 'zh' || code === 'zh-cn' || code === 'zh-hans') return 'zh-CN';
-  if (code === 'yue') return 'zh-TW'; // 粤语没有独立目标码，退回繁体
+  if (code === 'zh-tw' || code === 'zh-hk' || code === 'zh-hant' || code === 'yue') return 'zh-TW';
   return code.split(/[-_]/)[0];
 }
 

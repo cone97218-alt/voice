@@ -16,8 +16,8 @@
 
 export type VoiceEffect = '' | 'inner' | 'phone';
 
-const INNER = /心声|内心独白|内心|心里话|独白|inner ?voice|inner ?thoughts?/i;
-const PHONE = /电话里|电话|通话|听筒|对讲机|over the phone|on the phone|phone call|telephone|phone/i;
+const INNER = /心声|内心独白|内心|心里话|独白|inner ?voice|inner ?thoughts?/gi;
+const PHONE = /电话里|电话|通话|听筒|对讲机|over the phone|on the phone|phone call|telephone|phone/gi;
 const EDGES = /^[\s·・|,，、:：/\\\-—_()（）]+|[\s·・|,，、:：/\\\-—_()（）]+$/g;
 
 /**
@@ -28,15 +28,16 @@ export function voiceEffect(emotion: string): { effect: VoiceEffect; emotion: st
   const raw = String(emotion ?? '');
   let effect: VoiceEffect = '';
   let rest = raw;
-  if (INNER.test(rest)) {
-    effect = 'inner';
-    rest = rest.replace(INNER, ' ');
-  } else if (PHONE.test(rest)) {
-    effect = 'phone';
-    rest = rest.replace(PHONE, ' ');
-  }
+  INNER.lastIndex = 0;
+  PHONE.lastIndex = 0;
+  if (INNER.test(rest)) effect = 'inner';
+  else if (PHONE.test(rest)) effect = 'phone';
   if (!effect) return { effect: '', emotion: raw };
+  INNER.lastIndex = 0;
+  PHONE.lastIndex = 0;
   rest = rest
+    .replace(INNER, ' ')
+    .replace(PHONE, ' ')
     .replace(/\s+/g, ' ')
     .replace(EDGES, '')
     .replace(/[·・]\s*[·・]+/g, '·')

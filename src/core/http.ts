@@ -1,4 +1,4 @@
-import { requestHeaders } from './env';
+import { hostWindow, requestHeaders } from './env';
 import { getSettings } from './settings';
 
 /**
@@ -31,9 +31,13 @@ export interface RequestOptions {
   proxy?: boolean;
 }
 
-/** 把外部 signal 和超时合成一个。 */
-function linkedSignal(signal: AbortSignal | undefined, timeoutMs: number): { signal: AbortSignal; done: () => void } {
-  const controller = new AbortController();
+/** 把外部 signal 和超时合成一个（按运行上下文选用对应的 AbortController，避免跨 iframe AbortSignal 报错）。 */
+function linkedSignal(
+  signal: AbortSignal | undefined,
+  timeoutMs: number,
+  Ctor: typeof AbortController = AbortController,
+): { signal: AbortSignal; done: () => void } {
+  const controller = new Ctor();
   const timer = setTimeout(() => controller.abort(new DOMException('请求超时', 'TimeoutError')), timeoutMs);
   const onAbort = (): void => controller.abort(signal?.reason);
   if (signal) {
@@ -51,21 +55,51 @@ function linkedSignal(signal: AbortSignal | undefined, timeoutMs: number): { sig
 
 function proxyUrl(url: string): string {
   // 酒馆的转发地址就是 /proxy/ + 完整目标地址
-  return `/proxy/${url}`;
+  const path = `/proxy/${url}`;
+  try {
+    return new URL(path, hostWindow.location.href).href;
+  } catch {
+    return path;
+  }
+}
+
+function isProxyTarget(target: string): boolean {
+  if (/^\/proxy\//.test(target)) return true;
+  try {
+    const u = new URL(target, hostWindow.location.href);
+    return u.origin === hostWindow.location.origin && u.pathname.startsWith('/proxy/');
+  } catch {
+    return false;
+  }
 }
 
 export async function request(url: string, options: RequestOptions = {}): Promise<Response> {
   const general = getSettings().general;
   const timeoutMs = options.timeoutMs ?? general.timeoutMs;
-  const headers: Record<string, string> = { ...requestHeaders(), ...(options.headers || {}) };
+  const method = (options.method || 'GET').toUpperCase();
 
   const attempt = async (target: string): Promise<Response> => {
-    const link = linkedSignal(options.signal, timeoutMs);
+    const viaProxy = isProxyTarget(target);
+    const headers: Record<string, string> = {};
+    if (viaProxy) {
+      // 只有同源酒馆 /proxy/ 才附带酒馆头（含 X-CSRF-Token）；绝不发给第三方上游
+      for (const [k, v] of Object.entries(requestHeaders())) {
+        if (method === 'GET' && !options.body && k.toLowerCase() === 'content-type') continue;
+        headers[k] = v;
+      }
+    }
+    if (options.headers) Object.assign(headers, options.headers);
+
+    const useHost = viaProxy && typeof hostWindow.fetch === 'function';
+    const Ctor = (useHost && (hostWindow as any).AbortController) || AbortController;
+    const link = linkedSignal(options.signal, timeoutMs, Ctor);
     try {
-      return await fetch(target, {
-        method: options.method || 'GET',
+      const fetchFn = useHost ? hostWindow.fetch.bind(hostWindow) : fetch;
+      return await fetchFn(target, {
+        method,
         headers,
         body: options.body,
+        credentials: viaProxy ? 'same-origin' : 'omit',
         signal: link.signal,
       });
     } finally {
@@ -79,13 +113,19 @@ export async function request(url: string, options: RequestOptions = {}): Promis
     const isAbort = error instanceof DOMException && (error.name === 'AbortError' || error.name === 'TimeoutError');
     if (isAbort) throw error;
     const allowProxy = options.proxy ?? general.proxyFallback;
-    if (!allowProxy || /^\/proxy\//.test(url)) throw error;
+    if (!allowProxy || isProxyTarget(url)) throw error;
     // 直连失败（多半是 CORS / 网络）：退到酒馆转发再试一次。
     try {
       return await attempt(proxyUrl(url));
     } catch (second) {
+      let hostLabel = url;
+      try {
+        hostLabel = new URL(url).host;
+      } catch {
+        /* ignore */
+      }
       const wrapped = new Error(
-        `连不上 ${new URL(url).host}：直连和酒馆转发都没成功。` +
+        `连不上 ${hostLabel}：直连和酒馆转发都没成功。` +
           `服务要允许网页跨域（CORS）；如果酒馆是 App 版（没有转发功能），只能自己搭一个允许跨域的中转。`,
       ) as Error & { cause?: unknown };
       wrapped.cause = second;

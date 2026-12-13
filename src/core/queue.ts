@@ -25,14 +25,19 @@ export interface TaskOptions<T> {
   signal?: AbortSignal;
 }
 
+interface Waiter<T> {
+  resolve: (value: T) => void;
+  reject: (error: unknown) => void;
+  cleanup: () => void;
+}
+
 interface Entry<T> {
   key: string;
   engine: string;
   priority: number;
   run: (signal: AbortSignal) => Promise<T>;
   controller: AbortController;
-  resolve: (value: T) => void;
-  reject: (error: unknown) => void;
+  waiters: Set<Waiter<T>>;
 }
 
 export interface QueueStats {
@@ -55,51 +60,63 @@ class VoiceQueue {
     const { key, engine, run } = options;
     const priority = options.priority ?? 0;
 
-    // 排队中的和正在跑的都算"在路上"：同一句话连点两次只付一次钱
-    const existing = this.inflight.get(key) as Entry<T> | undefined;
-    if (existing) return this.attach(existing, options.signal);
+    if (options.signal?.aborted) {
+      return Promise.reject(new DOMException('已取消', 'AbortError'));
+    }
 
-    return new Promise<T>((resolve, reject) => {
-      const entry: Entry<T> = {
+    // 排队中的和正在跑的都算"在路上"：同一句话连点两次只付一次钱
+    let entry = this.inflight.get(key) as Entry<T> | undefined;
+    if (!entry) {
+      entry = {
         key,
         engine,
         priority,
         run,
         controller: new AbortController(),
-        resolve,
-        reject,
+        waiters: new Set(),
       };
       this.inflight.set(key, entry);
       // 优先级高的排前面；同优先级保持先来先做
       const at = this.waiting.findIndex((item) => (item.priority ?? 0) < priority);
       if (at < 0) this.waiting.push(entry);
       else this.waiting.splice(at, 0, entry);
+    }
 
-      if (options.signal) {
-        if (options.signal.aborted) {
-          this.remove(entry);
-          reject(new DOMException('已取消', 'AbortError'));
-          return;
-        }
-        options.signal.addEventListener('abort', () => {
-          if (this.remove(entry)) reject(new DOMException('已取消', 'AbortError'));
-        }, { once: true });
-      }
-      this.pump();
-    });
+    const promise = this.attach(entry, options.signal);
+    this.pump();
+    return promise;
   }
 
-  /** 已经有一个相同的任务在跑：跟着它，但调用方取消只影响自己。 */
+  /** 所有调用方（含首个）统一挂载：单个调用方取消只影响自己，无人等待时才中止底层任务。 */
   private attach<T>(entry: Entry<T>, signal?: AbortSignal): Promise<T> {
     return new Promise<T>((resolve, reject) => {
       let done = false;
-      const finish = (fn: () => void): void => {
-        if (done) return;
-        done = true;
-        signal?.removeEventListener('abort', onAbort);
-        fn();
+      const waiter: Waiter<T> = {
+        resolve: (value) => {
+          if (done) return;
+          done = true;
+          waiter.cleanup();
+          resolve(value);
+        },
+        reject: (error) => {
+          if (done) return;
+          done = true;
+          waiter.cleanup();
+          reject(error);
+        },
+        cleanup: () => {
+          signal?.removeEventListener('abort', onAbort);
+        },
       };
-      const onAbort = (): void => finish(() => reject(new DOMException('已取消', 'AbortError')));
+      const onAbort = (): void => {
+        entry.waiters.delete(waiter);
+        waiter.reject(new DOMException('已取消', 'AbortError'));
+        if (entry.waiters.size === 0) {
+          if (!this.remove(entry)) {
+            entry.controller.abort(new DOMException('已取消', 'AbortError'));
+          }
+        }
+      };
       if (signal) {
         if (signal.aborted) {
           reject(new DOMException('已取消', 'AbortError'));
@@ -107,10 +124,7 @@ class VoiceQueue {
         }
         signal.addEventListener('abort', onAbort, { once: true });
       }
-      // 原任务的 resolve/reject 已经被占用了，这里用一次性包装接住结果
-      const settled = entry as Entry<T> & { followers?: Set<(v: T, e?: unknown) => void> };
-      settled.followers = settled.followers || new Set();
-      settled.followers.add((value, error) => finish(() => (error ? reject(error) : resolve(value))));
+      entry.waiters.add(waiter);
     });
   }
 
@@ -119,28 +133,31 @@ class VoiceQueue {
     if (at < 0) return false;
     this.waiting.splice(at, 1);
     this.inflight.delete(entry.key);
-    // 原调用方和跟着它的调用方都要有始有终，不能一直挂着
-    entry.reject(new DOMException('已取消', 'AbortError'));
-    this.notify(entry, undefined, new DOMException('已取消', 'AbortError'));
+    this.settle(entry, undefined, new DOMException('已取消', 'AbortError'));
     this.emit();
     return true;
   }
 
-  private notify(entry: Entry<any>, value: unknown, error?: unknown): void {
-    const followers = (entry as any).followers as Set<(v: any, e?: unknown) => void> | undefined;
-    followers?.forEach((fn) => fn(value, error));
+  private settle(entry: Entry<any>, value: unknown, error?: unknown): void {
+    const list = [...entry.waiters];
+    entry.waiters.clear();
+    for (const waiter of list) {
+      if (error !== undefined) waiter.reject(error);
+      else waiter.resolve(value);
+    }
   }
 
   private pump(): void {
     const limit = this.limit();
+    let started = false;
     while (this.waiting.length) {
-      const entry = this.waiting[0];
-      const used = this.running.get(entry.engine) || 0;
-      if (used >= limit) break;
-      this.waiting.shift();
+      const idx = this.waiting.findIndex((item) => (this.running.get(item.engine) || 0) < limit);
+      if (idx < 0) break;
+      const [entry] = this.waiting.splice(idx, 1);
+      started = true;
       void this.start(entry);
     }
-    this.emit();
+    if (!started) this.emit();
   }
 
   private async start(entry: Entry<any>): Promise<void> {
@@ -148,11 +165,9 @@ class VoiceQueue {
     this.emit();
     try {
       const value = await entry.run(entry.controller.signal);
-      entry.resolve(value);
-      this.notify(entry, value);
+      this.settle(entry, value);
     } catch (error) {
-      entry.reject(error);
-      this.notify(entry, undefined, error);
+      this.settle(entry, undefined, error);
     } finally {
       this.inflight.delete(entry.key);
       this.running.set(entry.engine, Math.max(0, (this.running.get(entry.engine) || 1) - 1));

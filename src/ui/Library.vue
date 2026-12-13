@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { getEngine } from '@/engines';
 import { cacheBlob, cacheClear, cacheList, cacheRemove, cacheSetFavorite, cacheStats } from '@/core/cache';
 import { downloadBlob, makeZip, type ZipEntry } from '@/core/zip';
@@ -38,20 +38,24 @@ const limit = ref(60);
 const shown = computed(() => filtered.value.slice(0, limit.value));
 const loading = ref(false);
 /** 左滑删除（§6.13）：手指从右往左滑过 70px 就删这一条 */
-let swipeFrom = 0;
+let swipeFromX = 0;
+let swipeFromY = 0;
 let swipeTarget = '';
 
 function onSwipeStart(row: Row, event: TouchEvent): void {
-  swipeFrom = event.touches[0]?.clientX || 0;
+  swipeFromX = event.touches[0]?.clientX || 0;
+  swipeFromY = event.touches[0]?.clientY || 0;
   swipeTarget = row.key;
 }
 
 function onSwipeEnd(event: TouchEvent): void {
   if (!swipeTarget) return;
-  const dx = (event.changedTouches[0]?.clientX || 0) - swipeFrom;
+  const dx = (event.changedTouches[0]?.clientX || 0) - swipeFromX;
+  const dy = (event.changedTouches[0]?.clientY || 0) - swipeFromY;
   const key = swipeTarget;
   swipeTarget = '';
-  if (dx > -70) return;
+  if (dx > -70 || Math.abs(dx) < Math.abs(dy) * 1.6) return;
+  event.stopPropagation();
   const row = rows.value.find((item) => item.key === key);
   if (row) void remove(row);
 }
@@ -111,15 +115,14 @@ async function play(row: Row): Promise<void> {
 
 function download(row: Row): void {
   void (async () => {
-    const blob = await cacheBlob(row.key);
-    if (!blob) return;
-    const ext = (blob.type.split('/')[1] || 'mp3').replace('mpeg', 'mp3');
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `voice-${row.key.slice(0, 8)}.${ext}`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    try {
+      const blob = await cacheBlob(row.key);
+      if (!blob) return;
+      const ext = (blob.type.split('/')[1] || 'mp3').replace('mpeg', 'mp3');
+      downloadBlob(blob, `voice-${row.key.slice(0, 8)}.${ext}`);
+    } catch (error) {
+      toast('error', error instanceof Error ? error.message : String(error));
+    }
   })();
 }
 
@@ -159,10 +162,14 @@ async function exportAll(): Promise<void> {
   }
 }
 async function remove(row: Row): Promise<void> {
-  if (app.playing === row.key) stopAudio();
-  await cacheRemove(row.key);
-  rows.value = rows.value.filter((item) => item.key !== row.key);
-  await reload();
+  try {
+    if (app.playing === row.key) stopAudio();
+    await cacheRemove(row.key);
+    rows.value = rows.value.filter((item) => item.key !== row.key);
+    await reload();
+  } catch (error) {
+    toast('error', error instanceof Error ? error.message : String(error));
+  }
 }
 
 async function clearAll(): Promise<void> {
@@ -171,10 +178,14 @@ async function clearAll(): Promise<void> {
     return;
   }
   confirmClear.value = false;
-  stopAudio();
-  await cacheClear();
-  toast('success', '音频库已清空');
-  await reload();
+  try {
+    stopAudio();
+    await cacheClear();
+    toast('success', '音频库已清空');
+    await reload();
+  } catch (error) {
+    toast('error', error instanceof Error ? error.message : String(error));
+  }
 }
 
 function nameOf(id: string): string {
@@ -182,6 +193,12 @@ function nameOf(id: string): string {
 }
 
 onMounted(reload);
+onBeforeUnmount(() => {
+  if (searchTimer) {
+    clearTimeout(searchTimer);
+    searchTimer = null;
+  }
+});
 </script>
 
 <template>
@@ -262,6 +279,12 @@ onMounted(reload);
       <button class="vv-btn is-tiny is-icon is-ghost is-danger" title="删除这一条" @click="remove(row)">
         <Icon name="trash" :size="12" />
       </button>
+    </div>
+  </div>
+
+  <div v-if="filtered.length > shown.length" class="vv-card">
+    <div class="vv-chips is-right">
+      <button class="vv-btn is-tiny" @click="limit += 60">显示更多（还有 {{ filtered.length - shown.length }} 条）</button>
     </div>
   </div>
 </template>

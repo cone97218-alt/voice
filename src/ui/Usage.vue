@@ -147,9 +147,13 @@ async function clearLedger(): Promise<void> {
     return;
   }
   confirmClear.value = false;
-  await ledgerClear();
-  toast('success', '用量记录已清零');
-  await reload();
+  try {
+    await ledgerClear();
+    toast('success', '用量记录已清零');
+    await reload();
+  } catch (error) {
+    toast('error', error instanceof Error ? error.message : String(error));
+  }
 }
 
 function nameOf(id: string): string {

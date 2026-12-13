@@ -6,6 +6,7 @@ import { hostDocument, hostWindow } from './core/env';
 import { getSettings, onSettingsChange } from './core/settings';
 import { bootstrapEngines } from './engines';
 import { app, normalizePage, restoreUi } from './state/app';
+import { removeCustomCss } from './state/theme';
 import { createApi, emitSettings, notifyOpen, notifyReady, type OpenOptions, type VoiceApi } from './api';
 import { attachStory, detachStory, refreshStory } from './core/story';
 import { attachOutgoing, detachOutgoing, stripChat } from './core/outgoing';
@@ -178,6 +179,7 @@ function mount(): Runtime {
     }
     detachStory();
     detachOutgoing();
+    removeCustomCss();
     api.dispose();
     if ((hostWindow as any).STVoice === api) delete (hostWindow as any).STVoice;
     if ((hostWindow as any)[RT_KEY] === dispose) delete (hostWindow as any)[RT_KEY];
@@ -195,6 +197,11 @@ function mount(): Runtime {
   }
   notifyReady();
 
+  // 正文配音与发送前清理只在真正挂载新实例时绑定，避免同 build 复用时重复挂载无法清理
+  attachStory();
+  attachOutgoing();
+  void autoCheckOnStart();
+
   console.log(`%c[voice]%c v${VERSION} · build ${BUILD}`, 'color:#ff9d7a;font-weight:600', 'color:#888');
   return { dispose };
 }
@@ -203,14 +210,6 @@ bootstrapEngines();
 getSettings();
 restoreUi();
 mount();
-// 正文配音：把台词换成声波按钮（开关在 设置 → 正文配音；关着就什么都不做）
-attachStory();
-// 发给模型的副本：旧楼层只留译文（照小手机的 stripVoice，默认开）
-attachOutgoing();
-// 提示词：v0.3.0 起**不再往酒馆的聊天提示词里塞任何东西**（"随正文输出"方案作废）。
-// 「提示词」页里那几块只在用户点「标注本楼」时，作为 system 发给文字模型（core/model.ts）。
-// 装了「启动时自动检查更新」就在后台问一句 GitHub（只提示，不自动替换）
-void autoCheckOnStart();
 /**
  * 酒馆的 manifest 式生成拦截器（`generate_interceptor`）要找的是全局函数。
  * 我们是以全局脚本加载的，正常情况下用不到；但有的整合版会统一转发，

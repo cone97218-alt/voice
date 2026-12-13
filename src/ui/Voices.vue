@@ -97,10 +97,10 @@ const editLangOptions = computed(() => {
 });
 const editGenderOptions = computed(() => [{ value: '', label: '不指定' }, ...GENDERS.map(([id, label]) => ({ value: id, label }))]);
 const editAgeOptions = computed(() => [{ value: '', label: '不指定' }, ...AGES.map(([id, label]) => ({ value: id, label }))]);
-const roleOptions = computed(() => [
-  { value: '', label: '谁都能用（进随机库）' },
-  ...settings.value.roles.map((role) => ({ value: role.name, label: `${role.name} 专用` })),
-]);
+const roleOptions = computed(() => {
+  const names = [...new Set(settings.value.roles.map((role) => role.name).filter(Boolean))];
+  return [{ value: '', label: '谁都能用（进随机库）' }, ...names.map((name) => ({ value: name, label: `${name} 专用` }))];
+});
 
 const filteredFavorites = computed(() => {
   const key = favQuery.value.trim().toLowerCase();
@@ -178,12 +178,12 @@ async function auditionOne(target: { engine: string; voice: string; lang?: strin
 
 /** 收藏：写进库 → 跳到音色库 → 立刻展开这一行的编辑表单 */
 async function favorite(item: { id: string; name: string; info?: string }): Promise<void> {
-  const [engine, ...rest] = item.id.includes(':') ? item.id.split(':') : [engineId.value, item.id];
-  const voice = rest.join(':') || item.id;
+  const engine = engineId.value;
+  const voice = item.id;
   try {
-    const existed = favorites.value.some((row) => row.engine === (engine || engineId.value) && row.voice === voice);
+    const existed = favorites.value.some((row) => row.engine === engine && row.voice === voice);
     const row = await addFavorite({
-      engine: engine || engineId.value,
+      engine,
       voice,
       source: item.name,
       name: item.name,
@@ -271,6 +271,7 @@ async function importLibrary(event: Event): Promise<void> {
     const parsed = JSON.parse(await file.text());
     const list: any[] = Array.isArray(parsed?.rows) ? parsed.rows : [];
     if (!list.length) throw new Error('这个文件里没有音色');
+    let imported = 0;
     for (const raw of list) {
       if (!raw?.engine || !raw?.voice) continue;
       await saveFavorite({
@@ -283,12 +284,15 @@ async function importLibrary(event: Event): Promise<void> {
         tags: Array.isArray(raw.tags) ? raw.tags.map(String) : [],
         lang: String(raw.lang || ''),
         group: String(raw.group || ''),
+        gender: String(raw.gender || ''),
+        age: String(raw.age || ''),
         exclusiveTo: String(raw.exclusiveTo || ''),
         at: Number(raw.at) || Date.now(),
       });
+      imported += 1;
     }
     await reload();
-    toast('success', `导入 ${list.length} 条`);
+    toast('success', `导入 ${imported} 条`);
   } catch (error) {
     toast('error', error instanceof Error ? error.message : String(error));
   }

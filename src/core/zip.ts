@@ -45,7 +45,7 @@ export function makeZip(entries: ZipEntry[]): Blob {
     const lv = new DataView(local.buffer);
     lv.setUint32(0, 0x04034b50, true);
     lv.setUint16(4, 20, true);
-    lv.setUint16(6, 0, true);
+    lv.setUint16(6, 0x0800, true); // UTF-8 文件名标志位
     lv.setUint16(8, 0, true); // store
     lv.setUint16(10, time, true);
     lv.setUint16(12, date, true);
@@ -63,7 +63,7 @@ export function makeZip(entries: ZipEntry[]): Blob {
     cv.setUint32(0, 0x02014b50, true);
     cv.setUint16(4, 20, true);
     cv.setUint16(6, 20, true);
-    cv.setUint16(8, 0, true);
+    cv.setUint16(8, 0x0800, true); // UTF-8 文件名标志位
     cv.setUint16(10, 0, true);
     cv.setUint16(12, time, true);
     cv.setUint16(14, date, true);

@@ -1,3 +1,4 @@
+import { request } from '../core/http';
 import type { Balance, EngineContext, EngineDef, VoiceItem } from './types';
 
 /**
@@ -53,11 +54,10 @@ function formatOf(conn: Record<string, any>): string {
   return String(conn?.params?.output_format || conn?.params?.format || 'mp3_44100_128');
 }
 
-/** 格式名 → 容器 / 采样率（`pcm_44100` → wav 44100；`ulaw_8000` → wav 8000） */
+/** 格式名 → 容器 / 采样率（`pcm_44100` → pcm 44100；`ulaw_8000` → ulaw 8000，交给 toBlob 解码封 WAV） */
 export function formatParts(format: string): { family: string; sampleRate: number } {
-  const [head, rate] = String(format || '').split('_');
-  const family = head === 'pcm' ? 'pcm' : head === 'ulaw' || head === 'alaw' ? 'pcm' : head;
-  return { family: family || 'mp3', sampleRate: Number(rate) || 44100 };
+  const [head, rate] = String(format || '').toLowerCase().split('_');
+  return { family: head || 'mp3', sampleRate: Number(rate) || 44100 };
 }
 
 const isV4 = (model: string): boolean => /^eleven_v4/.test(model);
@@ -172,7 +172,7 @@ export const elevenEngine: EngineDef<Record<string, any>> = {
       text,
     };
     // 语言码：multilingual_v2 不认，别的模型才发
-    const language = String(req.language || '').trim().split(/[-_]/)[0];
+    const language = String(req.language || '').trim().toLowerCase().split(/[-_]/)[0];
     if (language && /^[a-z]{2,3}$/.test(language) && model !== 'eleven_multilingual_v2') body.language_code = language;
 
     const seed = Number(params.seed) || 0;
@@ -209,7 +209,7 @@ export const elevenEngine: EngineDef<Record<string, any>> = {
     const url = new URL(`${base}/v2/voices`);
     url.searchParams.set('page_size', '100');
     if (query.trim()) url.searchParams.set('search', query.trim());
-    const response = await fetch(url.toString(), { headers: { 'xi-api-key': ctx.key || '' }, signal: ctx.signal });
+    const response = await request(url.toString(), { headers: { 'xi-api-key': ctx.key || '' }, signal: ctx.signal });
     if (!response.ok) throw new Error(`读取音色失败：${response.status}`);
     const data = (await response.json()) as any;
     const list = Array.isArray(data?.voices) ? data.voices : [];
@@ -231,7 +231,7 @@ export const elevenEngine: EngineDef<Record<string, any>> = {
 
   async balance(conn, ctx: EngineContext): Promise<Balance> {
     const base = baseOf(conn);
-    const response = await fetch(`${base}/v1/user/subscription`, { headers: { 'xi-api-key': ctx.key || '' }, signal: ctx.signal });
+    const response = await request(`${base}/v1/user/subscription`, { headers: { 'xi-api-key': ctx.key || '' }, signal: ctx.signal });
     if (!response.ok) throw new Error(`查余额失败：${response.status}`);
     const data = (await response.json()) as any;
     const used = Number(data?.character_count) || 0;

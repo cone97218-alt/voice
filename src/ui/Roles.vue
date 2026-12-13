@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { audition, voiceStatus } from '@/core/tts';
-import { currentCardId, currentCharacterName, currentChatId } from '@/core/env';
+import { currentCardId, currentCharacterName, currentChatId, getSTContext, hostDocument } from '@/core/env';
 import { roleLayers, testLineFor, updateSettings, visibleRoles, type RoleBinding, type RoleScope } from '@/core/settings';
 import { app, playBlob, stopAudio, toast } from '@/state/app';
 import { useSettings } from '@/state/useSettings';
@@ -28,9 +28,40 @@ import Icon from './Icon.vue';
  */
 
 const settings = useSettings();
+const modalLayer = (hostDocument.querySelector('.vv-root') as HTMLElement | null) || hostDocument.body;
 
-/** 当前现场：换聊天 / 换角色卡后列表要跟着变，所以每次求值都重新取 */
-const where = computed(() => ({ cardId: currentCardId(), chatId: currentChatId() }));
+/** 当前现场：宿主的 chatId/cardId 不是 Vue 响应式对象，切聊天或打开面板时推一次 tick 强制重算 */
+const contextTick = ref(0);
+const where = computed(() => {
+  void contextTick.value;
+  return { cardId: currentCardId(), chatId: currentChatId() };
+});
+watch(
+  () => app.open,
+  (opened) => {
+    if (opened) contextTick.value += 1;
+  },
+);
+let offChatChange: (() => void) | null = null;
+onMounted(() => {
+  const ctx = getSTContext() as any;
+  const eventName = ctx?.eventTypes?.CHAT_CHANGED;
+  if (ctx?.eventSource?.on && typeof eventName === 'string') {
+    const handler = (): void => {
+      contextTick.value += 1;
+    };
+    const off = ctx.eventSource.on(eventName, handler);
+    offChatChange = typeof off === 'function' ? off : () => ctx.eventSource.removeListener?.(eventName, handler);
+  }
+});
+onBeforeUnmount(() => {
+  offChatChange?.();
+  offChatChange = null;
+  if (pressTimer) {
+    clearTimeout(pressTimer);
+    pressTimer = null;
+  }
+});
 const list = computed(() => visibleRoles(where.value, settings.value.roles));
 const readyCount = computed(() => list.value.filter((role) => voiceStatus(role.name).ready).length);
 
@@ -369,33 +400,35 @@ function statusOf(name: string): string {
     </div>
   </div>
 
-  <!-- 行内动作卡：长按或点 ⋯ 打开；删除要再点一次（不带原生 confirm） -->
-  <div v-if="menu" class="vv-modal-wrap" @click.self="closeMenu">
-    <div class="vv-action-card">
-      <div class="vv-card-head">
-        <span class="vv-card-title">{{ menu.role.name }}</span>
-        <span class="vv-scope" :class="`is-${menu.role.scope}`">{{ SCOPE_TEXT[menu.role.scope] }}</span>
-        <span class="vv-spacer" />
-        <button class="vv-btn is-icon is-ghost" title="关闭" @click="closeMenu">
-          <Icon name="close" :size="14" />
+  <!-- 行内动作卡：Teleport 到 .vv-root 避免被 .vv-body-inner 的 transform 裁切错位 -->
+  <Teleport :to="modalLayer">
+    <div v-if="menu" class="vv-modal-wrap" @click.self="closeMenu">
+      <div class="vv-action-card">
+        <div class="vv-card-head">
+          <span class="vv-card-title">{{ menu.role.name }}</span>
+          <span class="vv-scope" :class="`is-${menu.role.scope}`">{{ SCOPE_TEXT[menu.role.scope] }}</span>
+          <span class="vv-spacer" />
+          <button class="vv-btn is-icon is-ghost" title="关闭" @click="closeMenu">
+            <Icon name="close" :size="14" />
+          </button>
+        </div>
+        <p class="vv-hint">{{ statusOf(menu.role.name) || `${menu.role.voice} · ${menu.role.language}` }}</p>
+        <button class="vv-btn" @click="menuPreview">
+          <Icon name="play" :size="12" />
+          试听这一句
         </button>
+        <button class="vv-btn" @click="menuEdit">
+          <Icon name="sliders" :size="12" />
+          修改设置
+        </button>
+        <button class="vv-btn is-ghost is-danger" @click="menuDelete">
+          <Icon name="trash" :size="12" />
+          {{ menu.confirmDelete ? '再点一次：真的删掉' : '删除这个人' }}
+        </button>
+        <p class="vv-hint">删除只影响这一档的记录，用着它的角色不受影响。</p>
       </div>
-      <p class="vv-hint">{{ statusOf(menu.role.name) || `${menu.role.voice} · ${menu.role.language}` }}</p>
-      <button class="vv-btn" @click="menuPreview">
-        <Icon name="play" :size="12" />
-        试听这一句
-      </button>
-      <button class="vv-btn" @click="menuEdit">
-        <Icon name="sliders" :size="12" />
-        修改设置
-      </button>
-      <button class="vv-btn is-ghost is-danger" @click="menuDelete">
-        <Icon name="trash" :size="12" />
-        {{ menu.confirmDelete ? '再点一次：真的删掉' : '删除这个人' }}
-      </button>
-      <p class="vv-hint">删除只影响这一档的记录，用着它的角色不受影响。</p>
     </div>
-  </div>
+  </Teleport>
 
   <p v-if="list.some((role) => layerHint(role.name))" class="vv-hint" style="padding: 4px 4px 0">
     <Icon name="info" :size="11" />

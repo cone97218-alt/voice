@@ -94,7 +94,7 @@ const EMOTION_WORDS: Record<string, string[]> = {
 
 /** 角色语言（zh / ja…）→ `language_boost` 枚举。 */
 const LANGUAGES: Record<string, string> = {
-  zh: 'Chinese', yue: 'Yue', en: 'English', ja: 'Japanese', ko: 'Korean',
+  zh: 'Chinese', yue: 'Chinese,Yue', en: 'English', ja: 'Japanese', ko: 'Korean',
   ru: 'Russian', es: 'Spanish', fr: 'French', de: 'German', pt: 'Portuguese',
   it: 'Italian', ar: 'Arabic', th: 'Thai', vi: 'Vietnamese', id: 'Indonesian',
   hi: 'Hindi', tr: 'Turkish', nl: 'Dutch', uk: 'Ukrainian', pl: 'Polish',
@@ -273,7 +273,7 @@ export const minimaxEngine: EngineDef<MiniConn> = {
     const model = req.model || conn.model;
     if (req.text.length > 10000) throw new Error('这一段超过 10000 字，请按台词分段提交');
 
-    const emotion = String(p.emotion || '') || miniEmotion(req.emotion || '', model);
+    const emotion = (p.emotion ? gateEmotion(String(p.emotion), model) : '') || miniEmotion(req.emotion || '', model);
     const language = p.languageBoost && p.languageBoost !== 'auto'
       ? p.languageBoost
       : LANGUAGES[String(req.language || '').toLowerCase()] || 'auto';
@@ -301,13 +301,15 @@ export const minimaxEngine: EngineDef<MiniConn> = {
       language_boost: language,
     };
 
-    // 声音效果器：只有用户动过才发，免得白白多一组参数
-    const modify: Record<string, unknown> = {};
-    if (p.soundEffects) modify.sound_effects = p.soundEffects;
-    if (Number(p.modifyPitch)) modify.pitch = p.modifyPitch;
-    if (Number(p.modifyIntensity)) modify.intensity = p.modifyIntensity;
-    if (Number(p.modifyTimbre)) modify.timbre = p.modifyTimbre;
-    if (Object.keys(modify).length) body.voice_modify = modify;
+    // 声音效果器：只有用户动过且非 PCM 格式才发（官方限制 voice_modify 仅支持非流式 mp3/wav/flac）
+    if (p.format !== 'pcm') {
+      const modify: Record<string, unknown> = {};
+      if (p.soundEffects) modify.sound_effects = p.soundEffects;
+      if (Number(p.modifyPitch)) modify.pitch = p.modifyPitch;
+      if (Number(p.modifyIntensity)) modify.intensity = p.modifyIntensity;
+      if (Number(p.modifyTimbre)) modify.timbre = p.modifyTimbre;
+      if (Object.keys(modify).length) body.voice_modify = modify;
+    }
 
     return {
       url: withGroup(`${baseOf(conn)}/v1/t2a_v2`, conn),

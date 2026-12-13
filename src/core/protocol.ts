@@ -219,15 +219,20 @@ function withTagFields(source: string, line: DialogueLine): DialogueLine {
   return fixed;
 }
 
-/** 译文是不是已经写在前面了（配对格式那句话 / 自由正文里标签前那句引号） */
+/** 译文是不是已经写在前面了（配对格式那句话 / 自由正文里标签前那句引号；忽略句末标点差异） */
 export function translationShownBefore(prefix: string, translation: string): boolean {
+  const stripEnd = (value: string): string => value.replace(/[。！？!?…~～，,、.\s]+$/g, '');
   const said = String(translation || '').trim();
   if (!said) return true;
   const text = String(prefix || '').trim();
   if (!text) return false;
   if (text.endsWith(said)) return true;
+  const saidCore = stripEnd(said);
+  if (saidCore && stripEnd(text).endsWith(saidCore)) return true;
   const quoted = /[“"「『＂]([^”"」』＂]{1,2000})[”"」』＂]\s*$/.exec(text);
-  return !!quoted && quoted[1].trim() === said;
+  if (!quoted) return false;
+  const q = quoted[1].trim();
+  return q === said || (!!saidCore && stripEnd(q) === saidCore);
 }
 
 /** 心声是不是已经写在情绪里了（用户要求：前缀保持「心声·」，不要换成别的写法） */
@@ -577,15 +582,22 @@ export function parsePlanRows(reply: string, format: string): PlanRow[] {
     const line = raw.trim();
     if (!line || /^无[。.]?$/.test(line)) continue;
     const arrow = line.match(/^\s*(?:[-*•·]|\d+[.、)）])?\s*(.+?)\s*(?:⇒|=>|→|➡)\s*(.+?)\s*$/);
-    if (!arrow) continue;
+    if (!arrow) {
+      // 允许无锚点的独立氛围音行（如 `<ambience>雨声</ambience>`）
+      const soloAudio = [...line.matchAll(/<(ambience)\b[^>]*>[\s\S]*?<\/\1\s*>/gi)].map((match) => match[0]);
+      if (soloAudio.length) rows.push({ said: '', audio: soloAudio });
+      continue;
+    }
     const said = bareSaid(arrow[1]);
-    if (!said) continue;
     const right = arrow[2];
-    const tts = right.match(/<(?:i-)?tts\b[^>]*>[\s\S]*?<\/(?:i-)?tts>/i)?.[0] || '';
     const audio = [...right.matchAll(/<(sfx|ambience)\b[^>]*>[\s\S]*?<\/\1\s*>/gi)].map((match) => match[0]);
+    // 保留完整配音片段（含前导“译文”及长句拆出的多组标签），只剥掉同行的音效标签
+    const voiceRaw = right.replace(/<(sfx|ambience)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '').trim();
+    const tts = /<(?:i-)?tts\b[^>]*>[\s\S]*?<\/(?:i-)?tts>/i.test(voiceRaw) ? voiceRaw : '';
     // 配音标签必须能被当前格式（或自由格式）读出来，否则不拿它去覆盖原文
     if (tts && !parseDialogue(tts, format).length && !parseDialogue(tts, FREE_FORMAT).length) continue;
     if (!tts && !audio.length) continue;
+    if (!said && !audio.some((tag) => /^<ambience/i.test(tag))) continue;
     const row: PlanRow = { said };
     if (tts) row.voice = tts;
     if (audio.length) row.audio = audio;
@@ -594,10 +606,11 @@ export function parsePlanRows(reply: string, format: string): PlanRow[] {
   return rows;
 }
 
-/** 原句在原文里的位置：先精确找，再去掉句末标点找，最后用「整句引号内容」匹配 */
-function findPhrase(source: string, said: string, from: number): [number, number] | null {
+/** 原句在原文里的位置：先精确找，再去掉句末标点找，最后用「整句引号内容」匹配；跳过已占用区间 */
+function findPhrase(source: string, said: string, from: number, taken: Array<[number, number]> = []): [number, number] | null {
   const text = String(said || '').trim();
   if (!text) return null;
+  const isTaken = (a: number, b: number): boolean => taken.some(([x, y]) => a < y && b > x);
   const tries = [text, text.replace(/[。！？!?…~～，,、]+$/, '')].filter(Boolean);
   for (const needle of tries) {
     for (let at = source.indexOf(needle, from); at >= 0; at = source.indexOf(needle, at + 1)) {
@@ -610,19 +623,19 @@ function findPhrase(source: string, said: string, from: number): [number, number
         a -= 1;
         b += 2;
       }
-      // 不要落到一个已经存在的标签里面
-      if (insideTag(source, a)) continue;
+      // 不要落到一个已经存在的标签里面，也不要重复命中已占用区间
+      if (insideTag(source, a) || isTaken(a, b)) continue;
       return [a, b];
     }
   }
-  // 引号里的内容（去掉空白后完全一样）也算匹配，但必须唯一
+  // 引号里的内容（去掉空白后完全一样）也算匹配，但必须唯一（仅统计未占用的候选）
   const compact = text.replace(/\s+/g, '');
   let found: [number, number] | null = null;
   for (const match of source.matchAll(/[“「『"]([^”」』"\n]+)[”」』"]/g)) {
     const a = match.index || 0;
     const b = a + match[0].length;
     if (match[1].replace(/\s+/g, '') !== compact) continue;
-    if (insideTag(source, a)) continue;
+    if (insideTag(source, a) || isTaken(a, b)) continue;
     if (found) return null;
     found = [a, b];
   }
@@ -630,22 +643,23 @@ function findPhrase(source: string, said: string, from: number): [number, number
   return found && found[0] < from ? null : found;
 }
 
-/** 这个位置是不是在 `<tts>…</tts>` 里面 */
+/** 这个位置是不是在 `<tts>…</tts>` 里面（忽略大小写） */
 function insideTag(source: string, at: number): boolean {
-  const before = source.slice(0, at);
-  const open = Math.max(before.lastIndexOf('<tts'), before.lastIndexOf('<i-tts'), before.lastIndexOf('<TTS'));
+  const before = source.slice(0, at).toLowerCase();
+  const open = Math.max(before.lastIndexOf('<tts'), before.lastIndexOf('<i-tts'));
   if (open < 0) return false;
   const close = Math.max(before.lastIndexOf('</tts>'), before.lastIndexOf('</i-tts>'));
   return open > close;
 }
 
 function tagEndAt(source: string, at: number): number {
-  const before = source.slice(0, at);
+  const lower = source.toLowerCase();
+  const before = lower.slice(0, at);
   const open = Math.max(before.lastIndexOf('<tts'), before.lastIndexOf('<i-tts'));
   if (open < 0) return at;
   let end = -1;
   for (const token of ['</tts>', '</i-tts>']) {
-    const close = source.indexOf(token, open);
+    const close = lower.indexOf(token, open);
     if (close >= 0 && (end < 0 || close + token.length < end)) end = close + token.length;
   }
   return end >= 0 ? end : at;
@@ -653,20 +667,25 @@ function tagEndAt(source: string, at: number): number {
 
 /**
  * 把模型给的标签补成**当前台词格式的完整写法**。
- * 模型有时只回 `<tts>角色|情绪|原文</tts>`（省掉标签前面那句译文），
- * 直接替换会把读者要看的中文吃掉；这里用解析出的字段按格式重拼一遍。
+ * 保留模型已写好的前导译文与拆句多组标签；模型只回 `<tts>角色|情绪|原文</tts>` 时按格式补出 `{译文}`。
  */
-function voicedOf(format: string, raw: string): { text: string; line: DialogueLine } | null {
-  const line = parseDialogue(raw, format)[0] || parseDialogue(raw, FREE_FORMAT)[0] || null;
-  if (!line) return null;
-  if (isFreeFormat(format)) return { text: raw, line };
-  const filled = formatExample(format, {
-    译文: line.translation || line.text,
-    角色: line.role,
-    情绪: line.emotion,
-    文本: line.text,
-  });
-  return { text: filled, line };
+function voicedOf(format: string, raw: string): { text: string; lines: DialogueLine[] } | null {
+  const matched = parseDialogue(raw, format);
+  if (matched.length) return { text: raw, lines: matched };
+  const free = parseDialogue(raw, FREE_FORMAT);
+  if (!free.length) return null;
+  if (isFreeFormat(format)) return { text: raw, lines: free };
+  const filled = free
+    .map((line) =>
+      formatExample(format, {
+        译文: line.translation || line.text,
+        角色: line.role,
+        情绪: line.emotion,
+        文本: line.text,
+      }),
+    )
+    .join('');
+  return { text: filled, lines: free };
 }
 
 export interface PlanResult {
@@ -694,7 +713,7 @@ export function applyPlan(
 ): PlanResult {
   const allowVoices = options.voices !== false;
   const allowSounds = options.sounds !== false;
-  const rows = parsePlanRows(reply, format).filter((row) => (row.voice ? allowVoices : true) && (row.audio ? allowSounds : true));
+  const rows = parsePlanRows(reply, format);
   const voiceRows = allowVoices ? rows.filter((row) => !!row.voice) : [];
   const audioRows = allowSounds ? rows.filter((row) => !!row.audio?.length) : [];
   const speakers = new Set<string>();
@@ -704,7 +723,7 @@ export function applyPlan(
   let unmatched = 0;
 
   for (const row of voiceRows) {
-    const found = findPhrase(source, row.said, cursor) || findPhrase(source, row.said, 0);
+    const found = findPhrase(source, row.said, cursor, taken) || findPhrase(source, row.said, 0, taken);
     if (!found) {
       unmatched += 1;
       continue;
@@ -719,7 +738,9 @@ export function applyPlan(
       unmatched += 1;
       continue;
     }
-    if (voiced.line.role) speakers.add(voiced.line.role);
+    for (const line of voiced.lines) {
+      if (line.role) speakers.add(line.role);
+    }
     const replacement = isFreeFormat(format) ? `${source.slice(start, end)}${voiced.text}` : voiced.text;
     taken.push([start, end]);
     voiceSpans.push({ start, end, text: replacement, said: row.said });
@@ -739,20 +760,29 @@ export function applyPlan(
 
   // 音效：在新文本里找原句；落在标签里就挪到标签结束之后
   const inserts: Array<[number, string]> = [];
+  const usedSpans = new Set<number>();
+  let audioCursor = 0;
   for (const row of audioRows) {
     const tags = row.audio || [];
     if (!tags.length) continue;
-    const spoken = voiceSpans.find((span) => span.said === row.said);
-    let pos = spoken?.newEnd ?? -1;
-    if (pos < 0) {
-      const found = findPhrase(text, row.said, 0);
-      pos = found ? found[1] : -1;
-      if (pos >= 0) {
-        const close = tagEndAt(text, pos);
-        if (insideTag(text, pos)) pos = close;
-        // 到句末标点之后再插，读起来自然
-        const tail = /^[。！？!?…~～，,、”"」』]?/.exec(text.slice(pos))?.[0] || '';
-        if (tail) pos += tail.length;
+    let pos = -1;
+    if (row.said && !/^(?:开头|开始|句首)$/.test(row.said)) {
+      const spanIndex = voiceSpans.findIndex((span, idx) => !usedSpans.has(idx) && span.said === row.said);
+      if (spanIndex >= 0) {
+        usedSpans.add(spanIndex);
+        pos = voiceSpans[spanIndex].newEnd ?? -1;
+      }
+      if (pos < 0) {
+        const found = findPhrase(text, row.said, audioCursor) || findPhrase(text, row.said, 0);
+        pos = found ? found[1] : -1;
+        if (pos >= 0) {
+          const close = tagEndAt(text, pos);
+          if (insideTag(text, pos)) pos = close;
+          // 到句末标点之后再插，读起来自然
+          const tail = /^[。！？!?…~～，,、”"」』]?/.exec(text.slice(pos))?.[0] || '';
+          if (tail) pos += tail.length;
+          if (pos > audioCursor) audioCursor = pos;
+        }
       }
     }
     if (pos < 0) {
@@ -838,15 +868,15 @@ function attr(text: string): string {
   return escapeHTML(String(text || ''));
 }
 
-/** 一条台词 → 声波按钮（只渲染按钮，译文留在正文里） */
+/** 一条台词 → 声波按钮（照小手机：只画 5 根声波，不带名字文字） */
 export function renderLine(line: DialogueLine, extra = ''): string {
   const label = line.role ? `${line.role}：${line.text}` : line.text;
   return (
     `<button type="button" class="vv-wave" data-vv-play="1" data-vv-role="${attr(line.role)}"` +
     ` data-vv-emotion="${attr(line.emotion)}" data-vv-text="${attr(line.text)}"` +
-    ` data-vv-state="ungenerated" title="${attr(label)}"${extra}>` +
-    `<span class="vv-wave-bars" aria-hidden="true"><i></i><i></i><i></i><i></i></span>` +
-    `<span class="vv-wave-text">${escapeHTML(line.role || '念一句')}</span></button>`
+    ` data-vv-state="ungenerated" title="${attr(label)}" aria-label="${attr(label)}"${extra}>` +
+    `<span class="vv-wave-bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>` +
+    `</button>`
   );
 }
 

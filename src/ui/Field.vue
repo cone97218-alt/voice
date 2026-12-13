@@ -23,7 +23,7 @@ const isColumn = computed(() => ['textarea', 'lines'].includes(props.field.type)
 function onInput(event: Event): void {
   const target = event.target as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
   const field = props.field;
-  if (field.type === 'number') {
+  if (field.type === 'number' || field.type === 'range') {
     const raw = target.value.trim();
     emit('update', raw === '' ? '' : Number(raw));
     return;

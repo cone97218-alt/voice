@@ -24,7 +24,7 @@ import type { EngineDef } from './types';
 
 const HOST = 'https://api.xiaomimimo.com';
 
-const MODELS = ['mimo-v2.5-tts', 'mimo-v2.5-voicedesign', 'mimo-v2.5-voiceclone'];
+const MODELS = ['mimo-v2.5-tts', 'mimo-v2.5-tts-voicedesign', 'mimo-v2.5-tts-voiceclone'];
 
 /** 内置音色（界面上按"音色 id · 说明"显示） */
 export const MIMO_VOICES: Array<[string, string]> = [
@@ -109,13 +109,19 @@ export const mimoEngine: EngineDef<Record<string, any>> = {
     }
     const format = String(conn?.params?.format || 'wav');
     const style = String(conn?.params?.style || '').trim();
+    const userPrompt =
+      mode === 'design'
+        ? [voice, style].filter(Boolean).join('\n')
+        : style || '按原声自然朗读，不要夸张';
+    const audio: Record<string, string> = { format };
+    if (mode !== 'design') audio.voice = voice;
     const body = {
       model,
       messages: [
-        { role: 'user', content: style || (mode === 'design' ? voice : '按原声自然朗读，不要夸张') },
+        { role: 'user', content: userPrompt },
         { role: 'assistant', content: said(req.text, req.emotion || '') },
       ],
-      audio: { format, voice },
+      audio,
     };
     return {
       url: `${baseOf(conn)}/v1/chat/completions`,

@@ -326,6 +326,10 @@
   border-bottom: 1px solid var(--vv-line);
 }
 
+.vv-root[data-layout='phone'] .vv-head {
+  padding-top: max(15px, env(safe-area-inset-top));
+}
+
 .vv-brand {
   display: flex;
   align-items: center;
@@ -2204,6 +2208,24 @@
   animation: vv-modal-in 0.22s var(--vv-ease);
 }
 
+.vv-action-card {
+  width: min(340px, calc(100% - 32px));
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  background: var(--vv-panel-solid);
+  border: 1px solid var(--vv-border);
+  border-radius: var(--vv-radius-panel);
+  box-shadow: var(--vv-shadow-panel);
+  animation: vv-modal-in 0.18s var(--vv-ease);
+}
+
+.vv-action-card > .vv-btn {
+  width: 100%;
+  justify-content: center;
+}
+
 @keyframes vv-modal-in {
   from {
     opacity: 0;
@@ -2223,6 +2245,10 @@
   gap: 10px;
   padding: 12px 12px 8px 16px;
   border-bottom: 1px solid var(--vv-line);
+}
+
+.vv-root[data-layout='phone'] .vv-modal-head {
+  padding-top: max(12px, env(safe-area-inset-top));
 }
 
 .vv-modal-title {
@@ -2330,124 +2356,195 @@
   line-height: 1.5;
 }
 
-.vv-wave {
+/* ── 正文声波按钮（完全照小手机 ST-iPhonie/style.css 复刻） ────────────────
+   只画 5 根声波，无外框无胶囊、不显示说话人名字；颜色全部跟随酒馆 SmartTheme：
+   - unbound     未绑音色：斜体色 60%，5 根柱子缩成 5 个小圆点
+   - ungenerated 未生成：  正文色半透明（柱子 opacity 0.55）
+   - ready       已生成未听：引号色 + 底部一个小圆点
+   - generating  生成中：  引号色 + 柱子呼吸起伏
+   - playing     正在播：  引号色 + 柱子律动跳动
+   - paused      已暂停：  引号色静止
+   - played      听过的：  下划线色 + 底部一条短横线 */
+.vv-wave,
+.mes_text .vv-wave {
+  --vv-wave-body: var(--SmartThemeBodyColor, var(--vv-text, currentColor));
+  --vv-wave-quote: var(--SmartThemeQuoteColor, var(--vv-accent, var(--vv-wave-body)));
+  --vv-wave-em: var(--SmartThemeEmColor, var(--vv-wave-body));
+  --vv-wave-under: var(--SmartThemeUnderlineColor, var(--vv-wave-em));
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  max-width: 100%;
-  padding: 7px 12px;
-  border: 1px solid var(--vv-accent-line);
-  border-radius: 999px;
-  background: var(--vv-accent-soft);
-  color: var(--vv-text);
+  justify-content: center;
+  vertical-align: middle;
+  width: 34px;
+  height: 28px;
+  min-height: 28px;
+  margin: 0 2px;
+  padding: 3px 5px;
   font: inherit;
-  font-size: 12px;
+  border: 0;
+  border-radius: 999px;
+  box-shadow: none;
+  background: transparent;
   cursor: pointer;
+  touch-action: manipulation;
+  color: color-mix(in srgb, var(--vv-wave-body) 50%, transparent);
+  transition: color 160ms, background 160ms;
 }
 
-.vv-wave:hover {
-  border-color: var(--vv-accent);
+@media (hover: hover) {
+  .vv-wave:hover .vv-wave-bars,
+  .mes_text .vv-wave:hover .vv-wave-bars {
+    transform: scale(1.12);
+  }
+}
+
+.vv-wave:focus-visible,
+.mes_text .vv-wave:focus-visible {
+  outline: 2px solid var(--vv-wave-quote);
+  outline-offset: 2px;
 }
 
 .vv-wave-bars {
   display: inline-flex;
-  align-items: flex-end;
-  gap: 2px;
-  height: 12px;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  width: 22px;
+  height: 20px;
   flex: none;
+  background: none;
+  box-shadow: none;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  transition: transform 0.22s cubic-bezier(0.3, 1.6, 0.5, 1);
 }
 
 .vv-wave-bars i {
-  width: 2px;
-  height: 6px;
-  border-radius: 1px;
-  background: var(--vv-accent);
+  display: block;
+  flex: 0 0 2.5px;
+  width: 2.5px;
+  height: 9px;
+  border-radius: 2px;
+  background: currentColor;
+  box-shadow: none;
+  border: 0;
+  margin: 0;
+  padding: 0;
+  transform-origin: center;
 }
 
 .vv-wave-bars i:nth-child(2) {
-  height: 11px;
+  height: 15px;
 }
 
 .vv-wave-bars i:nth-child(3) {
-  height: 8px;
+  height: 20px;
 }
 
 .vv-wave-bars i:nth-child(4) {
-  height: 4px;
+  height: 13px;
 }
 
-.vv-wave-text {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-/* ── 声波五态（正文里的按钮，§7-J8）：未生成 / 生成中 / 可播放 / 正在播 / 已播放 ── */
-
-.vv-wave[data-vv-state='ungenerated'] {
-  border-style: dashed;
-  border-color: rgba(var(--vv-ink-rgb), 0.28);
-  background: transparent;
-  color: var(--vv-dim);
+.vv-wave-bars i:nth-child(5) {
+  height: 7px;
 }
 
-.vv-wave[data-vv-state='ungenerated'] .vv-wave-bars i {
-  background: rgba(var(--vv-ink-rgb), 0.35);
+.vv-wave[data-vv-state='unbound'],
+.mes_text .vv-wave[data-vv-state='unbound'] {
+  color: color-mix(in srgb, var(--vv-wave-em) 60%, transparent);
 }
 
-.vv-wave[data-vv-state='generating'] {
-  border-color: var(--vv-accent-line);
-  color: var(--vv-accent);
+.vv-wave[data-vv-state='unbound'] .vv-wave-bars i,
+.mes_text .vv-wave[data-vv-state='unbound'] .vv-wave-bars i {
+  height: 3px !important;
+  flex-basis: 3px;
+  width: 3px;
+  border-radius: 50%;
 }
 
-.vv-wave[data-vv-state='generating'] .vv-wave-bars i {
-  animation: vv-wave-bounce 0.9s ease-in-out infinite;
+.vv-wave[data-vv-state='ungenerated'] .vv-wave-bars i,
+.mes_text .vv-wave[data-vv-state='ungenerated'] .vv-wave-bars i {
+  opacity: 0.55;
 }
 
-.vv-wave[data-vv-state='generating'] .vv-wave-bars i:nth-child(2) {
-  animation-delay: 0.12s;
+.vv-wave[data-vv-state='ready'],
+.mes_text .vv-wave[data-vv-state='ready'] {
+  color: var(--vv-wave-quote);
+  background: radial-gradient(circle, currentColor 0 1.6px, transparent 2px) center bottom 1px / 4px 4px no-repeat;
 }
 
-.vv-wave[data-vv-state='generating'] .vv-wave-bars i:nth-child(3) {
-  animation-delay: 0.24s;
+.vv-wave[data-vv-state='playing'],
+.vv-wave[data-vv-state='generating'],
+.vv-wave[data-vv-state='paused'],
+.mes_text .vv-wave[data-vv-state='playing'],
+.mes_text .vv-wave[data-vv-state='generating'],
+.mes_text .vv-wave[data-vv-state='paused'] {
+  color: var(--vv-wave-quote);
 }
 
-.vv-wave[data-vv-state='generating'] .vv-wave-bars i:nth-child(4) {
-  animation-delay: 0.36s;
+.vv-wave[data-vv-state='generating'] .vv-wave-bars i,
+.mes_text .vv-wave[data-vv-state='generating'] .vv-wave-bars i {
+  animation: vv-wave-think 1s ease-in-out infinite;
 }
 
-@keyframes vv-wave-bounce {
+.vv-wave[data-vv-state='generating'] .vv-wave-bars i:nth-child(2n),
+.mes_text .vv-wave[data-vv-state='generating'] .vv-wave-bars i:nth-child(2n) {
+  animation-delay: -0.5s;
+}
+
+.vv-wave[data-vv-state='playing'] .vv-wave-bars i,
+.mes_text .vv-wave[data-vv-state='playing'] .vv-wave-bars i {
+  animation: vv-wave-play 0.72s ease-in-out infinite;
+}
+
+.vv-wave[data-vv-state='playing'] .vv-wave-bars i:nth-child(2),
+.mes_text .vv-wave[data-vv-state='playing'] .vv-wave-bars i:nth-child(2) {
+  animation-delay: -0.18s;
+}
+
+.vv-wave[data-vv-state='playing'] .vv-wave-bars i:nth-child(3),
+.mes_text .vv-wave[data-vv-state='playing'] .vv-wave-bars i:nth-child(3) {
+  animation-delay: -0.36s;
+}
+
+.vv-wave[data-vv-state='playing'] .vv-wave-bars i:nth-child(4),
+.mes_text .vv-wave[data-vv-state='playing'] .vv-wave-bars i:nth-child(4) {
+  animation-delay: -0.12s;
+}
+
+.vv-wave[data-vv-state='playing'] .vv-wave-bars i:nth-child(5),
+.mes_text .vv-wave[data-vv-state='playing'] .vv-wave-bars i:nth-child(5) {
+  animation-delay: -0.44s;
+}
+
+.vv-wave[data-vv-state='played'],
+.mes_text .vv-wave[data-vv-state='played'] {
+  color: var(--vv-wave-under);
+  background: linear-gradient(currentColor, currentColor) center bottom 2px / 16px 2px no-repeat;
+}
+
+@keyframes vv-wave-think {
+  50% {
+    transform: scaleY(0.45);
+  }
+}
+
+@keyframes vv-wave-play {
   0%,
   100% {
-    transform: scaleY(0.6);
+    transform: scaleY(0.42);
   }
   50% {
-    transform: scaleY(1.4);
+    transform: scaleY(1.12);
   }
 }
 
-.vv-wave[data-vv-state='playing'] {
-  border-color: var(--vv-accent);
-  background: var(--vv-accent);
-  color: var(--vv-strong-text);
-}
-
-.vv-wave[data-vv-state='playing'] .vv-wave-bars i {
-  background: currentColor;
-}
-
-.vv-wave[data-vv-state='played'] {
-  border-color: transparent;
-  background: transparent;
-  color: var(--vv-accent);
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-
-/* 聊天楼层里的声波小一点，别把正文顶开 */
-.mes_text .vv-wave {
-  padding: 3px 8px;
-  font-size: 11.5px;
-  vertical-align: middle;
+/* 关掉律动动画：柱子不动（省电 / 看不惯） */
+.vv-wave.is-still .vv-wave-bars i,
+.mes_text .vv-wave.is-still .vv-wave-bars i {
+  animation: none !important;
+  transition: none;
 }
 
 /* 长列表虚拟化：屏幕外的行不参与布局和绘制（横向窗口/分页是另一层保险）。
@@ -2457,99 +2554,13 @@
   content-visibility: auto;
   contain-intrinsic-size: auto 52px;
 }
-/* ── 聊天里的注入元素：自带一份最小变量集（v0.2.21） ────────────────────
-   `.vv-wave` 等用的是 `--vv-*`，那些变量**只定义在 `.vv-root` 上**；
-   正文在 `.vv-root` 外面，所以以前这些 var() 全是未定义 → 边框/底色/文字色
-   整条声明失效，聊天里的声波就只剩一行秃文字、四根小柱子是透明的。
-   这里给聊天作用域一份只靠 currentColor + 一个强调色的兜底，日夜主题都看得见。 */
-.mes_text .vv-wave,
+
 .mes_text .vv-sfx {
   --vv-accent: #ff9d7a;
   --vv-accent-line: rgba(255, 157, 122, 0.42);
   --vv-accent-soft: rgba(255, 157, 122, 0.14);
   --vv-text: currentColor;
   --vv-dim: currentColor;
-}
-
-/* 聊天楼层里的声波小一点，别把正文顶开 */
-.mes_text .vv-wave {
-  padding: 3px 8px;
-  font-size: 11.5px;
-  vertical-align: middle;
-}
-
-/* 五态在聊天里重写一遍：不再依赖 --vv-ink-rgb / --vv-strong-text */
-.mes_text .vv-wave[data-vv-state='ungenerated'] {
-  border-style: dashed;
-  border-color: currentColor;
-  background: transparent;
-  color: inherit;
-  opacity: 0.62;
-}
-
-.mes_text .vv-wave[data-vv-state='ungenerated'] .vv-wave-bars i {
-  background: currentColor;
-}
-
-.mes_text .vv-wave[data-vv-state='generating'] {
-  border-color: rgba(255, 157, 122, 0.5);
-  color: #ff9d7a;
-}
-
-.mes_text .vv-wave[data-vv-state='generating'] .vv-wave-bars i {
-  background: #ff9d7a;
-}
-
-/* 正在播：强调色填满，字反过来用深色（浅橙上只有深字看得清） */
-.mes_text .vv-wave[data-vv-state='playing'] {
-  border-color: #ff9d7a;
-  background: #ff9d7a;
-  color: #241014;
-}
-
-.mes_text .vv-wave[data-vv-state='playing'] .vv-wave-bars i {
-  background: #241014;
-}
-
-.mes_text .vv-wave[data-vv-state='played'] {
-  border-color: transparent;
-  background: transparent;
-  color: #ff9d7a;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-
-.mes_text .vv-wave[data-vv-state='played'] .vv-wave-bars i,
-.mes_text .vv-wave[data-vv-state='ready'] .vv-wave-bars i {
-  background: #ff9d7a;
-}
-
-/* 未绑定音色 / 暂停：两种情况都要和"未生成"区分开 */
-.mes_text .vv-wave[data-vv-state='unbound'] {
-  border-style: dotted;
-  border-color: currentColor;
-  background: transparent;
-  color: inherit;
-  opacity: 0.42;
-}
-
-.mes_text .vv-wave[data-vv-state='unbound'] .vv-wave-bars i {
-  background: currentColor;
-}
-
-.mes_text .vv-wave[data-vv-state='paused'] {
-  border-color: rgba(255, 157, 122, 0.5);
-  background: rgba(255, 157, 122, 0.1);
-  color: #ff9d7a;
-}
-
-/* 关掉律动动画：柱子不动（省电 / 看不惯） */
-.mes_text .vv-wave.is-still .vv-wave-bars i,
-.mes_text .vv-wave.is-still .vv-wave-bars i:nth-child(2),
-.mes_text .vv-wave.is-still .vv-wave-bars i:nth-child(3),
-.mes_text .vv-wave.is-still .vv-wave-bars i:nth-child(4) {
-  animation: none !important;
-  transition: none;
 }
 
 /* ── 楼层「配音」按钮已删除（v0.4.0：楼层只留一个 CC 按钮） ───────────── */
@@ -2673,22 +2684,40 @@
   color: rgba(255, 255, 255, 0.45);
 }
 
-/* 浅色主题下聊天区也可能是浅底：给一层反向对比 */
+/* 跟随 voice 手动浅色主题（系统浅色时仅在未手动切深色时生效） */
+.vv-floor-menu[data-vv-theme='light'] {
+  background: #fbf8f3;
+  border-color: rgba(38, 32, 28, 0.12);
+  color: #2b2521;
+  box-shadow: 0 20px 48px -20px rgba(54, 42, 32, 0.35);
+}
+.vv-floor-menu[data-vv-theme='light'] .vv-floor-head,
+.vv-floor-menu[data-vv-theme='light'] .vv-floor-text small {
+  color: rgba(38, 32, 28, 0.5);
+}
+.vv-floor-menu[data-vv-theme='light'] .vv-floor-item:hover {
+  background: rgba(200, 97, 58, 0.12);
+}
+.vv-floor-menu[data-vv-theme='light'] .vv-floor-ico {
+  background: rgba(200, 97, 58, 0.12);
+  color: #c8613a;
+}
+
 @media (prefers-color-scheme: light) {
-  .vv-floor-menu {
+  .vv-floor-menu:not([data-vv-theme='dark']) {
     background: #fbf8f3;
     border-color: rgba(38, 32, 28, 0.12);
     color: #2b2521;
     box-shadow: 0 20px 48px -20px rgba(54, 42, 32, 0.35);
   }
-  .vv-floor-menu .vv-floor-head,
-  .vv-floor-menu .vv-floor-text small {
+  .vv-floor-menu:not([data-vv-theme='dark']) .vv-floor-head,
+  .vv-floor-menu:not([data-vv-theme='dark']) .vv-floor-text small {
     color: rgba(38, 32, 28, 0.5);
   }
-  .vv-floor-menu .vv-floor-item:hover {
+  .vv-floor-menu:not([data-vv-theme='dark']) .vv-floor-item:hover {
     background: rgba(200, 97, 58, 0.12);
   }
-  .vv-floor-menu .vv-floor-ico {
+  .vv-floor-menu:not([data-vv-theme='dark']) .vv-floor-ico {
     background: rgba(200, 97, 58, 0.12);
     color: #c8613a;
   }
@@ -2865,13 +2894,6 @@
   width: 0 !important;
   height: 0 !important;
   display: none !important;
-}
-
-/* v0.3.3：Toast 提醒加宽（用户：手机端提示被挤成两行）。
-   宿主 toastr 的默认宽度只有 300px，中文一句就换行；这里放宽并允许窄屏自适应。 */
-#toast-container > div {
-  width: 380px !important;
-  max-width: calc(100vw - 24px) !important;
 }
 
 /* v0.4.0：楼层只保留一个 CC 按钮（旧的「配音」按钮已删除，升级后残留由 story.ts 清掉）。 */

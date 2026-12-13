@@ -1,4 +1,5 @@
-import { activeDialogueFormat, getSettings, parseAliases, type RoleBinding } from './settings';
+import { currentCardId, currentChatId, hostWindow } from './env';
+import { activeDialogueFormat, getSettings, parseAliases, visibleRoles, type RoleBinding } from './settings';
 import { fillPrompt, loadRules, rulesFor } from './promptRules';
 import { formatExample } from './protocol';
 import { listSounds } from './sounds';
@@ -183,9 +184,13 @@ function migrateFactoryBlock(block: PromptBlock): PromptBlock {
   return markers.some((marker) => block.text.includes(marker)) ? { ...def } : block;
 }
 
+function storage(): Storage {
+  return hostWindow.localStorage || localStorage;
+}
+
 export function loadBlocks(): PromptBlock[] {
   try {
-    const raw = localStorage.getItem(STORE_KEY) || localStorage.getItem(LEGACY_KEY);
+    const raw = storage().getItem(STORE_KEY) || storage().getItem(LEGACY_KEY);
     if (!raw) return DEFAULT_BLOCKS.map((block) => ({ ...block }));
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed) || !parsed.length) return DEFAULT_BLOCKS.map((block) => ({ ...block }));
@@ -200,7 +205,7 @@ export function loadBlocks(): PromptBlock[] {
 
 export function saveBlocks(blocks: PromptBlock[]): void {
   try {
-    localStorage.setItem(
+    storage().setItem(
       STORE_KEY,
       JSON.stringify(blocks.map(({ id, title, text, enabled }) => ({ id, title, text, enabled }))),
     );
@@ -277,7 +282,8 @@ export async function promptVars(story?: string): Promise<PromptVars> {
   } catch {
     sounds = [];
   }
-  const speakers = speakersIn(story, settings.roles);
+  const scoped = visibleRoles({ cardId: currentCardId(), chatId: currentChatId() }, settings.roles);
+  const speakers = speakersIn(story, scoped);
   const format = activeDialogueFormat();
   return {
     台词格式: format,

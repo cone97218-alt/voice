@@ -94,8 +94,14 @@ export function parseSounds(text: string): SoundTag[] {
   let match = TAG.exec(source);
   while (match) {
     const kind: SoundKind = match[1].toLowerCase() === 'ambience' ? 'ambience' : 'sfx';
-    const parts = String(match[2] || '').split('|');
-    const name = soundName(parts[0]);
+    const parts = String(match[2] || '').split(/[|｜]/);
+    const firstIsStop = kind === 'ambience' && stopsOf([parts[0]]);
+    const stop = firstIsStop || (kind === 'ambience' && stopsOf(parts.slice(1)));
+    const name = firstIsStop ? '' : soundName(parts[0]);
+    if (!name && !stop) {
+      match = TAG.exec(source);
+      continue;
+    }
     const describe = parts
       .slice(1)
       .map((part) => String(part || '').trim())
@@ -107,7 +113,7 @@ export function parseSounds(text: string): SoundTag[] {
       name,
       strength: strengthOf(parts.slice(1)),
       describe,
-      stop: kind === 'ambience' && stopsOf(parts.slice(1)),
+      stop,
       raw: match[0],
     });
     match = TAG.exec(source);
@@ -187,7 +193,10 @@ export function pickSound(rows: SoundRow[], name: string, options: PickOptions =
   if (wanted) {
     const same = pool.filter((row) => row.strength === wanted);
     if (same.length) pool = same;
-    else pool = pool.filter((row) => !row.strength);
+    else {
+      const neutral = pool.filter((row) => !row.strength);
+      if (neutral.length) pool = neutral;
+    }
   }
   const fresh = pool.filter((row) => row.id !== options.last);
   const list = fresh.length ? fresh : pool;

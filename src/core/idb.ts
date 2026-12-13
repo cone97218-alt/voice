@@ -21,11 +21,12 @@ let opening: Promise<IDBDatabase> | null = null;
 
 function open(): Promise<IDBDatabase> {
   if (opening) return opening;
-  opening = new Promise((resolve, reject) => {
+  const promise = new Promise<IDBDatabase>((resolve, reject) => {
     let request: IDBOpenDBRequest;
     try {
       request = indexedDB.open(DB_NAME, DB_VERSION);
     } catch (error) {
+      opening = null;
       reject(error);
       return;
     }
@@ -50,30 +51,74 @@ function open(): Promise<IDBDatabase> {
         store.createIndex('name', 'name');
       }
     };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error || new Error('打不开本地数据库'));
-    request.onblocked = () => reject(new Error('本地数据库被另一个标签页占用，请关掉多余的酒馆页面'));
+    request.onsuccess = () => {
+      const db = request.result;
+      db.onclose = () => {
+        if (opening === promise) opening = null;
+      };
+      db.onversionchange = () => {
+        try {
+          db.close();
+        } catch {
+          /* ignore */
+        }
+        if (opening === promise) opening = null;
+      };
+      resolve(db);
+    };
+    request.onerror = () => {
+      if (opening === promise) opening = null;
+      reject(request.error || new Error('打不开本地数据库'));
+    };
+    request.onblocked = () => {
+      if (opening === promise) opening = null;
+      reject(new Error('本地数据库被另一个标签页占用，请关掉多余的酒馆页面'));
+    };
   });
-  return opening;
+  opening = promise;
+  return promise;
 }
 
-function run<T>(store: string, mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
-  return open().then(
-    (db) =>
-      new Promise<T>((resolve, reject) => {
-        let request: IDBRequest<T>;
-        const tx = db.transaction(store, mode);
-        try {
-          request = fn(tx.objectStore(store));
-        } catch (error) {
-          reject(error);
-          return;
-        }
-        request.onsuccess = () => resolve(request.result);
-        request.onerror = () => reject(request.error || new Error('本地数据库读写失败'));
-        tx.onabort = () => reject(tx.error || new Error('本地数据库事务中断'));
-      }),
-  );
+function exec<T>(db: IDBDatabase, store: string, mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const tx = db.transaction(store, mode);
+    let request: IDBRequest<T>;
+    try {
+      request = fn(tx.objectStore(store));
+    } catch (error) {
+      reject(error);
+      return;
+    }
+    let result!: T;
+    let hasResult = false;
+    request.onsuccess = () => {
+      result = request.result;
+      hasResult = true;
+      if (mode === 'readonly') resolve(result);
+    };
+    request.onerror = () => reject(request.error || new Error('本地数据库读写失败'));
+    tx.oncomplete = () => {
+      if (mode !== 'readonly') resolve(hasResult ? result : (undefined as unknown as T));
+    };
+    tx.onerror = () => reject(tx.error || request.error || new Error('本地数据库事务失败'));
+    tx.onabort = () => reject(tx.error || new Error('本地数据库事务中断'));
+  });
+}
+
+async function run<T>(store: string, mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+  const db = await open();
+  try {
+    return await exec(db, store, mode, fn);
+  } catch (error) {
+    // iOS Safari 切后台可能回收连接，抛 InvalidStateError 时重连重试一次
+    const name = error instanceof DOMException ? error.name : (error as any)?.name;
+    if (name === 'InvalidStateError') {
+      opening = null;
+      const fresh = await open();
+      return exec(fresh, store, mode, fn);
+    }
+    throw error;
+  }
 }
 
 export function idbGet<T>(store: string, key: string): Promise<T | undefined> {

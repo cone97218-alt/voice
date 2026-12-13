@@ -68,7 +68,13 @@ export function makeCustomEngine(channel: CustomChannel): EngineDef<Record<strin
         format: 'mp3',
       };
       if (Number.isFinite(speed) && speed !== 1) body.prosody = { speed };
-      return { url: `${base}/v1/tts`, method: 'POST', headers, body: JSON.stringify(body), format: 'mp3' };
+      return {
+        url: `${base}/v1/tts`,
+        method: 'POST',
+        headers: { ...headers, model: String(req.model || model) },
+        body: JSON.stringify(body),
+        format: 'mp3',
+      };
     },
     async decode(response) {
       return new Uint8Array(await response.arrayBuffer());

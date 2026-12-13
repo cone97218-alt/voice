@@ -85,7 +85,11 @@ export async function exportAll(): Promise<{ blob: Blob; counts: Manifest['count
       entries.push({ name: file, data: new Uint8Array(await voice.refAudio.arrayBuffer()) });
       const { refAudio: _ref, ...rest } = voice;
       void _ref;
-      voicesWithAudio.push({ ...rest, refAudioName: rest.refAudioName || `${voice.id}.ref` } as FavoriteVoice);
+      voicesWithAudio.push({
+        ...rest,
+        refAudioName: rest.refAudioName || `${voice.id}.ref`,
+        refAudioMime: voice.refAudio.type || 'audio/mpeg',
+      } as FavoriteVoice);
       entries.push({ name: `voices/${voice.id}.name`, data: encoder.encode(`${rest.refAudioName || ''}`) });
     } else {
       voicesWithAudio.push(voice);
@@ -191,13 +195,18 @@ export async function importAll(file: Blob, options: { merge?: boolean } = {}): 
   const voicesBytes = files.get('voices.json');
   if (voicesBytes) {
     const rows = JSON.parse(new TextDecoder().decode(voicesBytes)) as Array<Record<string, any>>;
+    const existing = options.merge ? new Set((await idbAll<FavoriteVoice>(STORE_VOICES).catch(() => [])).map((row) => row.id)) : null;
     for (const row of rows) {
       const id = String(row.id || '');
       if (!id) continue;
+      if (existing?.has(id)) continue;
       const ref = row.refAudioName ? files.get(`voices/${id}.ref`) : undefined;
+      const refMime = String(row.refAudioMime || 'audio/mpeg');
+      const { refAudioMime: _mime, ...cleanRow } = row;
+      void _mime;
       await idbPut<FavoriteVoice>(STORE_VOICES, {
-        ...(row as unknown as FavoriteVoice),
-        ...(ref ? { refAudio: new Blob([ref as unknown as BlobPart], { type: 'audio/mpeg' }) } : {}),
+        ...(cleanRow as unknown as FavoriteVoice),
+        ...(ref ? { refAudio: new Blob([ref as unknown as BlobPart], { type: refMime }) } : {}),
       });
       voices++;
     }
@@ -296,6 +305,7 @@ export async function importIPhonie(file: Blob): Promise<IPhoneImportResult> {
 
   // 1) 设置（只搬能对上的）
   const general = (settings.general || {}) as Record<string, any>;
+  const soundSettings = (settings.sounds || {}) as Record<string, any>;
   const currentGeneral = { ...getSettings().general };
   const patch: Record<string, unknown> = { ...currentGeneral };
   if (typeof general.shortTags === 'boolean') patch.shortTags = general.shortTags;
@@ -304,8 +314,10 @@ export async function importIPhonie(file: Blob): Promise<IPhoneImportResult> {
   if (typeof general.stripVoice === 'boolean') patch.stripVoice = general.stripVoice;
   if (typeof general.voiceExample === 'boolean') patch.voiceExample = general.voiceExample;
   if (typeof general.cacheEnabled === 'boolean') patch.cacheEnabled = general.cacheEnabled;
-  if (Number.isFinite(Number(general.sfxVolume))) patch.sfxVolume = Math.min(1, Math.max(0, Number(general.sfxVolume)));
-  if (Number.isFinite(Number(general.ambienceVolume))) patch.ambienceVolume = Math.min(1, Math.max(0, Number(general.ambienceVolume)));
+  const rawSfxVol = soundSettings.sfxVolume ?? general.sfxVolume;
+  const rawAmbVol = soundSettings.ambienceVolume ?? general.ambienceVolume;
+  if (rawSfxVol !== undefined && Number.isFinite(Number(rawSfxVol))) patch.sfxVolume = Math.min(1, Math.max(0, Number(rawSfxVol)));
+  if (rawAmbVol !== undefined && Number.isFinite(Number(rawAmbVol))) patch.ambienceVolume = Math.min(1, Math.max(0, Number(rawAmbVol)));
   const preset = Array.isArray(settings.presets) ? settings.presets.find((item: any) => item?.format) : null;
   if (preset?.format) {
     const check = compileFormat(String(preset.format));
@@ -324,10 +336,12 @@ export async function importIPhonie(file: Blob): Promise<IPhoneImportResult> {
       const engine = mapEngine(route?.engine);
       if (!engine) continue;
       if (rows.some((row) => row.name === name && row.scope === 'global')) continue;
+      const rawAliases = route?.aliases ?? route?.alias;
+      const bindingSpeed = route?.bindings?.[route?.engine]?.speed ?? route?.speed;
       rows.push({
         id: `role_ip_${Math.random().toString(36).slice(2, 8)}`,
         name,
-        alias: Array.isArray(route?.alias) ? route.alias.join('、') : String(route?.alias || ''),
+        alias: Array.isArray(rawAliases) ? rawAliases.join('、') : String(rawAliases || ''),
         scope: 'global',
         cardId: '',
         chatId: '',
@@ -336,7 +350,7 @@ export async function importIPhonie(file: Blob): Promise<IPhoneImportResult> {
         voice: String(route?.voice || ''),
         language: String(route?.language || currentGeneral.defaultLanguage || 'zh'),
         volume: Number(route?.volume) > 0 ? Math.min(2, Number(route.volume)) : 1,
-        speed: Number(route?.speed) > 0 ? Math.min(2, Number(route.speed)) : 1,
+        speed: Number(bindingSpeed) > 0 ? Math.min(2, Number(bindingSpeed)) : 1,
         testLine: String(route?.testLine || ''),
         testEmotion: '',
         useTestLine: false,
@@ -424,7 +438,8 @@ export async function importIPhonie(file: Blob): Promise<IPhoneImportResult> {
     if (!name || !blob) continue;
     const type = String(row?.type || row?.kind || 'sfx');
     const kind = /ambience/.test(type) ? 'ambience' : 'sfx';
-    const layer = kind === 'ambience' ? (/dot/.test(type) ? 'dot' : 'bed') : '';
+    const rawLayer = String(row?.layer || '');
+    const layer = kind === 'ambience' ? (rawLayer === 'dot' || /dot/.test(type) ? 'dot' : 'bed') : '';
     const strength = /重/.test(String(row?.strength || '')) ? '重' : /轻/.test(String(row?.strength || '')) ? '轻' : '';
     await idbPut<SoundRow>(STORE_SOUNDS, {
       id: `snd_ip_${Math.random().toString(36).slice(2, 10)}`,

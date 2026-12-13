@@ -79,7 +79,8 @@ function keyOrder(conn: Record<string, any>): string[] {
 function baseOf(conn: Record<string, any>): string {
   return String(conn?.relay || BASE)
     .trim()
-    .replace(/\/+$/, '');
+    .replace(/\/+$/, '')
+    .replace(/\/v[12]$/i, '');
 }
 
 const clamp = (value: number, min: number, max: number): number => Math.min(max, Math.max(min, value));

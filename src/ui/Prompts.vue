@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue';
-import { getSettings } from '@/core/settings';
 import {
   DEFAULT_BLOCKS,
   loadBlocks,
@@ -11,6 +10,7 @@ import {
 } from '@/core/prompts';
 import { RULE_TITLES, loadRules, type RuleId } from '@/core/promptRules';
 import { toast } from '@/state/app';
+import { useSettings } from '@/state/useSettings';
 import { hostDocument } from '@/core/env';
 import Icon from './Icon.vue';
 import SheetSelect from './SheetSelect.vue';
@@ -27,8 +27,8 @@ import SheetSelect from './SheetSelect.vue';
  * 音效清单 / 角色表）全部替换成真实内容，而不是模板原文。
  */
 
+const settings = useSettings();
 const blocks = reactive<PromptBlock[]>(loadBlocks());
-const rules = loadRules();
 const openId = ref('');
 const preview = ref(false);
 const previewSystem = ref('');
@@ -101,9 +101,10 @@ function reset(): void {
   if (preview.value) void refreshPreview();
 }
 
-/** 插入一段规则文本到正文末尾 */
+/** 插入一段规则文本到正文末尾（每次现读最新保存的朗读规则） */
 function insertRule(block: PromptBlock, id: RuleId): void {
-  block.text = `${block.text}\n\n${rules[id] || ''}`.trim();
+  const latest = loadRules();
+  block.text = `${block.text}\n\n${latest[id] || ''}`.trim();
   save();
 }
 
@@ -172,7 +173,7 @@ async function copyPreview(): Promise<void> {
       {{ blocks.length }} 块 · {{ enabledCount }} 块启用 · 点「标注台词」时作为 system 发给文字模型，正文作为 user
     </p>
     <p class="vv-hint">
-      台词格式 <code>{{ getSettings().general.dialogueFormat }}</code> ·
+      台词格式 <code>{{ settings.general.dialogueFormat }}</code> ·
       v0.3.0 起不再往酒馆聊天提示词里注入任何东西（原来的「角色前 / 世界书前」已删）
     </p>
     <p class="vv-hint">

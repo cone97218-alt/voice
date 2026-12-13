@@ -143,16 +143,17 @@ const kindOptions = [
 
 const filtered = computed(() => {
   const key = query.value.trim().toLowerCase();
-  return groups.value.filter((group) => {
+  const out: Array<{ name: string; rows: SoundRow[] }> = [];
+  for (const group of groups.value) {
+    if (key && !group.name.toLowerCase().includes(key)) continue;
     const hits = group.rows.filter((row) => {
       if (groupFilter.value && row.group !== groupFilter.value) return false;
       if (kindFilter.value && row.kind !== kindFilter.value) return false;
       return true;
     });
-    if (!hits.length) return false;
-    if (!key) return { name: group.name, rows: hits } as { name: string; rows: SoundRow[] };
-    return group.name.toLowerCase().includes(key) ? ({ name: group.name, rows: hits } as { name: string; rows: SoundRow[] }) : false;
-  }) as Array<{ name: string; rows: SoundRow[] }>;
+    if (hits.length) out.push({ name: group.name, rows: hits });
+  }
+  return out;
 });
 
 const total = computed(() => rows.value.length);
@@ -278,9 +279,14 @@ async function patch(row: SoundRow, next: Partial<SoundRow>): Promise<void> {
 }
 
 async function drop(id: string): Promise<void> {
-  if (app.playing === id) stopAudio();
-  await removeSound(id);
-  await reload();
+  try {
+    if (app.playing === id) stopAudio();
+    if (ambienceOn.value && bedId.value === id) stopAmbience();
+    await removeSound(id);
+    await reload();
+  } catch (error) {
+    toast('error', error instanceof Error ? error.message : String(error));
+  }
 }
 
 /** 底子（bed）：一直循环；点缀（dot）：每隔 8–25 秒随机挑一个放一下。 */
@@ -296,12 +302,31 @@ const bedOptions = computed(() => {
   return out;
 });
 
+let dotAudio: HTMLAudioElement | null = null;
+let dotUrl = '';
+
+function stopDot(): void {
+  if (dotAudio) {
+    try {
+      dotAudio.pause();
+    } catch {
+      /* ignore */
+    }
+    dotAudio = null;
+  }
+  if (dotUrl) {
+    URL.revokeObjectURL(dotUrl);
+    dotUrl = '';
+  }
+}
+
 function stopAmbience(): void {
   ambienceOn.value = false;
   if (dotTimer) {
     clearTimeout(dotTimer);
     dotTimer = null;
   }
+  stopDot();
   if (bedAudio) {
     try {
       bedAudio.pause();
@@ -322,13 +347,22 @@ function scheduleDot(): void {
   const delay = 8000 + Math.random() * 17000;
   dotTimer = setTimeout(() => {
     const dots = rows.value.filter((row) => row.kind === 'ambience' && row.layer === 'dot');
-    if (dots.length) {
+    if (dots.length && ambienceOn.value) {
       const pick = dots[Math.floor(Math.random() * dots.length)];
       try {
+        stopDot();
         const url = URL.createObjectURL(pick.blob);
         const audio = new Audio(url);
-        audio.onended = () => URL.revokeObjectURL(url);
-        void audio.play();
+        dotUrl = url;
+        dotAudio = audio;
+        const cleanup = (): void => {
+          if (dotAudio === audio) dotAudio = null;
+          if (dotUrl === url) dotUrl = '';
+          URL.revokeObjectURL(url);
+        };
+        audio.onended = cleanup;
+        audio.onerror = cleanup;
+        void audio.play().catch(cleanup);
       } catch {
         /* 放不出来就算了，别打断底子 */
       }

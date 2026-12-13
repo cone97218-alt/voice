@@ -58,13 +58,30 @@
 
 **接手顺序**：读 §6 准则 → 读 §7 清单里带 `◐` 的条目 → 读 §3.2 目录 → 动手。
 
-**当前版本**：`0.4.0`（2026-12-13：楼层只留一个原生 CC 按钮；标注改成“只输出台词行 / 音效行 + 按原句精确插回”，修掉柏宝绘 `brief` 不填 `{{request}}` 导致正文根本没发出去的根因；在场角色只写名字 + 语种；没音色的角色自动补进配音页并标「待配」，自动挑音色走 AI；生成配音有 0/N 进度；隐藏楼声波兜底）。
+**当前版本**：`0.4.1`（2026-12-14：全量代码对照小手机审查修 30+ 逻辑 bug；声波按钮完全复刻小手机 5 根无外框形态并去掉说话人名字；隐藏楼原地替换 `<tts>`/`<sfx>` HTML 元素保留排版与正则、兜底 `\n`→`<br>`；悬浮菜单「标注并生成配音」同步音色与声波状态；热更新升级 Commits API + jsDelivr 精确 SHA 多节点竞速；纯 JS SHA-256 兜底）。
 
 ---
 
 ## 工作日志
 
 > 每次改了代码就在这里加一条，最新的在最上面。只写「改了什么、为什么、落地在哪」，不写过程。
+
+### 2026-12-14 · 全量代码审查与对照小手机修 bug / 复刻原版声波按钮 / 隐藏楼原地替换（v0.4.1）
+
+> 对照 `_refs/ST-iPhonie` 逐模块审查全部逻辑代码，修完 30+ 确认的逻辑 bug，并按用户确认补齐：声波按钮完全复刻小手机无外框 5 根形态并去掉说话人名字、隐藏楼原地替换 `<tts>`/`<sfx>` 元素保留排版与正则 + `<br>` 兜底、悬浮菜单同步音色与声波状态、热更新多节点竞速、纯 JS SHA-256 兜底等。
+
+| # | 做了什么 | 细节 | 落地 |
+|---|---|---|---|
+| 1 | **修掉 `<i?-tts` 正则漏括号导致默认 `<tts>` 全线失效** | `/<i?-tts[\s>/]/i` 实际只认 `<i-tts` 和 `<-tts`，完全不认 `<tts>`；同步修正 `HAS_TAG`、`stripTags`、`refreshFloorDom` 为 `<(?:i-)?tts`。 | `core/story.ts` |
+| 2 | **修掉 `decorateNode` 未转义 HTML 吃掉同行 `<sfx>`/`<ambience>`** | 拼装 `holder.innerHTML` 前对前后缀文本做 `escapeHtml()`，避免同段内音效标签被 DOM 吞掉或 HTML 注入。 | `core/story.ts` |
+| 3 | **修掉 `http.ts` 直连第三方强带酒馆 CSRF 头** | 仅同源 `/proxy/` 附带酒馆头（GET 无 body 不塞 `Content-Type`）并走 `hostWindow.fetch` + 同上下文 `AbortController` + `credentials: 'same-origin'`；直连外部 `credentials: 'omit'`、绝不泄露 `X-CSRF-Token`。 | `core/http.ts` |
+| 4 | **修掉多处引擎协议 bug（G711 / MiMo / Fish / 豆包 / MiniMax / ElevenLabs / 自定义）** | `elevenlabs.ts`+`audio.ts` 修 G711（`ulaw`/`alaw`）二次封 WAV / 丢弃解码结果；`mimo.ts` 修模型名拼写（补 `-tts-`）与 `voicedesign` 请求体；`fish.ts` 修 `s3-pro`/`drama-3` 中文说戏被 `toEnglish` 拦掉、OpenAI 中转 `pcm` 二次封头与清空 `relay` 误判；`doubao.ts` 让 `params.url` 生效；`minimax.ts` 修粤语 `Chinese,Yue`、固定情绪模型门控、PCM 禁发 `voice_modify`；`elevenlabs.ts` 统一走 `request()` 且语言码转小写；`custom.ts` `fish` 形态补传 `model` 头；`sfxGen.ts` 剥离中转尾部 `/v1`。 | `engines/*`、`core/audio.ts`、`core/sfxGen.ts` |
+| 5 | **修掉合成 / 缓存 / 队列 / IDB 逻辑 bug** | `tts.ts`：豆包角色语速换算成 `speech_rate`（-50~100）、`peekKey` 补 `.trim()`、`soundOf` 剔除 `model/url/appid/voices`、全密钥冷却时清冷却重试不丢真实报错、记账用实际 `model`；`queue.ts` 统一 waiter 取消语义（单方取消不连坐 follower、运行中无人等待可中止）并修跨引擎队头阻塞；`idb.ts` 失败/断连清空 `opening` + `InvalidStateError` 重连重试 + 写事务等 `tx.oncomplete`；`audio.ts` `durationOf` `finally` 关 `AudioContext`；`voiceFx.ts` 剥离正则加 `g` 且同时清心声/电话词。 | `core/tts.ts`、`core/queue.ts`、`core/idb.ts`、`core/audio.ts`、`core/voiceFx.ts` |
+| 6 | **修掉标注插回、发送前清理、音效与播放状态机 bug** | `protocol.ts`：`parsePlanRows` 保留前导译文与拆句多标签并兼容无箭头 `<ambience>`、`applyPlan` 去掉误删同行混合记录的过滤、`findPhrase` 检查 `taken`、标签大小写兼容；`outgoing.ts` 跳过 `role === 'system'`（防删预设 `<thinking>`/`<details>`）、修 `keepLatest` 角色判断与自定义格式；`sounds.ts` 修 `<ambience>停</ambience>` 判 `parts[0]` 与 `pickSound` 力度兜底；`model.ts` 防 `clean()` 误删首句台词、允许纯旁白返回「无」；`prompts.ts` 在场角色走 `visibleRoles`；`prompts.ts`/`promptRules.ts` 改用 `hostWindow.localStorage`；`story.ts` 修播放状态卡死、系统旁白暂停、氛围音淡出竞态、已标楼层允许标音效/补生成、`hookAuto` 与菜单/定时器卸载清理；`main.ts` 防同 build 复用重复挂监听并补 `removeCustomCss()`；`api.ts`/`settings.ts` 修 `setRole` 多作用域覆写与 `updateSettings` 浅合并 `general`。 | `core/protocol.ts`、`core/outgoing.ts`、`core/sounds.ts`、`core/model.ts`、`core/prompts.ts`、`core/promptRules.ts`、`core/story.ts`、`core/settings.ts`、`main.ts`、`api.ts` |
+| 7 | **修掉备份 / ZIP / 翻译 / 热更新 / UI 逻辑 bug** | `backup.ts` 修小手机导入 4 处字段层级（`settings.sounds` 音量、`aliases`、`bindings[engine].speed`、`layer`）与全量合并导入音色去重/保留 MIME；`zip.ts` 补 UTF-8 标志位 `0x0800` 防中文名乱码；`translate.ts` 保留 `zh-TW`/`zh-HK`/`zh-Hant`；`update.ts` 升级 Commits API + jsDelivr 精确 SHA 多节点竞速 + 超时 + 先编译校验再卸载；`hash.ts` 补纯 JS SHA-256 兜底；UI 修 `Library.vue` 左滑冲突与补「显示更多」、`Sfx.vue` 分组/类型筛选失效与点缀清理、`Roles.vue` 动作卡 Teleport + `.vv-action-card` 样式 + 切聊天刷新、`RoleEditor.vue` 去残留 `app.voiceEdit` 并将别名/音色 ID/情绪改 `@input`、`Voices.vue` 冒号 ID 收藏/导入漏性别年龄/角色下拉去重、`SettingsView.vue`/`Prompts.vue` 草稿与设置同步、`Field.vue` `range` 转数字、`Usage.vue` 异常捕获。 | `core/backup.ts`、`core/zip.ts`、`core/translate.ts`、`core/update.ts`、`core/hash.ts`、`ui/*`、`styles/main.css` |
+| 8 | **复刻小手机原版声波按钮 & 隐藏楼原地替换保留排版** | `story.ts`/`protocol.ts`/`main.css`：声波按钮改为 5 根无外框样式（`unbound` 5 点、`ungenerated` 半透明、`ready` 底部圆点、`generating` 呼吸、`playing` 跳动、`played` 底部短横线），去掉旁边说话人名字；`decorateNode`/`decorateSounds` 原地替换被浏览器解析成未知 HTML 元素的 `<tts>`/`<i-tts>`/`<sfx>`/`<ambience>`，保住隐藏楼 Markdown 与正则排版，兜底 `forceRawWaves` 把 `\n` 转 `<br>`；自动挑音色后 `syncWaveBindings()` 立即把 `unbound` 刷成 `ungenerated`；悬浮菜单改「标注并生成配音」并跟随 voice 手动明暗主题；`protocol.ts` `translationShownBefore` 忽略句末标点判重；`main.css` 去掉全局 `#toast-container` 覆盖并给手机顶栏补 `env(safe-area-inset-top)`。 | `core/story.ts`、`core/protocol.ts`、`styles/main.css` |
+
+构建：`npx vue-tsc --noEmit` 0 error；`npm.cmd run build` 通过（bundle 417.0 KiB，build `227d27e10ed1c017`）；`node --check dist/st-voice.js` 通过。
 
 ### 2026-12-13 · 楼层只留 CC / 标注只输出台词行 / 在场角色与自动挑音色（v0.4.0）
 

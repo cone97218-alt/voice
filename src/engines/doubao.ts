@@ -57,6 +57,8 @@ export function doubaoInstruction(emotion: string): string {
 }
 
 function urlOf(conn: Record<string, any>): string {
+  const custom = String(conn?.params?.url || '').trim();
+  if (custom) return custom.replace(/\/+$/, '');
   const relay = String(conn?.relay || '').trim();
   if (relay) return relay.replace(/\/+$/, '');
   return DEFAULT_URL;

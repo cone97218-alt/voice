@@ -214,26 +214,35 @@ export function createApi(openPanel: (options?: OpenOptions) => void, closePanel
     roles: () => getSettings().roles.map((role) => ({ ...role })),
     setRole: (role) => {
       const current = getSettings().roles;
-      const existing = current.find((item) => item.name === role.name);
+      const scope = role.scope || 'global';
+      const existing =
+        (role.id ? current.find((item) => item.id === role.id) : null) ||
+        current.find((item) => item.name === role.name && item.scope === scope) ||
+        current.find((item) => item.name === role.name);
       const next: RoleRoute = {
-        id: existing?.id || `role_${Date.now().toString(36)}`,
+        id: existing?.id || `role_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
         name: role.name,
-        alias: existing?.alias || '',
+        alias: role.alias ?? existing?.alias ?? '',
         // 第三方写进来的记录默认落在全局档（和以前的"按名字到处找"行为一致）
-        scope: existing?.scope || 'global',
-        cardId: existing?.cardId || '',
-        chatId: existing?.chatId || '',
+        scope: role.scope || existing?.scope || 'global',
+        cardId: role.cardId ?? existing?.cardId ?? '',
+        chatId: role.chatId ?? existing?.chatId ?? '',
         engine: role.engine || existing?.engine || 'fish',
         model: role.model ?? existing?.model ?? '',
         voice: role.voice ?? existing?.voice ?? '',
         language: role.language ?? existing?.language ?? getSettings().general.defaultLanguage,
         volume: role.volume ?? existing?.volume ?? 1,
-        speed: existing?.speed ?? 1,
-        testLine: existing?.testLine || '',
-        testEmotion: existing?.testEmotion || '',
-        useTestLine: existing?.useTestLine === true,
+        speed: role.speed ?? existing?.speed ?? 1,
+        testLine: role.testLine ?? existing?.testLine ?? '',
+        testEmotion: role.testEmotion ?? existing?.testEmotion ?? '',
+        useTestLine: role.useTestLine ?? existing?.useTestLine === true,
+        needsVoice: role.needsVoice ?? existing?.needsVoice,
+        autoVoice: role.autoVoice ?? existing?.autoVoice,
+        autoReason: role.autoReason ?? existing?.autoReason,
       };
-      updateSettings({ roles: existing ? current.map((item) => (item.name === role.name ? next : item)) : [...current, next] });
+      updateSettings({
+        roles: existing ? current.map((item) => (item.id === existing.id ? next : item)) : [...current, next],
+      });
     },
     removeRole: (name) => updateSettings({ roles: getSettings().roles.filter((role) => role.name !== name) }),
 

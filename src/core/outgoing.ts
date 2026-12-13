@@ -21,7 +21,8 @@ const SOUND = /<(?:sfx|ambience)\b/i;
 /** 一句台词还原成"只有译文" */
 export function withoutVoice(message: string, formats: string[] = knownFormats(activeDialogueFormat())): string {
   const text = String(message ?? '');
-  if (!TAG.test(text) && !SOUND.test(text)) return text;
+  const hasCustom = formats.some((f) => !TAG.test(f));
+  if (!hasCustom && !TAG.test(text) && !SOUND.test(text)) return text;
   for (const format of formats) {
     let lines;
     try {
@@ -65,17 +66,20 @@ export function stripChat<T extends Record<string, any>>(chat: T[], options: Out
   const sounds = options.sounds ?? true;
   const keepLatest = options.keepLatest ?? (voice && general.voiceExample === true);
   const formats = knownFormats(activeDialogueFormat());
+  const hasCustom = formats.some((f) => !TAG.test(f));
+  const isSystem = (item: any): boolean => item?.role === 'system';
+  const isUserOrSystem = (item: any): boolean => Boolean(item?.is_user || item?.role === 'user' || item?.role === 'system');
 
   const field = (item: any): 'mes' | 'content' => (typeof item?.mes === 'string' ? 'mes' : 'content');
   const voiced = (item: any): boolean => {
     const raw = item?.[field(item)];
-    return typeof raw === 'string' && TAG.test(raw) && withoutVoice(raw, formats) !== raw;
+    return typeof raw === 'string' && (hasCustom || TAG.test(raw)) && withoutVoice(raw, formats) !== raw;
   };
 
   let keep = -1;
   if (voice && keepLatest) {
     for (let index = chat.length - 1; index >= 0; index--) {
-      if (!chat[index]?.is_user && voiced(chat[index])) {
+      if (!isUserOrSystem(chat[index]) && voiced(chat[index])) {
         keep = index;
         break;
       }
@@ -84,13 +88,13 @@ export function stripChat<T extends Record<string, any>>(chat: T[], options: Out
 
   for (let index = 0; index < chat.length; index++) {
     const item = chat[index];
-    if (!item || typeof item !== 'object') continue;
+    if (!item || typeof item !== 'object' || isSystem(item)) continue;
     const key = field(item);
     let text = item[key];
     if (typeof text !== 'string') continue;
     if (sounds && SOUND.test(text)) text = withoutSounds(text);
     if (extra.length) text = stripExtraBlocks(text, extra);
-    if (voice && index !== keep && TAG.test(text)) text = withoutVoice(text, formats);
+    if (voice && index !== keep && (hasCustom || TAG.test(text))) text = withoutVoice(text, formats);
     if (text !== item[key]) chat[index] = { ...item, [key]: text } as T;
   }
   return chat;
@@ -129,7 +133,7 @@ function stripExtraBlocks(text: string, list: Array<{ tag: string } | { re: RegE
       out = out.replace(new RegExp(`<${safe}\\b[^>]*\\/>`, 'gi'), '');
     }
   }
-  return out.replace(/\n{3,}/g, '\n\n').trim();
+  return out === text ? text : out.replace(/\n{3,}/g, '\n\n').trim();
 }
 
 let off: (() => void) | null = null;

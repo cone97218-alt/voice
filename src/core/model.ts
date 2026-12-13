@@ -119,12 +119,16 @@ function ensurePreset(name: string, legacyName: string, entries: PresetEntry[]):
   }
 }
 
-/** 去掉模型爱加的代码围栏和前言 */
+/** 去掉模型爱加的代码围栏和前言（带箭头的标注行不能误删） */
 function clean(raw: string): string {
   let text = String(raw || '').trim();
   const fence = /^```[a-z]*\n([\s\S]*?)\n```$/i.exec(text);
   if (fence) text = fence[1].trim();
-  return text.replace(/^(好的|以下是|这是)[^\n]*\n+/, '').trim();
+  const firstLine = text.split('\n')[0] || '';
+  if (/^(好的|以下是|这是)/.test(firstLine) && !/(?:⇒|=>|→|➡)/.test(firstLine)) {
+    text = text.replace(/^[^\n]*\n+/, '');
+  }
+  return text.trim();
 }
 
 /** 正文太长时按段落 / 句子切成 ≤3500 字的小块；柏宝绘的 brief 最多 4000 字 */
@@ -209,8 +213,12 @@ export async function annotateReply(
     channel = String(result?.channel || channel);
     model = String(result?.model || model);
   }
-  const reply = replies.join('\n');
-  if (!reply.trim()) throw new Error('模型没有返回内容');
+  const reply = replies.join('\n').trim();
+  if (!reply) throw new Error('模型没有返回内容');
+  // 模型按要求对纯旁白/无音效楼层返回「无」：视为正常 0 条，不报错
+  if (/^(?:无|none|无台词|无音效)[。.]?$/i.test(reply)) {
+    return { text, channel, model, voices: 0, sounds: 0, speakers: [], unmatched: 0 };
+  }
 
   const applied = applyPlan(text, reply, format, { voices: mode !== 'sound', sounds: mode !== 'voice' });
   if (applied.voices === 0 && applied.sounds === 0) {

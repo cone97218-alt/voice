@@ -5,7 +5,7 @@ import { audition } from '@/core/tts';
 import { parseAliases, testLineFor, type RoleBinding, type RoleScope } from '@/core/settings';
 import { translateText } from '@/core/translate';
 import { addFavorite, listFavorites, saveFavorite, AGES, GENDERS, type FavoriteVoice } from '@/core/voices';
-import { app, playBlob, toast } from '@/state/app';
+import { playBlob, toast } from '@/state/app';
 import { hostDocument } from '@/core/env';
 import { useSettings } from '@/state/useSettings';
 import Icon from './Icon.vue';
@@ -157,9 +157,8 @@ async function favoriteCurrent(): Promise<void> {
   }
   try {
     const row = await addFavorite({ engine: draft.engine, voice, name: draft.name || voice, lang: draft.language });
-    // v0.3.0：收藏完**就地展开这张音色卡**（原来要先关角色、再去音色页，太绕）
+    // v0.3.0：收藏完**就地展开这张音色卡**（不再写入 app.voiceEdit，避免切到音色页时意外跳屏清筛选）
     favEdit.value = { ...row };
-    app.voiceEdit = row.id;
     toast('success', '已收藏：下面把名字 / 分组 / 性别 / 年龄补一下，改完自动存');
   } catch (error) {
     toast('error', error instanceof Error ? error.message : String(error));
@@ -300,7 +299,7 @@ async function translateLine(): Promise<void> {
             class="vv-input"
             :value="draft.alias"
             placeholder="小森、森森"
-            @change="draft.alias = ($event.target as HTMLInputElement).value"
+            @input="draft.alias = ($event.target as HTMLInputElement).value"
           />
         </div>
 
@@ -341,7 +340,7 @@ async function translateLine(): Promise<void> {
               style="flex: 1 1 auto; min-width: 0"
               :value="draft.voice"
               placeholder="音色 ID"
-              @change="draft.voice = ($event.target as HTMLInputElement).value"
+              @input="draft.voice = ($event.target as HTMLInputElement).value"
             />
             <button class="vv-btn is-icon" :disabled="busy === 'voices'" title="从引擎里搜音色" @click="loadVoices">
               <Icon :name="busy === 'voices' ? 'clock' : 'search'" :size="14" />
@@ -535,7 +534,7 @@ async function translateLine(): Promise<void> {
               class="vv-input"
               :value="draft.testEmotion"
               placeholder="平静 / 温柔 …"
-              @change="draft.testEmotion = ($event.target as HTMLInputElement).value"
+              @input="draft.testEmotion = ($event.target as HTMLInputElement).value"
             />
           </div>
         </template>

@@ -116,7 +116,7 @@ export function toBlob(bytes: Uint8Array, format: string, sampleRate = 24000, ch
     kind = 'pcm';
   }
   if (kind === 'pcm') {
-    data = wavePcm(bytes, sampleRate, channels);
+    data = wavePcm(data, sampleRate, channels);
     kind = 'wav';
   }
   if (!data.length) throw new Error('语音接口没有返回音频');
@@ -125,13 +125,21 @@ export function toBlob(bytes: Uint8Array, format: string, sampleRate = 24000, ch
 
 /** 音频时长（秒）：只给界面显示用，解不出来就返回 0。 */
 export async function durationOf(blob: Blob): Promise<number> {
+  let ctx: AudioContext | null = null;
   try {
-    const ctx = new (window.AudioContext || (window as any).webkitAudioContext)();
+    const Ctor = window.AudioContext || (window as any).webkitAudioContext;
+    if (typeof Ctor !== 'function') return 0;
+    ctx = new Ctor() as AudioContext;
     const buffer = await ctx.decodeAudioData(await blob.arrayBuffer());
     const seconds = buffer.duration;
-    void ctx.close();
     return Number.isFinite(seconds) ? seconds : 0;
   } catch {
     return 0;
+  } finally {
+    try {
+      await ctx?.close();
+    } catch {
+      /* ignore */
+    }
   }
 }

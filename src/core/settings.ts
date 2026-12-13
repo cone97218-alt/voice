@@ -538,7 +538,13 @@ export function getSettings(): Settings {
 }
 
 export function updateSettings(patch: Partial<Settings>): Settings {
-  const next = normalize({ ...getSettings(), ...patch });
+  const current = getSettings();
+  const merged = {
+    ...current,
+    ...patch,
+    general: patch.general ? { ...current.general, ...patch.general } : current.general,
+  };
+  const next = normalize(merged);
   stale = false;
   cache = next;
   persist();

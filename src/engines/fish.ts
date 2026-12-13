@@ -77,13 +77,15 @@ function toEnglish(emotion: string): string {
 
 /** 情绪 → 文本开头的标签。文本自己已经有标签就不动。 */
 export function decorateFish(text: string, emotion: string, model: string): string {
-  const word = toEnglish(emotion);
-  if (!word || /^\s*[[(（]/.test(text)) return text;
+  if (/^\s*[[(（]/.test(text)) return text;
 
+  // s3-pro / drama-3 支持中文/英文自由说戏，不能先走 ZH_TO_EN 词典拦掉
   if (DIRECTED.has(model)) {
     const clean = String(emotion || '').trim().replace(/^\[([^\]]*)\]$/, '$1').replace(/[[\]]/g, '').trim();
     return clean && clean.length <= 120 ? `[${clean}] ${text}` : text;
   }
+  const word = toEnglish(emotion);
+  if (!word) return text;
   if (model === 's1') {
     const lower = word.toLowerCase();
     return S1_EMOTIONS.includes(lower) || S1_TONES.includes(lower) ? `(${lower}) ${text}` : text;
@@ -98,7 +100,7 @@ function baseOf(conn: FishConn): string {
 }
 
 function isOpenAiRelay(conn: FishConn): boolean {
-  return conn.relayApi === 'openai';
+  return Boolean(String(conn.relay || '').trim() && conn.relayApi === 'openai');
 }
 
 /* ── 通道判定：compat（网页可直连） / 原生（要代理） ─────────────────────
@@ -281,6 +283,7 @@ export const fishEngine: EngineDef<FishConn> = {
 
     if (isOpenAiRelay(conn)) {
       // OpenAI 格式的中转只认标准字段：情绪标签已经在正文里了，照样有效。
+      const format = p.format === 'pcm' ? 'wav' : p.format;
       return {
         url: `${base.replace(/\/v1$/i, '')}/v1/audio/speech`,
         method: 'POST',
@@ -289,10 +292,10 @@ export const fishEngine: EngineDef<FishConn> = {
           model,
           input: text,
           voice: req.voice,
-          response_format: p.format === 'pcm' ? 'wav' : p.format,
+          response_format: format,
           ...(Number(p.speed) && Number(p.speed) !== 1 ? { speed: p.speed } : {}),
         }),
-        format: p.format,
+        format,
         sampleRate: rate,
       };
     }

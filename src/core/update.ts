@@ -16,9 +16,17 @@ import { getSettings, updateSettings } from './settings';
  * 某些宿主有 CSP 会拦 `new Function`——那时会明确报错，用户可以手动重新载入脚本。
  */
 
-const RAW = 'https://raw.githubusercontent.com/cone97218-alt/voice/main';
+const REPO = 'cone97218-alt/voice';
+const RAW = `https://raw.githubusercontent.com/${REPO}/main`;
 export const VERSION_URL = `${RAW}/dist/version.json`;
 export const BUNDLE_URL = `${RAW}/dist/st-voice.js`;
+
+const JSDELIVR_HOSTS = [
+  'https://fastly.jsdelivr.net',
+  'https://gcore.jsdelivr.net',
+  'https://testingcf.jsdelivr.net',
+  'https://cdn.jsdelivr.net',
+];
 
 export interface UpdateInfo {
   current: string;
@@ -27,22 +35,87 @@ export interface UpdateInfo {
   /** true = 服务器上的比本地新 */
   newer: boolean;
   at?: string;
+  /** 本次解析到的最新 commit SHA（给多节点精确拉取用） */
+  sha?: string;
 }
 
 function bust(url: string): string {
   return `${url}?t=${Date.now()}`;
 }
 
+function fetchWithTimeout(url: string, timeoutMs: number): Promise<Response> {
+  return new Promise<Response>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('请求超时')), timeoutMs);
+    fetch(url, { cache: 'no-store' })
+      .then((res) => {
+        clearTimeout(timer);
+        resolve(res);
+      })
+      .catch((err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
+  });
+}
+
+/** 兼容旧 WebView 的竞速（替代 Promise.any） */
+function firstFulfilled<T>(promises: Promise<T>[]): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    let pending = promises.length;
+    if (!pending) {
+      reject(new Error('没有可用的更新节点'));
+      return;
+    }
+    let lastError: unknown;
+    for (const p of promises) {
+      p.then(resolve, (err) => {
+        lastError = err;
+        pending -= 1;
+        if (pending === 0) reject(lastError || new Error('所有节点都失败了'));
+      });
+    }
+  });
+}
+
+/** 先向 GitHub Commits API 拿最新精确 SHA（4s 超时，拿不到退回 raw） */
+async function latestCommitSha(): Promise<string> {
+  try {
+    const res = await fetchWithTimeout(`https://api.github.com/repos/${REPO}/commits/main`, 4000);
+    if (!res.ok) return '';
+    const data = (await res.json()) as { sha?: string };
+    return typeof data?.sha === 'string' && /^[0-9a-f]{7,40}$/i.test(data.sha) ? data.sha : '';
+  } catch {
+    return '';
+  }
+}
+
+/** 按精确 SHA 多节点并发竞速（绝不用 @main 竞速，防 jsDelivr 旧缓存）；无 SHA 时直连 raw */
+async function fetchRepoText(relPath: string, sha: string, timeoutMs: number): Promise<string> {
+  const urls = sha
+    ? [
+        ...JSDELIVR_HOSTS.map((host) => `${host}/gh/${REPO}@${sha}/${relPath}`),
+        `https://raw.githubusercontent.com/${REPO}/${sha}/${relPath}`,
+      ]
+    : [bust(`${RAW}/${relPath}`)];
+  return firstFulfilled(
+    urls.map(async (url) => {
+      const res = await fetchWithTimeout(url, timeoutMs);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return res.text();
+    }),
+  );
+}
+
 /** 只看版本，不下载整包 */
 export async function checkUpdate(): Promise<UpdateInfo> {
-  let response: Response;
+  const sha = await latestCommitSha();
+  let raw: string;
   try {
-    response = await fetch(bust(VERSION_URL), { cache: 'no-store' });
+    raw = await fetchRepoText('dist/version.json', sha, 9000);
   } catch {
     throw new Error('连不上 GitHub：检查网络，或者酒馆是不是禁止了外网请求');
   }
-  if (!response.ok) throw new Error(`拉版本文件失败：${response.status}`);
-  const data = (await response.json()) as { version?: string; buildHash?: string; builtAt?: string };
+  const data = JSON.parse(raw) as { version?: string; buildHash?: string; builtAt?: string };
   const latest = String(data.version || '');
   const build = String(data.buildHash || '');
   return {
@@ -51,22 +124,32 @@ export async function checkUpdate(): Promise<UpdateInfo> {
     build,
     newer: !!build && build !== BUILD,
     at: data.builtAt ? String(data.builtAt) : undefined,
+    sha,
   };
 }
 
-/** 真的换掉当前这份：先卸旧的，再跑新的 */
+/** 真的换掉当前这份：先编译校验，再卸旧的并跑新的 */
 export async function applyUpdate(): Promise<UpdateInfo> {
   const info = await checkUpdate();
   if (!info.newer) return info;
-  let response: Response;
+  let code: string;
   try {
-    response = await fetch(bust(BUNDLE_URL), { cache: 'no-store' });
+    code = await fetchRepoText('dist/st-voice.js', info.sha || '', 25000);
   } catch {
-    throw new Error('连不上 GitHub：更新包没下下来');
+    throw new Error('连不上 GitHub / CDN：更新包没下下来');
   }
-  if (!response.ok) throw new Error(`下载更新包失败：${response.status}`);
-  const code = await response.text();
   if (!code.includes('[voice]') || code.length < 20000) throw new Error('下载到的不是 voice 的脚本（内容不对），已取消');
+
+  // 先编译再卸载旧实例：若 CSP 拦了 new Function 或代码有语法错，旧面板仍完好
+  let run: () => void;
+  try {
+    // eslint-disable-next-line no-new-func
+    run = new Function(code) as () => void;
+  } catch (error) {
+    throw new Error(`热更新脚本无法编译：${error instanceof Error ? error.message : String(error)}。请刷新页面或重新载入脚本`);
+  }
+
+  const wasOpen = Boolean((hostWindow as any).STVoice?.isOpen?.());
 
   // 先卸掉旧实例：否则会留下两个面板、两个 observer、两套按钮
   try {
@@ -77,12 +160,20 @@ export async function applyUpdate(): Promise<UpdateInfo> {
   }
 
   try {
-    // eslint-disable-next-line no-new-func
-    const run = new Function(code) as () => void;
     run();
   } catch (error) {
-    throw new Error(`热更新失败：${error instanceof Error ? error.message : String(error)}。请刷新页面或重新载入脚本`);
+    const msg = `热更新失败：${error instanceof Error ? error.message : String(error)}。请刷新页面或重新载入脚本`;
+    notify('error', msg);
+    throw new Error(msg);
   }
+  if (wasOpen) {
+    try {
+      (hostWindow as any).__ST_VOICE_OPEN__?.({ tab: 'settings' });
+    } catch {
+      /* ignore */
+    }
+  }
+  notify('success', `voice 已更新到 ${info.latest}`);
   return info;
 }
 

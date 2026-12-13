@@ -7,6 +7,7 @@ import { cacheHas } from './cache';
 import { findRole, peekKey, synthesize, voiceStatus } from './tts';
 import { listFavorites, genderLabel, ageLabel, type FavoriteVoice } from './voices';
 import { app, toast } from '../state/app';
+import { theme } from '../state/theme';
 
 /**
  * 正文配音的注入层（WORK.md §7-D4 / §6.13，照小手机 `index.js` 的 decorate + click + observer 抄的思路）。
@@ -29,7 +30,7 @@ import { app, toast } from '../state/app';
 type LineRef = { role: string; emotion: string; text: string };
 
 /** 一眼就能看出这段文字里有配音标签（`<tts>` 和小手机的 `<i-tts>` 都算） */
-const HAS_TAG = /<i?-tts[\s>/]/i;
+const HAS_TAG = /<(?:i-)?tts[\s>/]/i;
 
 /** 已经生成过/播过的（内存里记一份，用来点亮"可播放 / 已播放"两态） */
 const ready = new Set<string>();
@@ -91,10 +92,10 @@ function waveMarkup(line: LineRef): string {
     `<button type="button" class="vv-wave${still}" data-vv-play="1" data-vv-role="${escapeAttr(line.role)}"` +
     ` data-vv-emotion="${escapeAttr(line.emotion)}" data-vv-text="${escapeAttr(line.text)}"` +
     ` data-vv-fx="${effect}"` +
-    ` data-vv-key="${escapeAttr(key)}" data-vv-state="${state}" title="${escapeAttr(label)}"` +
+    ` data-vv-key="${escapeAttr(key)}" data-vv-state="${state}" title="${escapeAttr(label)}" aria-label="${escapeAttr(label)}"` +
     ` aria-busy="${state === 'generating' ? 'true' : 'false'}">` +
-    `<span class="vv-wave-bars" aria-hidden="true"><i></i><i></i><i></i><i></i></span>` +
-    `<span class="vv-wave-text">${escapeHtml(line.role || '念一句')}</span></button>`
+    `<span class="vv-wave-bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>` +
+    `</button>`
   );
 }
 
@@ -104,13 +105,34 @@ function escapeHtml(text: string): string {
 
 const escapeAttr = escapeHtml;
 
-/** 把一个 .mes_text 里的台词换成声波按钮（文本节点级别，不破坏其它结构） */
+/** 把一个 .mes_text 里的台词换成声波按钮（先原地换被浏览器当成 HTML 元素的 <tts>/<i-tts>，再扫文本节点，完整保留排版与正则） */
 function decorateNode(root: HTMLElement): void {
   if (!enabled()) return;
   const fingerprint = `${root.textContent?.length || 0}:${root.innerHTML.length}`;
   if (root.dataset.vvDone === fingerprint) return;
 
   const format = activeDialogueFormat();
+  // 隐藏楼或未转义楼层里，<tts> / <i-tts> 会被浏览器直接解析成未知 HTML 元素：原地替换它即可保留全部 Markdown 与正则 DOM
+  const rawEls = [...root.querySelectorAll('tts, i-tts')];
+  for (const el of rawEls) {
+    if (el.closest('.mes_reasoning, pre, code, #curEditTextarea, textarea, .vv-json')) continue;
+    const tagName = el.tagName.toLowerCase();
+    const attrs = [...el.attributes].map((a) => ` ${a.name}="${escapeAttr(a.value)}"`).join('');
+    const reconstructed = `<${tagName}${attrs}>${el.textContent || ''}</${tagName}>`;
+    const lines = parseWithKnownFormats(reconstructed, format);
+    if (!lines.length) continue;
+    const line = lines[0];
+    const prevText = el.previousSibling?.textContent || '';
+    let html = '';
+    if (line.translationFromTag && !translationShownBefore(prevText, line.translation)) {
+      html += `“${escapeHtml(line.translation)}” `;
+    }
+    html += waveMarkup({ role: line.role, emotion: line.emotion, text: line.text });
+    const holder = hostDocument.createElement('span');
+    holder.innerHTML = html;
+    el.parentNode?.replaceChild(holder, el);
+  }
+
   const walker = hostDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   const targets: Text[] = [];
   let node = walker.nextNode();
@@ -132,7 +154,7 @@ function decorateNode(root: HTMLElement): void {
       const range = tagRangeOf(source, line);
       if (range.start < cursor) continue;
       const prefix = source.slice(cursor, range.start);
-      out += prefix;
+      out += escapeHtml(prefix);
       // 4 段写法（角色|情绪|译文|原文）的译文在标签里，正文前面没有就补一句给人看
       if (line.translationFromTag && !translationShownBefore(prefix, line.translation)) {
         out += `“${escapeHtml(line.translation)}” `;
@@ -142,7 +164,7 @@ function decorateNode(root: HTMLElement): void {
       changed = true;
     }
     if (!changed) continue;
-    out += source.slice(cursor);
+    out += escapeHtml(source.slice(cursor));
     const holder = hostDocument.createElement('span');
     holder.innerHTML = out;
     textNode.parentNode?.replaceChild(holder, textNode);
@@ -151,12 +173,37 @@ function decorateNode(root: HTMLElement): void {
   root.dataset.vvDone = `${root.textContent?.length || 0}:${root.innerHTML.length}`;
 }
 
+function soundMarkup(tag: SoundTag): string {
+  const label = tag.stop ? '停' : tag.name;
+  const title = tag.stop
+    ? '停掉现在的氛围音'
+    : `${tag.kind === 'ambience' ? '氛围音' : '音效'}：${tag.name}${tag.strength ? ` · ${tag.strength}` : ''}（点一下听）`;
+  return (
+    `<button type="button" class="vv-sfx${tag.stop ? ' is-stop' : ''}" data-vv-sfx="${escapeAttr(tag.name)}"` +
+    ` data-vv-sfx-kind="${tag.kind}" data-vv-sfx-strength="${escapeAttr(tag.strength)}"` +
+    ` data-vv-sfx-stop="${tag.stop ? '1' : ''}" title="${escapeAttr(title)}">` +
+    `<span class="vv-sfx-icon" aria-hidden="true">${tag.stop ? '◼' : '♪'}</span>` +
+    `<span class="vv-sfx-text">${escapeHtml(label)}</span></button>`
+  );
+}
+
 /** 把 `<sfx>名字|轻</sfx>` / `<ambience>名字</ambience>` 换成可以点的音效小按钮 */
 function decorateSounds(root: HTMLElement): void {
   if (!enabled()) return;
   const mark = (): string =>
-    `${root.querySelectorAll('.vv-sfx').length}:${/<(?:sfx|ambience)\b/i.test(root.textContent || '') ? 1 : 0}`;
+    `${root.querySelectorAll('.vv-sfx').length}:${root.querySelectorAll('sfx, ambience').length}:${/<(?:sfx|ambience)\b/i.test(root.textContent || '') ? 1 : 0}`;
   if (root.dataset.vvSfxMark === mark()) return;
+
+  // 同上：原地替换被浏览器解析成未知 HTML 元素的 <sfx> / <ambience>
+  for (const el of [...root.querySelectorAll('sfx, ambience')]) {
+    if (el.closest('.mes_reasoning, pre, code, #curEditTextarea, textarea, .vv-json')) continue;
+    const tagName = el.tagName.toLowerCase();
+    const tags = parseSounds(`<${tagName}>${el.textContent || ''}</${tagName}>`);
+    if (!tags.length) continue;
+    const holder = hostDocument.createElement('span');
+    holder.innerHTML = soundMarkup(tags[0]);
+    el.parentNode?.replaceChild(holder, el);
+  }
 
   const walker = hostDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   const targets: Text[] = [];
@@ -175,16 +222,7 @@ function decorateSounds(root: HTMLElement): void {
     for (const tag of tags) {
       if (tag.index < cursor) continue;
       out += escapeHtml(source.slice(cursor, tag.index));
-      const label = tag.stop ? '停' : tag.name;
-      const title = tag.stop
-        ? '停掉现在的氛围音'
-        : `${tag.kind === 'ambience' ? '氛围音' : '音效'}：${tag.name}${tag.strength ? ` · ${tag.strength}` : ''}（点一下听）`;
-      out +=
-        `<button type="button" class="vv-sfx${tag.stop ? ' is-stop' : ''}" data-vv-sfx="${escapeAttr(tag.name)}"` +
-        ` data-vv-sfx-kind="${tag.kind}" data-vv-sfx-strength="${escapeAttr(tag.strength)}"` +
-        ` data-vv-sfx-stop="${tag.stop ? '1' : ''}" title="${escapeAttr(title)}">` +
-        `<span class="vv-sfx-icon" aria-hidden="true">${tag.stop ? '◼' : '♪'}</span>` +
-        `<span class="vv-sfx-text">${escapeHtml(label)}</span></button>`;
+      out += soundMarkup(tag);
       cursor = tag.index + tag.raw.length;
     }
     out += escapeHtml(source.slice(cursor));
@@ -250,6 +288,21 @@ function queueRender(delay = 40): void {
   }, delay);
 }
 
+/** 角色绑定变化（含自动挑音色完成）后，立刻同步楼层里已有声波按钮的 unbound / ungenerated 状态 */
+function syncWaveBindings(): void {
+  hostDocument.querySelectorAll<HTMLElement>('.vv-wave[data-vv-play]').forEach((node) => {
+    const state = node.dataset.vvState || '';
+    const role = node.dataset.vvRole || '';
+    const key = node.dataset.vvKey || '';
+    const ok = voiceStatus(role).ready;
+    if (!ok && state !== 'unbound') {
+      node.dataset.vvState = 'unbound';
+    } else if (ok && state === 'unbound') {
+      node.dataset.vvState = playingKey === key ? 'playing' : generating.has(key) ? 'generating' : played.has(key) ? 'played' : ready.has(key) ? 'ready' : 'ungenerated';
+    }
+  });
+}
+
 function decorateAll(): void {
   if (!enabled()) return;
   // 隐藏楼（/hide、is_system）可能不在 #chat 的可见列表里，单独把它们的 .mes_text 也扫一遍
@@ -264,6 +317,7 @@ function decorateAll(): void {
       void warmStates(host);
     }
   });
+  syncWaveBindings();
   ensureMessageButtons();
   syncPlayButton();
 }
@@ -374,7 +428,10 @@ async function playLine(button: HTMLElement): Promise<void> {
     const result = await synthesize({ role: line.role, text: line.text, emotion: line.emotion, priority: 10 });
     ready.add(key);
     generating.delete(key);
-    if (token !== playToken) return;
+    if (token !== playToken) {
+      setState(key, played.has(key) ? 'played' : 'ready');
+      return;
+    }
     audioUrl = URL.createObjectURL(result.blob);
     audio = new Audio(audioUrl);
     // 角色音量是**播放增益**（和小手机一致），不进引擎参数、不影响缓存
@@ -477,12 +534,15 @@ function scheduleDots(): void {
         if (dots.length) {
           const pick = dots[Math.floor(Math.random() * dots.length)];
           const { rate, gain } = variation(pick.strength);
+          const ambVol = Number(getSettings().general.ambienceVolume);
+          const bus = Number.isFinite(ambVol) ? ambVol : 0.8;
           const url = URL.createObjectURL(pick.blob);
           const track = new Audio(url);
           track.playbackRate = rate;
-          track.volume = Math.min(1, gain * 0.9);
+          track.volume = Math.min(1, Math.max(0, gain * 0.9 * bus));
           track.onended = () => URL.revokeObjectURL(url);
-          void track.play().catch(() => undefined);
+          track.onerror = () => URL.revokeObjectURL(url);
+          void track.play().catch(() => URL.revokeObjectURL(url));
         }
       } catch {
         /* 放不出来就算了，别打断底子 */
@@ -499,26 +559,38 @@ function stopAmbience(fadeMs = 800): void {
     dotTimer = null;
   }
   const track = bedAudio;
+  const url = bedUrl;
   bedAudio = null;
+  bedUrl = '';
   bedName = '';
-  if (track) {
-    const start = Date.now();
-    const from = track.volume;
-    const timer = setInterval(() => {
-      const left = Math.max(0, 1 - (Date.now() - start) / fadeMs);
-      track.volume = Math.max(0, from * left);
-      if (left <= 0) {
-        clearInterval(timer);
-        try {
-          track.pause();
-        } catch {
-          /* ignore */
-        }
-        URL.revokeObjectURL(bedUrl);
-        bedUrl = '';
-      }
-    }, 60);
+  if (!track) {
+    if (url) URL.revokeObjectURL(url);
+    return;
   }
+  if (fadeMs <= 0) {
+    try {
+      track.pause();
+    } catch {
+      /* ignore */
+    }
+    if (url) URL.revokeObjectURL(url);
+    return;
+  }
+  const start = Date.now();
+  const from = track.volume;
+  const timer = setInterval(() => {
+    const left = Math.max(0, 1 - (Date.now() - start) / fadeMs);
+    track.volume = Math.max(0, from * left);
+    if (left <= 0) {
+      clearInterval(timer);
+      try {
+        track.pause();
+      } catch {
+        /* ignore */
+      }
+      if (url) URL.revokeObjectURL(url);
+    }
+  }, 60);
 }
 
 function onClick(event: MouseEvent): void {
@@ -549,6 +621,10 @@ function onClick(event: MouseEvent): void {
   event.preventDefault();
   event.stopPropagation();
   // 单句点播优先：整楼正在念就先把整楼停下，别两条音轨打架
+  closeFloorMenu();
+  cancelBatch();
+  for (const timer of progressTimers.values()) clearTimeout(timer);
+  progressTimers.clear();
   stopPlayback(true);
   void playLine(button);
 }
@@ -625,7 +701,11 @@ function hookEvents(): void {
     const handler = (): void => {
       if (name === 'CHAT_CHANGED') {
         // 换聊天：停播、停氛围音，状态灯从头再来
-        stopPlayback(true);
+        closeFloorMenu();
+  cancelBatch();
+  for (const timer of progressTimers.values()) clearTimeout(timer);
+  progressTimers.clear();
+  stopPlayback(true);
         clearSfx();
         stopAmbience(300);
         ready.clear();
@@ -688,6 +768,10 @@ export function detachStory(): void {
   if (hookOff) hookOff();
   hookOff = null;
   hooked = false;
+  closeFloorMenu();
+  cancelBatch();
+  for (const timer of progressTimers.values()) clearTimeout(timer);
+  progressTimers.clear();
   stopPlayback(true);
   stopAudio();
   clearSfx();
@@ -817,14 +901,19 @@ let session: Session | null = null;
 let sessionToken = 0;
 let sessionAudio: HTMLAudioElement | null = null;
 let sessionUrl = '';
+let sessionResolve: ((ok: boolean) => void) | null = null;
 
 function sessionAlive(token: number): boolean {
   return !!session && session.token === token;
 }
 
-function clearSessionAudio(): void {
+function clearSessionAudio(finished = false): void {
+  const resolve = sessionResolve;
+  sessionResolve = null;
   if (sessionAudio) {
     try {
+      sessionAudio.onended = null;
+      sessionAudio.onerror = null;
       sessionAudio.pause();
     } catch {
       /* ignore */
@@ -835,6 +924,7 @@ function clearSessionAudio(): void {
     URL.revokeObjectURL(sessionUrl);
     sessionUrl = '';
   }
+  if (resolve) resolve(finished);
 }
 
 /** 正文切段当旁白：去标签、按句末标点打包成 ≤220 字的小段 */
@@ -954,23 +1044,15 @@ async function playSoundTag(tag: SoundTag): Promise<void> {
 
 function playBlobInSession(blob: Blob, gain: number): Promise<boolean> {
   return new Promise<boolean>((resolve) => {
-    clearSessionAudio();
+    clearSessionAudio(false);
+    sessionResolve = resolve;
     sessionUrl = URL.createObjectURL(blob);
     const track = new Audio(sessionUrl);
     sessionAudio = track;
     track.volume = Math.min(1, Math.max(0, gain));
-    track.onended = () => {
-      clearSessionAudio();
-      resolve(true);
-    };
-    track.onerror = () => {
-      clearSessionAudio();
-      resolve(false);
-    };
-    void track.play().catch(() => {
-      clearSessionAudio();
-      resolve(false);
-    });
+    track.onended = () => clearSessionAudio(true);
+    track.onerror = () => clearSessionAudio(false);
+    void track.play().catch(() => clearSessionAudio(false));
   });
 }
 
@@ -1045,13 +1127,24 @@ async function runSession(token: number): Promise<void> {
       continue;
     }
     generating.delete(key);
-    if (!sessionAlive(token)) return;
+    if (!sessionAlive(token)) {
+      setState(key, played.has(key) ? 'played' : 'ready');
+      return;
+    }
     await waitIfPaused(token);
-    if (!sessionAlive(token)) return;
+    if (!sessionAlive(token)) {
+      setState(key, played.has(key) ? 'played' : 'ready');
+      return;
+    }
     updateSessionPhase('playing');
+    playingKey = key;
     setState(key, 'playing');
     const finished = await playBlobInSession(blob, roleGain(item.role));
-    if (!sessionAlive(token)) return;
+    if (playingKey === key) playingKey = '';
+    if (!sessionAlive(token)) {
+      setState(key, played.has(key) ? 'played' : 'ready');
+      return;
+    }
     if (finished) played.add(key);
     setState(key, played.has(key) ? 'played' : 'ready');
     current.index += 1;
@@ -1066,16 +1159,20 @@ async function runSession(token: number): Promise<void> {
 export function togglePlayback(mesid: number): void {
   if (!enabled()) return;
   if (session && session.mesid === mesid) {
+    const synth = (hostWindow as any).speechSynthesis;
     if (session.phase === 'playing' || session.phase === 'generating') {
       if (sessionAudio) sessionAudio.pause();
+      else if (synth?.speaking) synth.pause?.();
       updateSessionPhase('paused');
       return;
     }
     if (session.phase === 'paused') {
-      updateSessionPhase(sessionAudio ? 'playing' : 'generating');
+      const resumedSystem = !sessionAudio && synth?.paused;
+      updateSessionPhase(sessionAudio || resumedSystem ? 'playing' : 'generating');
       const waiters = session.waiters.splice(0);
       for (const wake of waiters) wake();
       if (sessionAudio) void sessionAudio.play().catch(() => undefined);
+      else if (resumedSystem) synth.resume?.();
       return;
     }
   }
@@ -1152,8 +1249,8 @@ function hasTags(text: string): boolean {
 /** 把标注过的标记全部去掉，还原成模型当初看到的正文（整篇重标用） */
 function stripTags(text: string): string {
   return String(text || '')
-    .replace(/<i?-tts[^>]*>[\s\S]*?<\/i?-tts>/g, '')
-    .replace(/<(sfx|ambience)[^>]*>[\s\S]*?<\/\1>/g, '')
+    .replace(/<(?:i-)?tts\b[^>]*>[\s\S]*?<\/(?:i-)?tts>/gi, '')
+    .replace(/<(sfx|ambience)\b[^>]*>[\s\S]*?<\/\1>/gi, '')
     .replace(/[ \t]+\n/g, '\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
@@ -1182,12 +1279,17 @@ const FLOOR_ICONS: Record<string, string> = {
 };
 
 let closeMenuOutside: ((event: Event) => void) | null = null;
+let closeMenuScroll: (() => void) | null = null;
 
 function closeFloorMenu(): void {
   hostDocument.getElementById(FLOOR_MENU_ID)?.remove();
   if (closeMenuOutside) {
     hostDocument.removeEventListener('pointerdown', closeMenuOutside, true);
     closeMenuOutside = null;
+  }
+  if (closeMenuScroll) {
+    hostWindow.removeEventListener('scroll', closeMenuScroll, true);
+    closeMenuScroll = null;
   }
 }
 
@@ -1201,6 +1303,7 @@ function openFloorMenu(mesid: number, anchor: HTMLElement): void {
   const box = hostDocument.createElement('div');
   box.id = FLOOR_MENU_ID;
   box.className = 'vv-floor-menu';
+  box.dataset.vvTheme = theme.mode;
   const item = (act: string, title: string, hint: string): string =>
     `<button type="button" class="vv-floor-item" data-vv-floor-act="${act}">` +
     `<span class="vv-floor-ico">${FLOOR_ICONS[act] || ''}</span>` +
@@ -1210,7 +1313,7 @@ function openFloorMenu(mesid: number, anchor: HTMLElement): void {
     `<div class="vv-floor-head">第 ${mesid + 1} 楼</div>` +
     item('annotate-voice', '标注台词', '只标注台词，不标注音效') +
     item('annotate-sound', '标注音效', '只标注音效，不标注台词') +
-    item('annotate-play', '标注台词并生成配音', '标完台词立刻生成配音') +
+    item('annotate-play', '标注并生成配音', '标注台词与音效，标完立刻生成配音') +
     item('play', '整楼播放', '从头一句一句往下播放（含音效 / 旁白）');
 
   hostDocument.body.appendChild(box);
@@ -1246,8 +1349,8 @@ function openFloorMenu(mesid: number, anchor: HTMLElement): void {
 
 /** 面板滚动 / 手机键盘顶起来时，悬浮卡容易"飘走"：滚一下就关掉（比跟着算位置便宜且不抖） */
 function scheduleFloorMenuRefresh(): void {
-  const onScroll = (): void => closeFloorMenu();
-  hostWindow.addEventListener('scroll', onScroll, { once: true, capture: true });
+  closeMenuScroll = () => closeFloorMenu();
+  hostWindow.addEventListener('scroll', closeMenuScroll, { once: true, capture: true });
 }
 
 /** 悬浮卡上的三个动作 */
@@ -1295,14 +1398,14 @@ function forceRawWaves(host: HTMLElement, raw: string): void {
   for (const line of lines) {
     const range = tagRangeOf(raw, line);
     if (range.start < at) continue;
-    out += escapeHtml(raw.slice(at, range.start));
+    out += escapeHtml(raw.slice(at, range.start)).replace(/\r?\n/g, '<br>');
     if (line.translationFromTag && !translationShownBefore(raw.slice(at, range.start), line.translation)) {
       out += `“${escapeHtml(line.translation)}” `;
     }
     out += waveMarkup({ role: line.role, emotion: line.emotion, text: line.text });
     at = range.end;
   }
-  out += escapeHtml(raw.slice(at));
+  out += escapeHtml(raw.slice(at)).replace(/\r?\n/g, '<br>');
   host.innerHTML = out;
   host.dataset.vvForced = key;
   delete host.dataset.vvDone;
@@ -1415,10 +1518,12 @@ async function writeBack(ctx: any, mesid: number, message: any, text: string): P
 function refreshFloorDom(mesid: number, text: string): HTMLElement | null {
   const host = hostDocument.querySelector<HTMLElement>(`.mes[mesid="${mesid}"] .mes_text`);
   if (!host) return null;
-  // 酒馆重画时如果原样吐出了标记文字，就保住它自己的排版（斜体、引用都还在）；
-  // 如果标记被当 HTML 吃掉了，就只能铺纯文本，否则正文就丢了。
-  const kept = /<i?-tts/i.test(host.textContent || '') || /&lt;i?-tts/i.test(host.innerHTML);
-  if (!kept) host.textContent = text;
+  // messageFormatter 已经画成 .vv-wave，或酒馆原样吐出了标记文字：保住原有 Markdown 排版
+  const hasVoiceTag = HAS_TAG.test(text);
+  const hasSoundTag = /<(?:sfx|ambience)\b/i.test(text);
+  const keptVoice = !hasVoiceTag || Boolean(host.querySelector('.vv-wave[data-vv-play]')) || HAS_TAG.test(host.textContent || '') || /&lt;(?:i-)?tts/i.test(host.innerHTML);
+  const keptSound = !hasSoundTag || Boolean(host.querySelector('.vv-sfx')) || /<(?:sfx|ambience)\b/i.test(host.textContent || '') || /&lt;(?:sfx|ambience)\b/i.test(host.innerHTML);
+  if (!keptVoice || !keptSound) host.textContent = text;
   delete host.dataset.vvDone;
   delete host.dataset.vvSfxMark;
   delete host.dataset.vvForced;
@@ -1635,9 +1740,23 @@ async function annotateMessage(
   }
   const raw = String(message.mes || '');
   if (!raw.trim()) return false;
-  if (hasTags(raw) && !options.force) {
-    // 已经标过了：不再花一次模型调用
+  const mode = options.mode || 'both';
+  if (hasTags(raw) && !options.force && mode !== 'sound') {
+    // 已经标过台词：不再重复花模型调用；如果用户点的是「标注台词并生成配音」，补跑一遍生成配音
     if (!options.auto) decorateAll();
+    if (options.prefetch && !options.auto) {
+      const parsed = parseWithKnownFormats(raw, activeDialogueFormat());
+      const refs: LineRef[] = parsed.map((line) => ({ role: line.role, emotion: line.emotion, text: line.text }));
+      const readyCount = refs.filter((line) => voiceStatus(line.role).ready).length;
+      if (options.progress && readyCount && prefetchOn()) {
+        clearGenProgress(mesid);
+        setGenProgress(mesid, 0, readyCount);
+        await prefetchLines(refs, (done, total) => setGenProgress(mesid, done, total));
+        setGenProgress(mesid, readyCount, readyCount, true);
+      } else if (refs.length) {
+        void prefetchLines(refs);
+      }
+    }
     return true;
   }
   if (floorBusy.has(mesid)) return false;
@@ -1648,7 +1767,6 @@ async function annotateMessage(
   }
 
   const channel = getSettings().general.storyChannel === 'main' ? 'main' : 'sub';
-  const mode = options.mode || 'both';
   const modeText = mode === 'voice' ? '台词' : mode === 'sound' ? '音效' : '台词 / 音效';
   clearGenProgress(mesid);
   const button = messageButton(mesid);
@@ -1669,6 +1787,8 @@ async function annotateMessage(
     const roles = mode === 'sound'
       ? { created: 0, missing: [] as string[], picked: [] as string[], note: '' }
       : await ensureSpeakerRoles(result.speakers, parsed, storyText, channel);
+    // 补角色 / 自动挑音色写回后，立刻同步楼层里刚画出来的声波按钮（unbound → ungenerated）
+    syncWaveBindings();
     const waves = parsed.filter((line) => !!line.role).length;
     const sfxCount = host ? host.querySelectorAll('.vv-sfx').length : result.sounds;
 
@@ -1805,8 +1925,11 @@ function hookAuto(): void {
     }, 600);
   };
   try {
-    ctx.eventSource.on(types.MESSAGE_RECEIVED, onChange);
-    ctx.eventSource.on(types.MESSAGE_SWIPED, onChange);
+    for (const eventName of [types.MESSAGE_RECEIVED, types.MESSAGE_SWIPED]) {
+      if (typeof eventName !== 'string') continue;
+      const off = ctx.eventSource.on(eventName, onChange);
+      eventOff.push(typeof off === 'function' ? off : () => ctx.eventSource.removeListener?.(eventName, onChange));
+    }
   } catch (error) {
     console.warn('[voice] 自动标注钩子挂不上', error);
   }
