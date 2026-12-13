@@ -36,12 +36,32 @@ export function resolvedMode(setting: GeneralSettings['theme']): 'dark' | 'light
   return hostPrefersDark() ? 'dark' : 'light';
 }
 
-/** 把设置写进根节点。root 就是 App.vue 的 .vv-root。 */
+/** 把设置写进根节点。root 就是 App.vue 的 .vv-root；声波外观变量挂在宿主 html 上，正文区也能读到。 */
 export function applyTheme(root: HTMLElement | null, general: GeneralSettings): void {
   theme.mode = resolvedMode(general.theme);
+  applyWaveVars(general);
   if (!root) return;
   root.dataset.mode = theme.mode;
   injectCustomCss(general.customCss);
+}
+
+export function applyWaveVars(general: GeneralSettings): void {
+  const docEl = hostDocument.documentElement;
+  if (!docEl) return;
+  const scale = Number(general.waveScale) || 0.7;
+  const amp = Number(general.waveAmplitude) || 0.8;
+  const minY = Math.max(0.15, Number((1 - 0.65 * amp).toFixed(3)));
+  const maxY = Number((1 + 0.35 * amp).toFixed(3));
+  docEl.style.setProperty('--vv-wave-scale', String(scale));
+  docEl.style.setProperty('--vv-wave-min', String(minY));
+  docEl.style.setProperty('--vv-wave-max', String(maxY));
+  if (general.waveThemeColor === false && general.waveColor) {
+    docEl.dataset.vvWaveColor = 'custom';
+    docEl.style.setProperty('--vv-wave-custom', general.waveColor);
+  } else {
+    delete docEl.dataset.vvWaveColor;
+    docEl.style.removeProperty('--vv-wave-custom');
+  }
 }
 
 export function injectCustomCss(css: string | undefined): void {
@@ -61,4 +81,12 @@ export function injectCustomCss(css: string | undefined): void {
 
 export function removeCustomCss(): void {
   hostDocument.getElementById(CUSTOM_STYLE_ID)?.remove();
+  const docEl = hostDocument.documentElement;
+  if (docEl) {
+    delete docEl.dataset.vvWaveColor;
+    docEl.style.removeProperty('--vv-wave-scale');
+    docEl.style.removeProperty('--vv-wave-min');
+    docEl.style.removeProperty('--vv-wave-max');
+    docEl.style.removeProperty('--vv-wave-custom');
+  }
 }

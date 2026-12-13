@@ -6,7 +6,7 @@ import { hostDocument, hostWindow } from './core/env';
 import { getSettings, onSettingsChange } from './core/settings';
 import { bootstrapEngines } from './engines';
 import { app, normalizePage, restoreUi } from './state/app';
-import { removeCustomCss } from './state/theme';
+import { applyWaveVars, removeCustomCss } from './state/theme';
 import { createApi, emitSettings, notifyOpen, notifyReady, type OpenOptions, type VoiceApi } from './api';
 import { attachStory, detachStory, refreshStory } from './core/story';
 import { attachOutgoing, detachOutgoing, stripChat } from './core/outgoing';
@@ -83,10 +83,12 @@ function mount(): Runtime {
   const disposers: Array<() => void> = [];
   let disposed = false;
 
+  applyWaveVars(getSettings().general);
   // 设置一变就通知第三方（它们可能自己在相册里画角色音色）
   disposers.push(
     onSettingsChange((settings) => {
       emitSettings(settings);
+      applyWaveVars(settings.general);
       // 正文配音的开关 / 格式变了：立刻按新状态重刷聊天里的声波
       refreshStory();
     }),

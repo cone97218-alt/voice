@@ -58,13 +58,25 @@
 
 **接手顺序**：读 §6 准则 → 读 §7 清单里带 `◐` 的条目 → 读 §3.2 目录 → 动手。
 
-**当前版本**：`0.4.1`（2026-12-14：全量代码对照小手机审查修 30+ 逻辑 bug；声波按钮完全复刻小手机 5 根无外框形态并去掉说话人名字；隐藏楼原地替换 `<tts>`/`<sfx>` HTML 元素保留排版与正则、兜底 `\n`→`<br>`；悬浮菜单「标注并生成配音」同步音色与声波状态；热更新升级 Commits API + jsDelivr 精确 SHA 多节点竞速；纯 JS SHA-256 兜底）。
+**当前版本**：`0.4.2`（2026-12-14：修掉开启声波破坏酒馆正则/暴露正则隐藏块的根因——`messageFormatter` 改挂 `AFTER_MARKDOWN`/`AFTER_REGEX`、彻底移除拿原始 `mes` 覆盖 DOM 的 `forceRawWaves` 和 `host.textContent = text`、隐藏楼改走同步假渲染保留正则；声波默认缩至 70% 并新增大小/变化幅度/主题颜色开关与自定义色；楼层菜单新增「标注台词和音效」与「暂停氛围音」）。
 
 ---
 
 ## 工作日志
 
 > 每次改了代码就在这里加一条，最新的在最上面。只写「改了什么、为什么、落地在哪」，不写过程。
+
+### 2026-12-14 · 修掉正文与隐藏楼正则被破坏 / 声波尺寸与设置 / 楼层菜单补全（v0.4.2）
+
+> 用户反馈：①打开正文声波后酒馆正则全乱、被正则隐藏的内容全部出现；②隐藏楼声波出现但正则隐藏失效；③声波再调小一点，设置里加大小、变化幅度、颜色开关；④楼层菜单补「标注台词和音效」与「暂停氛围音」。
+
+| # | 做了什么 | 细节 | 落地 |
+|---|---|---|---|
+| 1 | **根治正文 & 隐藏楼正则被破坏** | ①`attachFormatter()` 改为严格挂 `{ stage: AFTER_MARKDOWN ?? AFTER_REGEX, order: 100 }`（之前未传 `stage` 默认 `BEFORE_REGEX`，在酒馆正则前就插入 `<button>` 破坏了正则匹配）；②删掉 `forceRawWaves()` 及 `refreshFloorDom()` 里的 `host.textContent = text`（之前直接拿未走正则的原始 `mes` 覆盖 `.mes_text`，导致被正则屏蔽的内容全部暴露）；③隐藏楼改用 `stiphonie-patch` 的同步假渲染（`m.is_system = false → updateMessageBlock → finally m.is_system = true`），完整走酒馆正则与排版。 | `core/story.ts` |
+| 2 | **声波缩小 + 外观设置** | 默认 `waveScale = 0.7`（70%）；设置 → 正文配音新增：声波大小（45%–120%）、声波变化幅度（20%–150%）、声波颜色跟随酒馆主题开关（SmartTheme）与自定义颜色选择器；变量实时挂到宿主 `<html>` 立即生效。 | `core/settings.ts`、`state/theme.ts`、`ui/SettingsView.vue`、`styles/main.css`、`main.ts` |
+| 3 | **楼层菜单新增两项** | CC 悬浮菜单新增「标注台词和音效」（`mode: 'both', prefetch: false`）与正在播氛围音时显示的「暂停氛围音」。 | `core/story.ts` |
+
+构建：`npx vue-tsc --noEmit` 0 error；`npm.cmd run build` 通过（bundle 421.1 KiB，build `74e3313f1724b4e2`）；`node --check dist/st-voice.js` 通过。
 
 ### 2026-12-14 · 全量代码审查与对照小手机修 bug / 复刻原版声波按钮 / 隐藏楼原地替换（v0.4.1）
 

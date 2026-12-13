@@ -138,6 +138,14 @@ export interface GeneralSettings {
   /** 音效 / 氛围音的音量（0–1，播放端增益） */
   sfxVolume: number;
   ambienceVolume: number;
+  /** 声波图标缩放倍率（0.45–1.2，默认 0.7） */
+  waveScale: number;
+  /** 声波播放/生成时的起伏幅度（0.2–1.5，默认 0.8） */
+  waveAmplitude: number;
+  /** 声波颜色是否跟随酒馆主题（SmartThemeQuoteColor / BodyColor / UnderlineColor） */
+  waveThemeColor: boolean;
+  /** 关闭跟随主题时的自定义声波颜色 */
+  waveColor: string;
   /** 声波按钮的律动动画（省电/看不惯可以关掉） */
   waveMotion: boolean;
   /** 调模型走哪条通道：柏宝绘副 API / 酒馆主 API */
@@ -265,6 +273,10 @@ export function defaultSettings(): Settings {
       sfxVolume: 0.8,
       ambienceVolume: 0.5,
       waveMotion: true,
+      waveScale: 0.7,
+      waveAmplitude: 0.8,
+      waveThemeColor: true,
+      waveColor: '#ff9d7a',
       storyChannel: 'sub',
       stripVoice: true,
       voiceExample: false,
@@ -358,6 +370,10 @@ export function normalize(value: Partial<Settings> | null | undefined): Settings
   general.autoVoice = general.autoVoice === true;
   general.storyNarration = general.storyNarration === true;
   general.narrationMode = general.narrationMode === 'role' ? 'role' : 'system';
+  general.waveScale = clamp(Number(general.waveScale) || 0.7, 0.45, 1.2);
+  general.waveAmplitude = clamp(Number(general.waveAmplitude) || 0.8, 0.2, 1.5);
+  general.waveThemeColor = general.waveThemeColor !== false;
+  general.waveColor = /^#[0-9a-f]{6}$/i.test(String(general.waveColor || '')) ? String(general.waveColor) : '#ff9d7a';
   general.sfxVolume = Math.min(1, Math.max(0, Number(general.sfxVolume) || 0));
   general.ambienceVolume = Math.min(1, Math.max(0, Number(general.ambienceVolume) || 0));
   general.waveMotion = general.waveMotion !== false;

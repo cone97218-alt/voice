@@ -558,6 +558,71 @@ function resetAll(): void {
         </button>
       </div>
 
+      <div class="vv-set-row is-child">
+        <div class="vv-set-text">
+          <span>声波大小</span>
+          <small>{{ Math.round(settings.general.waveScale * 100) }}%（默认 70%，贴近小手机补丁比例）</small>
+        </div>
+        <div class="vv-range">
+          <input
+            type="range"
+            min="0.45"
+            max="1.2"
+            step="0.05"
+            :value="settings.general.waveScale"
+            @input="patch('waveScale', Number(($event.target as HTMLInputElement).value))"
+          />
+          <span>{{ Math.round(settings.general.waveScale * 100) }}%</span>
+        </div>
+      </div>
+
+      <div v-if="settings.general.waveMotion" class="vv-set-row is-child">
+        <div class="vv-set-text">
+          <span>声波变化幅度</span>
+          <small>{{ Math.round(settings.general.waveAmplitude * 100) }}%（播放 / 生成时柱子的起伏幅度）</small>
+        </div>
+        <div class="vv-range">
+          <input
+            type="range"
+            min="0.2"
+            max="1.5"
+            step="0.1"
+            :value="settings.general.waveAmplitude"
+            @input="patch('waveAmplitude', Number(($event.target as HTMLInputElement).value))"
+          />
+          <span>{{ Math.round(settings.general.waveAmplitude * 100) }}%</span>
+        </div>
+      </div>
+
+      <div class="vv-set-row is-switch is-child">
+        <div class="vv-set-text">
+          <span>声波颜色跟随酒馆主题</span>
+          <small>开启时跟随酒馆 SmartTheme 的引号色 / 正文色 / 下划线色；关掉后用下方自定义色</small>
+        </div>
+        <button
+          type="button"
+          class="vv-switch"
+          :class="{ 'is-on': settings.general.waveThemeColor }"
+          :aria-pressed="settings.general.waveThemeColor"
+          @click="patch('waveThemeColor', !settings.general.waveThemeColor)"
+        >
+          <span />
+        </button>
+      </div>
+
+      <div v-if="!settings.general.waveThemeColor" class="vv-set-row is-child">
+        <div class="vv-set-text">
+          <span>自定义声波颜色</span>
+          <small>柱子、已生成圆点、听过横线统一使用这个颜色</small>
+        </div>
+        <input
+          class="vv-color"
+          type="color"
+          :value="settings.general.waveColor"
+          @input="patch('waveColor', ($event.target as HTMLInputElement).value)"
+        />
+      </div>
+
       <div class="vv-set-row is-switch">
         <div class="vv-set-text">
           <span>自动标注</span>

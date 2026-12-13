@@ -621,10 +621,6 @@ function onClick(event: MouseEvent): void {
   event.preventDefault();
   event.stopPropagation();
   // 单句点播优先：整楼正在念就先把整楼停下，别两条音轨打架
-  closeFloorMenu();
-  cancelBatch();
-  for (const timer of progressTimers.values()) clearTimeout(timer);
-  progressTimers.clear();
   stopPlayback(true);
   void playLine(button);
 }
@@ -639,35 +635,41 @@ let lastEnabled = false;
 /** 上一次生效的台词格式：格式变了也要重画（原来只有开关翻转才重画） */
 let lastFormat = '';
 
-/** messageFormatter 钩子：支持自定义格式（带 {译文} 的那种） */
+/** messageFormatter 钩子：严格挂在 AFTER_MARKDOWN / AFTER_REGEX 之后，绝不破坏酒馆正则与隐藏块 */
 function attachFormatter(): void {
   const ctx = getSTContext();
   const formatter = (ctx as any)?.messageFormatter;
   if (!formatter?.addHook) return;
+  const stage = formatter.stage?.AFTER_MARKDOWN ?? formatter.stage?.AFTER_REGEX;
+  // 没有 AFTER_REGEX / AFTER_MARKDOWN 阶段标识时不挂 BEFORE_REGEX 钩子，直接走安全 DOM 原地替换，避免破坏正则
+  if (stage === undefined) return;
   try {
-    const off = formatter.addHook((text: string, meta: any) => {
-      if (meta?.isUser || meta?.isReasoning) return text;
-      const format = activeDialogueFormat();
-      // 配音关掉时：标签换成"只留译文"，正文里不留 <tts> 这种字样（小手机 plainDialogue 的做法）
-      if (!enabled()) return plainDialogue(text, format);
-      const lines: DialogueLine[] = parseDialogue(text, format);
-      if (!lines.length) return text;
-      let out = '';
-      let at = 0;
-      for (const line of lines) {
-        const prefix = text.slice(at, line.start);
-        out += prefix;
-        // 译文继续显示（读者要看的本来就是它），声波接在后面；自由正文里 tagOnly 的前文已经在正文里
-        if (line.translationFromTag) {
-          if (!translationShownBefore(prefix, line.translation)) out += `“${escapeHtml(line.translation)}” `;
-        } else if (!line.tagOnly && line.translation) {
-          out += `“${escapeHtml(line.translation)}” `;
+    const off = formatter.addHook(
+      (text: string, meta: any) => {
+        if (meta?.isUser || meta?.isReasoning) return text;
+        const format = activeDialogueFormat();
+        // 配音关掉时：标签换成"只留译文"，正文里不留 <tts> 这种字样（小手机 plainDialogue 的做法）
+        if (!enabled()) return plainDialogue(text, format);
+        const lines: DialogueLine[] = parseDialogue(text, format);
+        if (!lines.length) return text;
+        let out = '';
+        let at = 0;
+        for (const line of lines) {
+          const prefix = text.slice(at, line.start);
+          out += prefix;
+          // 译文继续显示（读者要看的本来就是它），声波接在后面；自由正文里 tagOnly 的前文已经在正文里
+          if (line.translationFromTag) {
+            if (!translationShownBefore(prefix, line.translation)) out += `“${escapeHtml(line.translation)}” `;
+          } else if (!line.tagOnly && line.translation) {
+            out += `“${escapeHtml(line.translation)}” `;
+          }
+          out += waveMarkup({ role: line.role, emotion: line.emotion, text: line.text });
+          at = line.end;
         }
-        out += waveMarkup({ role: line.role, emotion: line.emotion, text: line.text });
-        at = line.end;
-      }
-      return out + text.slice(at);
-    });
+        return out + text.slice(at);
+      },
+      { stage, order: 100 },
+    );
     hookOff = typeof off === 'function' ? off : null;
     hooked = true;
   } catch (error) {
@@ -702,10 +704,7 @@ function hookEvents(): void {
       if (name === 'CHAT_CHANGED') {
         // 换聊天：停播、停氛围音，状态灯从头再来
         closeFloorMenu();
-  cancelBatch();
-  for (const timer of progressTimers.values()) clearTimeout(timer);
-  progressTimers.clear();
-  stopPlayback(true);
+        stopPlayback(true);
         clearSfx();
         stopAmbience(300);
         ready.clear();
@@ -1272,10 +1271,12 @@ const FLOOR_BTN_SVG = '<i class="fa-solid fa-closed-captioning" aria-hidden="tru
 
 const FLOOR_ICONS: Record<string, string> = {
   annotate: '<i class="fa-solid fa-closed-captioning" aria-hidden="true"></i>',
+  'annotate-both': '<i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i>',
   'annotate-voice': '<i class="fa-solid fa-closed-captioning" aria-hidden="true"></i>',
   'annotate-sound': '<i class="fa-solid fa-volume-low" aria-hidden="true"></i>',
   'annotate-play': '<i class="fa-solid fa-volume-high" aria-hidden="true"></i>',
   play: '<i class="fa-solid fa-play" aria-hidden="true"></i>',
+  'stop-ambience': '<i class="fa-solid fa-circle-pause" aria-hidden="true"></i>',
 };
 
 let closeMenuOutside: ((event: Event) => void) | null = null;
@@ -1311,10 +1312,12 @@ function openFloorMenu(mesid: number, anchor: HTMLElement): void {
     `</button>`;
   box.innerHTML =
     `<div class="vv-floor-head">第 ${mesid + 1} 楼</div>` +
+    item('annotate-both', '标注台词和音效', '同时标注本楼台词、音效与氛围音') +
     item('annotate-voice', '标注台词', '只标注台词，不标注音效') +
-    item('annotate-sound', '标注音效', '只标注音效，不标注台词') +
+    item('annotate-sound', '标注音效', '只标注音效与氛围音，不标注台词') +
     item('annotate-play', '标注并生成配音', '标注台词与音效，标完立刻生成配音') +
-    item('play', '整楼播放', '从头一句一句往下播放（含音效 / 旁白）');
+    item('play', '整楼播放', '从头一句一句往下播放（含音效 / 氛围音 / 旁白）') +
+    (bedAudio ? item('stop-ambience', '暂停氛围音', `正在播放：${bedName || '氛围音'}，点一下停`) : '');
 
   hostDocument.body.appendChild(box);
   const rect = anchor.getBoundingClientRect();
@@ -1355,12 +1358,17 @@ function scheduleFloorMenuRefresh(): void {
 
 /** 悬浮卡上的三个动作 */
 async function runFloorAction(mesid: number, action: string): Promise<void> {
+  if (action === 'stop-ambience') {
+    stopAmbience(400);
+    report('info', '已暂停氛围音');
+    return;
+  }
   if (!Number.isInteger(mesid) || mesid < 0) return;
   if (action === 'play') {
     togglePlayback(mesid);
     return;
   }
-  if (action === 'annotate') {
+  if (action === 'annotate' || action === 'annotate-both') {
     await annotateMessage(mesid, { prefetch: false, mode: 'both' });
     return;
   }
@@ -1383,33 +1391,27 @@ export function floorAction(mesid: number, action: string): Promise<void> {
 }
 
 /**
- * 隐藏楼的兜底：有的版本渲染隐藏楼时**不走 messageFormatter**，
- * `<tts>` 直接变成未知 HTML 元素（不是文本），`.mes_text` 的 textContent 里
- * 就完全没有标签，DOM 那条路怎么扫都扫不到。这里按聊天里的原始 `mes`
- * 自己铺一遍（只在这一种情况下做，不动正常楼层的排版）。
+ * 隐藏楼的同步假渲染（照 stiphonie-patch/src/core/hidden.js）：
+ * 临时把 m.is_system 设为 false → 同步调用 updateMessageBlock（完整走酒馆正则 + Markdown + AFTER_MARKDOWN 钩子）
+ * → 立刻在 finally 里改回 true。不存盘、没有 await、绝不拿原始 mes 覆盖正则隐藏的内容。
  */
-function forceRawWaves(host: HTMLElement, raw: string): void {
-  const key = `${raw.length}:${raw.slice(0, 32)}`;
-  if (host.dataset.vvForced === key) return;
-  const lines = parseWithKnownFormats(raw, activeDialogueFormat());
-  if (!lines.length) return;
-  let out = '';
-  let at = 0;
-  for (const line of lines) {
-    const range = tagRangeOf(raw, line);
-    if (range.start < at) continue;
-    out += escapeHtml(raw.slice(at, range.start)).replace(/\r?\n/g, '<br>');
-    if (line.translationFromTag && !translationShownBefore(raw.slice(at, range.start), line.translation)) {
-      out += `“${escapeHtml(line.translation)}” `;
-    }
-    out += waveMarkup({ role: line.role, emotion: line.emotion, text: line.text });
-    at = range.end;
+const hiddenDrawn = new Map<number, { raw: string; at: number }>();
+
+function redrawHiddenFloor(mesid: number, raw: string): void {
+  const ctx = ctxOf();
+  const message = ctx?.chat?.[mesid];
+  if (!message?.is_system || typeof ctx?.updateMessageBlock !== 'function') return;
+  const last = hiddenDrawn.get(mesid);
+  if (last && last.raw === raw && Date.now() - last.at < 800) return;
+  hiddenDrawn.set(mesid, { raw, at: Date.now() });
+  message.is_system = false;
+  try {
+    ctx.updateMessageBlock(mesid, message);
+  } catch {
+    /* ignore */
+  } finally {
+    message.is_system = true;
   }
-  out += escapeHtml(raw.slice(at)).replace(/\r?\n/g, '<br>');
-  host.innerHTML = out;
-  host.dataset.vvForced = key;
-  delete host.dataset.vvDone;
-  decorateSounds(host);
 }
 
 /**
@@ -1464,15 +1466,17 @@ function ensureMessageButtons(): void {
       }
     }
 
-    // 隐藏楼可能被酒馆当 HTML 渲染，标签没进 textContent：按原始 mes 自己铺一遍
+    // 隐藏楼：只有当标签仍裸露在 DOM 中且尚未画出声波/音效时，走同步假渲染（完整保留酒馆正则与排版）
     const hiddenFloor = element.getAttribute('is_system') === 'true' || element.classList.contains('is_system');
+    const hasSoundRaw = /<(?:sfx|ambience)\b/i.test(raw);
     if (
-      tagged &&
+      (tagged || hasSoundRaw) &&
       hiddenFloor &&
-      !host.querySelector('.vv-wave[data-vv-play]') &&
-      !HAS_TAG.test(host.textContent || '')
+      !element.querySelector('.edit_textarea, #curEditTextarea') &&
+      !host.querySelector('.vv-wave[data-vv-play], .vv-sfx') &&
+      (HAS_TAG.test(host.textContent || '') || /<(?:sfx|ambience)\b/i.test(host.textContent || '') || Boolean(host.querySelector('tts, i-tts, sfx, ambience')))
     ) {
-      forceRawWaves(host, raw);
+      redrawHiddenFloor(mesid, raw);
     }
 
     // 标签写歪了就在楼层尾上挂一句原因（手机上 title 看不见，所以要有可见的字）
@@ -1509,21 +1513,26 @@ async function writeBack(ctx: any, mesid: number, message: any, text: string): P
     console.warn('[voice] saveChat 失败', error);
   }
   try {
-    ctx.updateMessageBlock?.(mesid, message);
+    if (message.is_system) {
+      // 隐藏楼：临时取消隐藏做同步重画再立刻恢复，完整走酒馆正则
+      message.is_system = false;
+      try {
+        ctx.updateMessageBlock?.(mesid, message);
+      } finally {
+        message.is_system = true;
+      }
+    } else {
+      ctx.updateMessageBlock?.(mesid, message);
+    }
   } catch {
     /* 有的版本签名不同，忽略 */
   }
 }
 
-function refreshFloorDom(mesid: number, text: string): HTMLElement | null {
+function refreshFloorDom(mesid: number, _text: string): HTMLElement | null {
   const host = hostDocument.querySelector<HTMLElement>(`.mes[mesid="${mesid}"] .mes_text`);
   if (!host) return null;
-  // messageFormatter 已经画成 .vv-wave，或酒馆原样吐出了标记文字：保住原有 Markdown 排版
-  const hasVoiceTag = HAS_TAG.test(text);
-  const hasSoundTag = /<(?:sfx|ambience)\b/i.test(text);
-  const keptVoice = !hasVoiceTag || Boolean(host.querySelector('.vv-wave[data-vv-play]')) || HAS_TAG.test(host.textContent || '') || /&lt;(?:i-)?tts/i.test(host.innerHTML);
-  const keptSound = !hasSoundTag || Boolean(host.querySelector('.vv-sfx')) || /<(?:sfx|ambience)\b/i.test(host.textContent || '') || /&lt;(?:sfx|ambience)\b/i.test(host.innerHTML);
-  if (!keptVoice || !keptSound) host.textContent = text;
+  // 绝不用原始 mes 覆盖 host.textContent（那样会绕过酒馆正则、把被正则屏蔽/隐藏的内容全部暴露出来）
   delete host.dataset.vvDone;
   delete host.dataset.vvSfxMark;
   delete host.dataset.vvForced;
