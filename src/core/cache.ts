@@ -148,3 +148,22 @@ export async function cacheBlob(key: string): Promise<Blob | null> {
   const row = await idbGet<CacheRow>(STORE_AUDIO, key);
   return row?.blob || null;
 }
+
+/** 按台词原文查找其他音色/引擎下已有的缓存音频（跨音色复用提示用） */
+export async function cacheFindByText(text: string, excludeKey = ''): Promise<CacheRow | null> {
+  if (!cacheEnabled()) return null;
+  const target = String(text || '').trim();
+  if (!target) return null;
+  try {
+    const rows = await idbAll<CacheRow>(STORE_AUDIO);
+    let best: CacheRow | null = null;
+    for (const row of rows) {
+      if (!row?.blob || row.key === excludeKey) continue;
+      if (String(row.meta?.text || '').trim() !== target) continue;
+      if (!best || (row.at || 0) > (best.at || 0)) best = row;
+    }
+    return best;
+  } catch {
+    return null;
+  }
+}

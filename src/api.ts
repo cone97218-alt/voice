@@ -1,7 +1,7 @@
 import { cacheClear, cacheList, cacheStats } from './core/cache';
 import { BUILD, VERSION } from './core/build';
 import { getSettings, onSettingsChange, updateSettings, type RoleRoute, type Settings } from './core/settings';
-import { audition, cancel, synthesize, voiceStatus, type SynthOptions, type SynthResult } from './core/tts';
+import { audition, cancel, findAltCached, synthesize, voiceStatus, type AltCachedAudio, type SynthOptions, type SynthResult } from './core/tts';
 import { ledgerDays, ledgerTotal } from './core/ledger';
 import { listEngines, registerEngine, getEngine, type EngineDef } from './engines';
 import { playBlob, stopAudio, toast, app } from './state/app';
@@ -54,6 +54,8 @@ export interface VoiceApi {
 
   /** 合成一句话：走角色绑定、缓存、排队、密钥轮换、记账 */
   synthesize: (options: SynthOptions) => Promise<SynthResult>;
+  /** 若当前音色未命中缓存，查找同句在其他音色下已有的缓存音频（给相册/正文做复用提示） */
+  findAltCached: (options: { role?: string; text: string; emotion?: string }) => Promise<AltCachedAudio | null>;
   /** 试听：不落缓存、不记账、不排队 */
   audition: (options: SynthOptions) => Promise<Blob>;
   /** 这个角色现在能不能配音；不能的话原因在 missing 里 */
@@ -224,6 +226,7 @@ export function createApi(openPanel: (options?: OpenOptions) => void, closePanel
       emit('synthesize', { ...result, blob: undefined, options: { ...options, signal: undefined } });
       return result;
     },
+    findAltCached: (options) => findAltCached(options),
     audition: (options) => audition(options),
     voiceStatus: (role) => voiceStatus(role),
     cancel: (key) => cancel(key),

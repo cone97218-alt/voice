@@ -612,7 +612,7 @@ function resetAll(): void {
         </div>
         <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap">
           <button
-            v-for="c in ['#ff9d7a', '#e8e8e8', '#e6b450', '#f07198', '#6ad4a4', '#6bb5ff']"
+            v-for="c in ['#58a6ff', '#ff9d7a', '#e8e8e8', '#e6b450', '#f07198', '#6ad4a4']"
             :key="c"
             type="button"
             :title="c"

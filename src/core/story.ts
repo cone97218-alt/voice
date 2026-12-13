@@ -4,7 +4,7 @@ import { escapeHTML, knownFormats, dialogueProblems, parseDialogue, plainDialogu
 import { ensureBuiltinSounds, findSounds, listSounds, parseSounds, pickSound, resolveSoundBlob, variation, type SoundTag } from './sounds';
 import { voiceEffect } from './voiceFx';
 import { cacheHas } from './cache';
-import { findRole, peekKey, synthesize, voiceStatus } from './tts';
+import { findAltCached, findRole, peekKey, synthesize, voiceStatus } from './tts';
 import { listFavorites, genderLabel, ageLabel, type FavoriteVoice } from './voices';
 import { app, toast } from '../state/app';
 import { theme } from '../state/theme';
@@ -98,7 +98,7 @@ function report(kind: 'info' | 'success' | 'warning' | 'error', message: string)
 }
 
 /** 顶层左上角自绘确认弹框（替代原生 window.confirm，样式与脚本一致） */
-function showFloatConfirm(title: string, message: string, confirmText = '确定重新标注'): Promise<boolean> {
+function showFloatConfirm(title: string, message: string, confirmText = '确定重新标注', cancelText = '取消'): Promise<boolean> {
   return new Promise<boolean>((resolve) => {
     let settled = false;
     const backdrop = hostDocument.createElement('div');
@@ -110,7 +110,7 @@ function showFloatConfirm(title: string, message: string, confirmText = '确定�
       `<div class="vv-float-confirm-title">${escapeHtml(title)}</div>` +
       `<div class="vv-float-confirm-msg">${escapeHtml(message)}</div>` +
       `<div class="vv-float-confirm-actions">` +
-      `<button type="button" class="vv-float-confirm-btn" data-vv-cf="0">取消</button>` +
+      `<button type="button" class="vv-float-confirm-btn" data-vv-cf="0">${escapeHtml(cancelText)}</button>` +
       `<button type="button" class="vv-float-confirm-btn is-primary" data-vv-cf="1">${escapeHtml(confirmText)}</button>` +
       `</div>`;
 
@@ -473,6 +473,9 @@ function stopAudio(): void {
   if (!sessionAudio) setAmbienceDuck(false);
 }
 
+/** 跨音色缓存复用记忆（本次会话内同一组「旧音色 -> 当前音色」问一次即可，免得每句都弹） */
+const altReuseChoice = new Map<string, boolean>();
+
 async function playLine(button: HTMLElement): Promise<void> {
   const line: LineRef = {
     role: button.dataset.vvRole || '',
@@ -490,14 +493,44 @@ async function playLine(button: HTMLElement): Promise<void> {
   generating.add(key);
   setState(key, 'generating');
   try {
-    const result = await synthesize({ role: line.role, text: line.text, emotion: line.emotion, priority: 10 });
+    let blob: Blob | null = null;
+    const alt = await findAltCached(line);
+    if (token !== playToken) {
+      generating.delete(key);
+      setState(key, played.has(key) ? 'played' : ready.has(key) ? 'ready' : 'ungenerated');
+      return;
+    }
+    if (alt) {
+      const curVoice = findRole(line.role)?.voice || '';
+      const pairKey = `${alt.voice}->${curVoice}`;
+      let useAlt = altReuseChoice.get(pairKey);
+      if (useAlt === undefined) {
+        useAlt = await showFloatConfirm(
+          '发现已缓存的旧音色音频',
+          `「${line.role || '本句'}」曾用音色「${alt.voiceName}」生成过缓存。要直接用原缓存播放吗？选右侧将按当前音色重新生成。`,
+          '用原缓存播',
+          '按新音色重生成',
+        );
+        if (token !== playToken) {
+          generating.delete(key);
+          setState(key, played.has(key) ? 'played' : ready.has(key) ? 'ready' : 'ungenerated');
+          return;
+        }
+        altReuseChoice.set(pairKey, useAlt);
+      }
+      if (useAlt) blob = alt.blob;
+    }
+    if (!blob) {
+      const result = await synthesize({ role: line.role, text: line.text, emotion: line.emotion, priority: 10 });
+      blob = result.blob;
+    }
     ready.add(key);
     generating.delete(key);
     if (token !== playToken) {
       setState(key, played.has(key) ? 'played' : 'ready');
       return;
     }
-    audioUrl = URL.createObjectURL(result.blob);
+    audioUrl = URL.createObjectURL(blob);
     audio = new Audio(audioUrl);
     // 角色音量是**播放增益**（和小手机一致），不进引擎参数、不影响缓存
     const gain = Number(findRole(line.role)?.volume ?? 1);

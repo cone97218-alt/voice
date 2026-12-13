@@ -1,4 +1,4 @@
-import { cacheGet, cachePut } from './cache';
+import { cacheFindByText, cacheGet, cacheHas, cachePut } from './cache';
 import { toBlob } from './audio';
 import { HttpError, httpReason, request } from './http';
 import { hashKey, hashParts } from './hash';
@@ -486,4 +486,58 @@ export async function peekKey(options: SynthOptions): Promise<string | null> {
   const { effect, emotion } = voiceEffect(options.emotion || '');
   const built = def.build(tuned, { text, voice, model, language, emotion }, null);
   return cacheKeyOf(engineId, model, voice, language, emotion, effect, text, built, tuned);
+}
+
+export interface AltCachedAudio {
+  key: string;
+  blob: Blob;
+  voice: string;
+  voiceName: string;
+  engine: string;
+  model: string;
+}
+
+/**
+ * 若当前角色/音色的精确缓存未命中，查找同一句台词在其他音色/引擎下是否已有缓存音频。
+ * 供正文点播和相册留声弹窗询问用户「直接用原缓存播，还是按新音色重生成」。
+ */
+export async function findAltCached(options: {
+  role?: string;
+  text: string;
+  emotion?: string;
+}): Promise<AltCachedAudio | null> {
+  const text = String(options.text || '').trim();
+  if (!text) return null;
+  let currentKey = '';
+  try {
+    currentKey = (await peekKey({ role: options.role, text, emotion: options.emotion })) || '';
+    if (currentKey && (await cacheHas(currentKey))) return null;
+  } catch {
+    currentKey = '';
+  }
+  const hit = await cacheFindByText(text, currentKey);
+  if (!hit?.blob) return null;
+
+  const voiceId = String(hit.meta?.voice || '');
+  let voiceName = voiceId;
+  try {
+    const { listFavorites } = await import('./voices');
+    const favs = await listFavorites();
+    const fav = favs.find((f) => f.voice === voiceId && (!hit.meta?.engine || f.engine === hit.meta.engine));
+    if (fav?.name) voiceName = fav.name;
+    else {
+      const role = getSettings().roles.find((r) => r.voice === voiceId && r.voiceName);
+      if (role?.voiceName) voiceName = role.voiceName;
+    }
+  } catch {
+    /* ignore */
+  }
+  return {
+    key: hit.key,
+    blob: hit.blob,
+    voice: voiceId,
+    voiceName: voiceName || voiceId || '原音色',
+    engine: String(hit.meta?.engine || ''),
+    model: String(hit.meta?.model || ''),
+  };
 }

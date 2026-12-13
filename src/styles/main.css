@@ -2421,12 +2421,14 @@ html[data-vv-wave-color='custom'] #chat .mes_text [data-vv-play='1'][data-vv-sta
 }
 
 [data-vv-bar],
-.mes_text [data-vv-bar] {
+.mes_text [data-vv-bar],
+#chat .mes_text [data-vv-play='1'] [data-vv-bar] {
   display: block !important;
   flex: 0 0 calc(2.5px * var(--vv-ws)) !important;
   width: calc(2.5px * var(--vv-ws)) !important;
   height: calc(9px * var(--vv-ws)) !important;
   border-radius: 99px !important;
+  color: inherit !important;
   background: currentColor !important;
   box-shadow: none !important;
   border: 0 !important;

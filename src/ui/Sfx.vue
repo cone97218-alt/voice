@@ -100,8 +100,51 @@ async function generateFor(name: string): Promise<void> {
   }
 }
 
+const IGNORED_MISSING_KEY = 'st-voice:sfx-ignored:v1';
+function loadIgnoredMissing(): Set<string> {
+  try {
+    const raw = window.parent?.localStorage?.getItem(IGNORED_MISSING_KEY) ?? localStorage.getItem(IGNORED_MISSING_KEY);
+    const list = raw ? JSON.parse(raw) : [];
+    return new Set(Array.isArray(list) ? list.map(String) : []);
+  } catch {
+    return new Set();
+  }
+}
+function saveIgnoredMissing(set: Set<string>): void {
+  try {
+    const raw = JSON.stringify([...set]);
+    (window.parent?.localStorage || localStorage).setItem(IGNORED_MISSING_KEY, raw);
+  } catch {
+    /* ignore */
+  }
+}
+
+const ignoredMissing = ref<Set<string>>(loadIgnoredMissing());
+const visibleMissing = computed(() => missing.value.filter((name) => !ignoredMissing.value.has(name)));
+const ignoredHitCount = computed(() => missing.value.filter((name) => ignoredMissing.value.has(name)).length);
+
+function ignoreMissing(name: string): void {
+  const next = new Set(ignoredMissing.value);
+  next.add(name);
+  ignoredMissing.value = next;
+  saveIgnoredMissing(next);
+}
+
+function ignoreAllMissing(): void {
+  const next = new Set(ignoredMissing.value);
+  for (const name of visibleMissing.value) next.add(name);
+  ignoredMissing.value = next;
+  saveIgnoredMissing(next);
+  toast('info', '已忽略当前缺失音效提示');
+}
+
+function restoreIgnoredMissing(): void {
+  ignoredMissing.value = new Set();
+  saveIgnoredMissing(ignoredMissing.value);
+}
+
 async function generateAll(): Promise<void> {
-  const todo = [...missing.value];
+  const todo = [...visibleMissing.value];
   if (!todo.length) return;
   let ok = 0;
   for (const name of todo) {
@@ -441,27 +484,37 @@ onMounted(async () => {
   </div>
 
   <!-- 缺失音效：正文里标了、库里还没有 -->
-  <div v-if="missing.length" class="vv-card">
+  <div v-if="visibleMissing.length || ignoredHitCount" class="vv-card">
     <div class="vv-card-head">
       <span class="vv-card-title">缺失音效</span>
-      <span class="vv-badge">{{ missing.length }}</span>
+      <span v-if="visibleMissing.length" class="vv-badge">{{ visibleMissing.length }}</span>
       <span class="vv-spacer" />
+      <button v-if="ignoredHitCount" class="vv-btn is-tiny is-ghost" @click="restoreIgnoredMissing">
+        恢复已忽略 ({{ ignoredHitCount }})
+      </button>
+      <button v-if="visibleMissing.length" class="vv-btn is-tiny is-ghost" title="忽略当前全部缺失音效提示" @click="ignoreAllMissing">
+        全部忽略
+      </button>
       <button class="vv-btn is-tiny is-icon is-ghost" title="重新扫一遍聊天里的音效标记" @click="refreshMissing">
         <Icon name="refresh" :size="13" />
       </button>
-      <button class="vv-btn is-tiny is-primary" :disabled="!!genBusy" title="按名字逐个现场生成（每个都会花 ElevenLabs 额度）" @click="generateAll">
+      <button v-if="visibleMissing.length" class="vv-btn is-tiny is-primary" :disabled="!!genBusy" title="按名字逐个现场生成（每个都会花 ElevenLabs 额度）" @click="generateAll">
         <Icon name="sparkles" :size="12" />
         全部生成
       </button>
     </div>
-    <p class="vv-hint">正文里标了这些名字，但库里没有，点 ♪ 是没声音的。点右边的星号现场做一个，或者自己导入。</p>
-    <div v-for="name in missing" :key="name" class="vv-role-row" style="cursor: default">
+    <p v-if="visibleMissing.length" class="vv-hint">正文里标了这些名字，但库里没有，点 ♪ 是没声音的。点星号现场生成，或点 × 忽略。</p>
+    <p v-else class="vv-hint">已忽略 {{ ignoredHitCount }} 个缺失音效提示，可点右上角随时恢复。</p>
+    <div v-for="name in visibleMissing" :key="name" class="vv-role-row" style="cursor: default">
       <span class="vv-role-main">
         <span class="vv-role-name">♪ {{ name }}</span>
         <span class="vv-hint">{{ genBusy === name ? '生成中…' : '正文里用到，库里还没有' }}</span>
       </span>
       <button class="vv-btn is-icon is-ghost" title="按这个名字现场生成一个音效" :disabled="!!genBusy" @click="generateFor(name)">
         <Icon name="sparkles" :size="14" />
+      </button>
+      <button class="vv-btn is-icon is-ghost" title="忽略这个缺失音效提示" @click="ignoreMissing(name)">
+        <Icon name="close" :size="14" />
       </button>
     </div>
   </div>
