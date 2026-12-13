@@ -561,7 +561,7 @@ function resetAll(): void {
       <div class="vv-set-row is-child">
         <div class="vv-set-text">
           <span>声波大小</span>
-          <small>{{ Math.round(settings.general.waveScale * 100) }}%（默认 70%，贴近小手机补丁比例）</small>
+          <small>{{ Math.round(settings.general.waveScale * 100) }}%（默认 65%，贴近小手机补丁比例）</small>
         </div>
         <div class="vv-range">
           <input

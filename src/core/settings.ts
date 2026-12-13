@@ -1,5 +1,5 @@
 import { hostWindow, notify } from './env';
-import { DEFAULT_FORMAT, builtinVoiceFormat, compileFormat } from './protocol';
+import { FREE_FORMAT, builtinVoiceFormat, compileFormat } from './protocol';
 
 /**
  * 设置：整个脚本只有这一份配置，全部放在宿主 localStorage（跟着酒馆账号走）。
@@ -261,7 +261,7 @@ export function defaultSettings(): Settings {
       cacheEnabled: true,
       cacheLimitMB: 200,
       testLines: { ...DEFAULT_TEST_LINES },
-      dialogueFormat: DEFAULT_FORMAT,
+      dialogueFormat: FREE_FORMAT,
       shortTags: false,
       storyVoice: false,
       storyPrefetch: true,
@@ -273,7 +273,7 @@ export function defaultSettings(): Settings {
       sfxVolume: 0.8,
       ambienceVolume: 0.5,
       waveMotion: true,
-      waveScale: 0.7,
+      waveScale: 0.65,
       waveAmplitude: 0.8,
       waveThemeColor: true,
       waveColor: '#ff9d7a',
@@ -361,7 +361,7 @@ export function normalize(value: Partial<Settings> | null | undefined): Settings
   general.timeoutMs = clamp(Math.round(Number(general.timeoutMs) || 60000), 5000, 180000);
   general.cacheLimitMB = clamp(Math.round(Number(general.cacheLimitMB) || 200), 0, 4096);
   general.testLines = normalizeTestLines(general.testLines);
-  if (!compileFormatOk(general.dialogueFormat)) general.dialogueFormat = DEFAULT_FORMAT;
+  if (!compileFormatOk(general.dialogueFormat)) general.dialogueFormat = FREE_FORMAT;
   general.shortTags = general.shortTags === true;
   general.storyVoice = general.storyVoice === true;
   general.storyPrefetch = general.storyPrefetch !== false;
@@ -370,7 +370,7 @@ export function normalize(value: Partial<Settings> | null | undefined): Settings
   general.autoVoice = general.autoVoice === true;
   general.storyNarration = general.storyNarration === true;
   general.narrationMode = general.narrationMode === 'role' ? 'role' : 'system';
-  general.waveScale = clamp(Number(general.waveScale) || 0.7, 0.45, 1.2);
+  general.waveScale = clamp(Number(general.waveScale) || 0.65, 0.45, 1.2);
   general.waveAmplitude = clamp(Number(general.waveAmplitude) || 0.8, 0.2, 1.5);
   general.waveThemeColor = general.waveThemeColor !== false;
   general.waveColor = /^#[0-9a-f]{6}$/i.test(String(general.waveColor || '')) ? String(general.waveColor) : '#ff9d7a';

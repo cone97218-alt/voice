@@ -58,13 +58,25 @@
 
 **接手顺序**：读 §6 准则 → 读 §7 清单里带 `◐` 的条目 → 读 §3.2 目录 → 动手。
 
-**当前版本**：`0.4.2`（2026-12-14：修掉开启声波破坏酒馆正则/暴露正则隐藏块的根因——`messageFormatter` 改挂 `AFTER_MARKDOWN`/`AFTER_REGEX`、彻底移除拿原始 `mes` 覆盖 DOM 的 `forceRawWaves` 和 `host.textContent = text`、隐藏楼改走同步假渲染保留正则；声波默认缩至 70% 并新增大小/变化幅度/主题颜色开关与自定义色；楼层菜单新增「标注台词和音效」与「暂停氛围音」）。
+**当前版本**：`0.4.3`（2026-12-14：声波默认缩至 0.65；默认台词格式改 `<tts>{角色}|{情绪}|{文本}</tts>`，重写精简异步标注提示词（去掉双语译文与多余模式对比，按 mode 自动裁剪槽位，氛围音明确插在开头/结尾/地点或氛围变化处），提示词页新增「标注 / 自动挑音色」双 Tab；原版 387 + pjy 115 音效全部托管至本仓库 `sounds/`，首次自动载入分组目录、按需拉取并缓存进 IndexedDB，支持编辑备注/分组/删除；音效页移除手动选氛围音卡片）。
 
 ---
 
 ## 工作日志
 
 > 每次改了代码就在这里加一条，最新的在最上面。只写「改了什么、为什么、落地在哪」，不写过程。
+
+### 2026-12-14 · 声波默认 0.65 / 精简异步提示词与双 Tab / GitHub 托管原版与 pjy 音效库（v0.4.3）
+
+> 用户定案：①声波默认大小改 0.65；②提示词只讲当前异步任务需要知道的内容，不提模式对比、不搞双语译文（中文原文放中文、外语原文放外语），台词与音效共用一套按模式裁剪槽位，自动挑音色另切 Tab 可编辑；③氛围音插在开头/结尾/地点或氛围变化处，音效页去掉手动选氛围音卡片；④原版小手机 387 个 + pjy 115 个音效全部上传到本仓库 `sounds/` 托管（脱离 ST-iPhonie），按场景分组、保留备注、默认音效也可改备注与删除。
+
+| # | 做了什么 | 细节 | 落地 |
+|---|---|---|---|
+| 1 | **声波默认 0.65** | `waveScale` 默认值改为 `0.65`（设置、CSS 变量兜底、界面提示同步）。 | `core/settings.ts`、`state/theme.ts`、`styles/main.css`、`ui/SettingsView.vue` |
+| 2 | **精简提示词 + 按模式裁剪槽位 + 双 Tab** | 默认台词格式改 `FREE_FORMAT`（`<tts>{角色}|{情绪}|{文本}</tts>`）；重写 `DEFAULT_BLOCKS`（`st-voice:prompts:v3`），彻底去掉双语译文与多余模式对比，明确「中文放中文、外语放外语、氛围音插开头/结尾/地点或氛围变化处」；`blocksForMode()` 在只标台词时跳过 `sfx`、只标音效时跳过台词/朗读规则块；`soundList()` 按「氛围音 / 音效 → 分组」列出并带备注；提示词页新增「标注 / 自动挑音色」双 Tab，`pickVoiceWithAI()` 改为读取用户可编辑的 `loadPickPrompt()`。 | `core/prompts.ts`、`core/model.ts`、`ui/Prompts.vue`、`core/settings.ts` |
+| 3 | **GitHub 托管原版 + pjy 音效库（560 条目录）** | 将原版 ST-iPhonie 387 个 mp3 与 `stiphonie-patch/packs/` 4 个 pjy 包 115 个 mp3 提取到 `sounds/base/`、`sounds/pjy/`，生成带场景分组与 `describe` 备注的 `sounds/catalog.json`；`ensureBuiltinSounds()` 首次静默写入 IDB 目录，`resolveSoundBlob()` 首次播放按需从 jsDelivr/raw 下载并缓存进 IDB；音效页去掉手动选氛围音底子卡片，新增「备注（给 AI 看）」编辑栏、「默认音效」补齐键，并支持导入 `.json` 音效包。 | `sounds/*`、`core/sounds.ts`、`core/story.ts`、`core/backup.ts`、`ui/Sfx.vue` |
+
+构建：`npx vue-tsc --noEmit` 0 error；`npm.cmd run build` 通过（bundle 422.0 KiB，build `f89d177c772e17fc`）；`node --check dist/st-voice.js` 通过。
 
 ### 2026-12-14 · 修掉正文与隐藏楼正则被破坏 / 声波尺寸与设置 / 楼层菜单补全（v0.4.2）
 

@@ -48,7 +48,7 @@ export function applyTheme(root: HTMLElement | null, general: GeneralSettings): 
 export function applyWaveVars(general: GeneralSettings): void {
   const docEl = hostDocument.documentElement;
   if (!docEl) return;
-  const scale = Number(general.waveScale) || 0.7;
+  const scale = Number(general.waveScale) || 0.65;
   const amp = Number(general.waveAmplitude) || 0.8;
   const minY = Math.max(0.15, Number((1 - 0.65 * amp).toFixed(3)));
   const maxY = Number((1 + 0.35 * amp).toFixed(3));

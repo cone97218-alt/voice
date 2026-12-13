@@ -1,14 +1,16 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref } from 'vue';
 import {
   KIND_TEXT,
   LAYER_TEXT,
+  ensureBuiltinSounds,
   groupSounds,
   listSounds,
   nameFromFile,
   newSoundId,
   pickVersion,
   removeSound,
+  resolveSoundBlob,
   saveSound,
   type SoundKind,
   type SoundLayer,
@@ -33,12 +35,7 @@ const query = ref('');
 const groupFilter = ref('');
 const kindFilter = ref('');
 const editing = ref('');
-/* 氛围音播放：底子循环 + 点缀随机（§6.9 G3） */
-const bedId = ref('');
-const ambienceOn = ref(false);
-let bedAudio: HTMLAudioElement | null = null;
-let bedUrl = '';
-let dotTimer: ReturnType<typeof setTimeout> | null = null;
+const seeding = ref(false);
 const busy = reactive<Record<string, string>>({});
 /** 分页：一次 40 个音效名，点「显示更多」再加（§6.14） */
 const limit = ref(40);
@@ -164,6 +161,20 @@ async function reload(): Promise<void> {
   await refreshMissing();
 }
 
+async function restoreBuiltins(): Promise<void> {
+  if (seeding.value) return;
+  seeding.value = true;
+  try {
+    const added = await ensureBuiltinSounds(true);
+    await reload();
+    toast('success', added ? `已补齐 ${added} 条默认音效` : '默认音效都在库里了');
+  } catch (error) {
+    toast('error', error instanceof Error ? error.message : String(error));
+  } finally {
+    seeding.value = false;
+  }
+}
+
 /** 音频扩展名（zip 里按它挑；zip 外面直接用 file.type 判断） */
 const AUDIO_EXT = /\.(mp3|wav|ogg|oga|opus|m4a|aac|flac|webm|weba)$/i;
 
@@ -208,6 +219,45 @@ async function onImport(event: Event): Promise<void> {
   let count = 0;
   const failed: string[] = [];
   for (const file of files) {
+    // 支持直接导入小手机 / pjy 的 .json 音效包
+    if (/\.json$/i.test(file.name)) {
+      try {
+        const parsed = JSON.parse(await file.text()) as { sounds?: any[] };
+        const list = Array.isArray(parsed?.sounds) ? parsed.sounds : [];
+        for (const item of list) {
+          const name = String(item?.name || '').trim();
+          const data = String(item?.data || '').replace(/^data:[^,]+,/, '');
+          if (!name || !data) continue;
+          const binary = atob(data);
+          const bytes = new Uint8Array(binary.length);
+          for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+          const mime = String(item.mime || 'audio/mpeg');
+          const blob = new Blob([bytes as unknown as BlobPart], { type: mime });
+          const kind: SoundKind = item.type === 'ambience' ? 'ambience' : 'sfx';
+          const desc = String(item.describe || '');
+          const group = String(item.group || '') || (/NSFW/i.test(desc) ? '亲密与NSFW' : nameFromFile(file.name));
+          await saveSound({
+            id: newSoundId(),
+            name,
+            group,
+            kind,
+            layer: kind === 'ambience' ? (item.layer === 'dot' ? 'dot' : 'bed') : '',
+            strength: item.strength === '轻' || item.strength === '重' ? item.strength : '',
+            mime,
+            size: blob.size,
+            seconds: Number(item.seconds) || 0,
+            describe: desc,
+            at: Date.now(),
+            blob,
+          });
+          count++;
+        }
+      } catch (error) {
+        failed.push(file.name);
+        toast('error', `${file.name} 解析失败：${error instanceof Error ? error.message : String(error)}`);
+      }
+      continue;
+    }
     const isZip = /\.zip$/i.test(file.name) || file.type === 'application/zip' || file.type === 'application/x-zip-compressed';
     if (!isZip) {
       try {
@@ -254,7 +304,9 @@ async function play(row: SoundRow): Promise<void> {
   }
   busy[row.id] = 'play';
   try {
-    await playBlob(row.blob, row.id);
+    const blob = await resolveSoundBlob(row);
+    row.blob = blob;
+    await playBlob(blob, row.id);
   } catch (error) {
     toast('error', error instanceof Error ? error.message : String(error));
   } finally {
@@ -281,7 +333,6 @@ async function patch(row: SoundRow, next: Partial<SoundRow>): Promise<void> {
 async function drop(id: string): Promise<void> {
   try {
     if (app.playing === id) stopAudio();
-    if (ambienceOn.value && bedId.value === id) stopAmbience();
     await removeSound(id);
     await reload();
   } catch (error) {
@@ -289,113 +340,10 @@ async function drop(id: string): Promise<void> {
   }
 }
 
-/** 底子（bed）：一直循环；点缀（dot）：每隔 8–25 秒随机挑一个放一下。 */
-const bedOptions = computed(() => {
-  const beds = rows.value.filter((row) => row.kind === 'ambience' && row.layer === 'bed');
-  const seen = new Set<string>();
-  const out: Array<{ value: string; label: string }> = [];
-  for (const row of beds) {
-    if (seen.has(row.name)) continue;
-    seen.add(row.name);
-    out.push({ value: row.id, label: row.name });
-  }
-  return out;
+onMounted(async () => {
+  await ensureBuiltinSounds();
+  await reload();
 });
-
-let dotAudio: HTMLAudioElement | null = null;
-let dotUrl = '';
-
-function stopDot(): void {
-  if (dotAudio) {
-    try {
-      dotAudio.pause();
-    } catch {
-      /* ignore */
-    }
-    dotAudio = null;
-  }
-  if (dotUrl) {
-    URL.revokeObjectURL(dotUrl);
-    dotUrl = '';
-  }
-}
-
-function stopAmbience(): void {
-  ambienceOn.value = false;
-  if (dotTimer) {
-    clearTimeout(dotTimer);
-    dotTimer = null;
-  }
-  stopDot();
-  if (bedAudio) {
-    try {
-      bedAudio.pause();
-    } catch {
-      /* ignore */
-    }
-    bedAudio = null;
-  }
-  if (bedUrl) {
-    URL.revokeObjectURL(bedUrl);
-    bedUrl = '';
-  }
-}
-
-function scheduleDot(): void {
-  if (dotTimer) clearTimeout(dotTimer);
-  if (!ambienceOn.value) return;
-  const delay = 8000 + Math.random() * 17000;
-  dotTimer = setTimeout(() => {
-    const dots = rows.value.filter((row) => row.kind === 'ambience' && row.layer === 'dot');
-    if (dots.length && ambienceOn.value) {
-      const pick = dots[Math.floor(Math.random() * dots.length)];
-      try {
-        stopDot();
-        const url = URL.createObjectURL(pick.blob);
-        const audio = new Audio(url);
-        dotUrl = url;
-        dotAudio = audio;
-        const cleanup = (): void => {
-          if (dotAudio === audio) dotAudio = null;
-          if (dotUrl === url) dotUrl = '';
-          URL.revokeObjectURL(url);
-        };
-        audio.onended = cleanup;
-        audio.onerror = cleanup;
-        void audio.play().catch(cleanup);
-      } catch {
-        /* 放不出来就算了，别打断底子 */
-      }
-    }
-    scheduleDot();
-  }, delay);
-}
-
-async function startAmbience(): Promise<void> {
-  const bed = rows.value.find((row) => row.id === bedId.value) || rows.value.find((row) => row.kind === 'ambience' && row.layer === 'bed');
-  if (!bed) {
-    toast('warning', '先把一个音效设成「氛围音 · 底子」');
-    return;
-  }
-  bedId.value = bed.id;
-  stopAmbience();
-  bedUrl = URL.createObjectURL(bed.blob);
-  bedAudio = new Audio(bedUrl);
-  bedAudio.loop = true;
-  ambienceOn.value = true;
-  try {
-    await bedAudio.play();
-  } catch (error) {
-    toast('error', error instanceof Error ? error.message : String(error));
-    stopAmbience();
-    return;
-  }
-  scheduleDot();
-  toast('info', `氛围音开始：${bed.name}`);
-}
-
-onMounted(reload);
-onBeforeUnmount(stopAmbience);
 </script>
 
 <template>
@@ -403,16 +351,19 @@ onBeforeUnmount(stopAmbience);
     <div class="vv-bar">
       <span class="vv-bar-title">音效</span>
       <span class="vv-spacer" />
+      <button class="vv-btn is-tiny is-ghost" :disabled="seeding" title="补回缺失的默认音效（不覆盖已修改的备注和分组）" @click="restoreBuiltins">
+        <Icon name="refresh" :size="12" />
+        {{ seeding ? '拉取中…' : '默认音效' }}
+      </button>
       <label class="vv-btn is-tiny is-primary">
         <Icon name="upload" :size="12" />
-        导入音频 / 压缩包
-        <input type="file" accept="audio/*,.zip,application/zip,application/x-zip-compressed" multiple style="display: none" @change="onImport" />
+        导入音频 / 包
+        <input type="file" accept="audio/*,.zip,.json,application/zip,application/json" multiple style="display: none" @change="onImport" />
       </label>
     </div>
     <p class="vv-hint">
-      {{ total ? `${total} 个文件 · ${groups.length} 个音效名` : '还没有音效。导入 mp3 / wav / ogg 都行；同名多文件会随机播一个' }}
+      {{ total ? `${total} 个版本 · ${groups.length} 个音效/氛围音名（默认音效托管在 GitHub，点播自动缓存，可改备注或删除）` : '正在加载默认音效库…也可以导入 mp3 / wav / zip / json 音效包' }}
     </p>
-    <p class="vv-hint">可以一次选多个文件，也可以直接丢 .zip 进来（压缩包里的子目录会当分组）。</p>
   </div>
 
   <div class="vv-card">
@@ -420,20 +371,6 @@ onBeforeUnmount(stopAmbience);
       <input v-model="query" class="vv-input" placeholder="搜索音效名" />
       <SheetSelect compact title="按分组筛选" :model-value="groupFilter" :options="groupOptions" @update="groupFilter = $event" />
       <SheetSelect compact title="按类型筛选" :model-value="kindFilter" :options="kindOptions" @update="kindFilter = $event" />
-    </div>
-  </div>
-
-  <!-- 氛围音：底子循环 + 点缀随机 -->
-  <div class="vv-card">
-    <div class="vv-set-row">
-      <div class="vv-set-text"><span>氛围音</span><small>底子一直循环；点缀每隔 8–25 秒随机冒一下</small></div>
-      <SheetSelect compact title="选一个底子" :model-value="bedId" :options="bedOptions" @update="bedId = $event" />
-    </div>
-    <div class="vv-chips is-right" style="padding-top: 8px">
-      <button class="vv-btn is-tiny" :class="{ 'is-ghost': ambienceOn }" @click="ambienceOn ? stopAmbience() : startAmbience()">
-        <Icon :name="ambienceOn ? 'stop' : 'play'" :size="12" />
-        {{ ambienceOn ? '停止氛围音' : '开始氛围音' }}
-      </button>
     </div>
   </div>
 
@@ -531,7 +468,7 @@ onBeforeUnmount(stopAmbience);
       <span class="vv-role-main">
         <span class="vv-role-name">{{ row.name }}</span>
         <span class="vv-hint">
-          {{ KIND_TEXT[row.kind] }}{{ row.kind === 'ambience' && row.layer ? ` · ${LAYER_TEXT[row.layer as 'bed' | 'dot']}` : '' }}{{ row.strength ? ` · ${row.strength}` : '' }}{{ row.group ? ` · ${row.group}` : '' }}
+          {{ KIND_TEXT[row.kind] }}{{ row.kind === 'ambience' && row.layer ? ` · ${LAYER_TEXT[row.layer as 'bed' | 'dot']}` : '' }}{{ row.strength ? ` · ${row.strength}` : '' }}{{ row.group ? ` · ${row.group}` : '' }}{{ row.describe ? ` · ${row.describe}` : '' }}
         </span>
       </span>
       <button class="vv-btn is-icon is-ghost" :title="editing === row.id ? '收起' : '编辑'" @click="editing = editing === row.id ? '' : row.id">
@@ -552,6 +489,10 @@ onBeforeUnmount(stopAmbience);
         <div class="vv-set-row">
           <div class="vv-set-text"><span>分组</span></div>
           <input class="vv-input" :value="row.group" placeholder="雨 / 室内 / 战斗 …" @change="patch(row, { group: ($event.target as HTMLInputElement).value.trim() })" />
+        </div>
+        <div class="vv-set-row is-column">
+          <div class="vv-set-text"><span>备注（给 AI 看的用途说明）</span><small>标注时会一起发给模型，帮助它挑准音效</small></div>
+          <input class="vv-input" :value="row.describe || ''" placeholder="例如：雨点敲窗、轻微关门声…" @change="patch(row, { describe: ($event.target as HTMLInputElement).value.trim() })" />
         </div>
         <div class="vv-set-row">
           <div class="vv-set-text"><span>类型</span></div>

@@ -1,4 +1,5 @@
 import { idbAll, idbDelete, idbPut, STORE_SOUNDS } from './idb';
+import { hostWindow } from './env';
 
 /**
  * 音效库（WORK.md §6.9，**字段与解析照小手机 `core/sounds.js` 对齐**）。
@@ -29,12 +30,14 @@ export interface SoundRow {
   size: number;
   /** 时长（秒，能量到就存；拿不到写 0） */
   seconds?: number;
-  /** 来源：'' 自己传的 / 'eleven' 现场生成的 */
-  source?: '' | 'eleven';
-  /** 生成时的描述（现场生成才有） */
+  /** 来源：'' 自己传的 / 'eleven' 现场生成的 / 'builtin' 托管在 GitHub 的默认音效 */
+  source?: '' | 'eleven' | 'builtin';
+  /** 备注 / 用途说明（给 AI 标注时参考；默认音效也可自由编辑） */
   describe?: string;
+  /** 远端文件路径（相对 sounds/，首次播放时按需下载并缓存进 blob） */
+  remoteFile?: string;
   at: number;
-  blob: Blob;
+  blob?: Blob;
 }
 
 export const KIND_TEXT: Record<SoundKind, string> = { sfx: '音效', ambience: '氛围音' };
@@ -235,4 +238,133 @@ export function nameFromFile(fileName: string): string {
 /** 同一个名字下的版本随机一个（旧接口，音效页试听用） */
 export function pickVersion(rows: SoundRow[], name: string): SoundRow | null {
   return pickSound(rows, name);
+}
+
+/* ── GitHub 托管的默认音效库（原版 141 + pjy 95，按需下载并缓存进 IDB） ──── */
+
+const REPO = 'cone97218-alt/voice';
+const CATALOG_SEED_KEY = 'st-voice:sounds-catalog-v1';
+const SOUND_HOSTS = [
+  `https://fastly.jsdelivr.net/gh/${REPO}@main/sounds`,
+  `https://gcore.jsdelivr.net/gh/${REPO}@main/sounds`,
+  `https://cdn.jsdelivr.net/gh/${REPO}@main/sounds`,
+  `https://raw.githubusercontent.com/${REPO}/main/sounds`,
+];
+
+function fetchBytesTimeout(url: string, timeoutMs: number): Promise<Uint8Array> {
+  return new Promise<Uint8Array>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('音效下载超时')), timeoutMs);
+    fetch(url)
+      .then((res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.arrayBuffer();
+      })
+      .then((buf) => {
+        clearTimeout(timer);
+        if (!buf.byteLength) throw new Error('空音频');
+        resolve(new Uint8Array(buf));
+      })
+      .catch((err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
+  });
+}
+
+function firstOk<T>(promises: Promise<T>[]): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    let left = promises.length;
+    if (!left) {
+      reject(new Error('没有可用节点'));
+      return;
+    }
+    let last: unknown;
+    for (const p of promises) {
+      p.then(resolve, (err) => {
+        last = err;
+        left -= 1;
+        if (left === 0) reject(last || new Error('下载失败'));
+      });
+    }
+  });
+}
+
+let seedingPromise: Promise<number> | null = null;
+
+/**
+ * 首次进入时从 GitHub 拉取默认音效目录（sounds/catalog.json）写入 IndexedDB：
+ * - 只写元数据（秒级完成、不预先下载几十 MB 音频），播放时再按需缓存 blob；
+ * - 每条都是普通 SoundRow，用户可以自由改备注、改分组、删除（删了不会再自动长回来）；
+ * - 传 force=true 时补回缺失的默认音效（已存在的用户编辑记录不覆盖）。
+ */
+export async function ensureBuiltinSounds(force = false): Promise<number> {
+  const store = hostWindow.localStorage || localStorage;
+  if (!force) {
+    try {
+      if (store.getItem(CATALOG_SEED_KEY) === '1') return 0;
+    } catch {
+      /* ignore */
+    }
+  }
+  if (seedingPromise) return seedingPromise;
+  seedingPromise = (async () => {
+    try {
+      const bytes = await firstOk(SOUND_HOSTS.map((base) => fetchBytesTimeout(`${base}/catalog.json`, 10000)));
+      const data = JSON.parse(new TextDecoder().decode(bytes)) as { sounds?: any[] };
+      const list = Array.isArray(data?.sounds) ? data.sounds : [];
+      if (!list.length) return 0;
+      const existing = new Set((await listSounds()).map((row) => row.id));
+      let added = 0;
+      const now = Date.now();
+      for (const item of list) {
+        const id = String(item?.id || '');
+        const name = String(item?.name || '').trim();
+        const file = String(item?.file || '').trim();
+        if (!id || !name || !file || existing.has(id)) continue;
+        await idbPut<SoundRow>(STORE_SOUNDS, {
+          id,
+          name,
+          group: String(item.group || ''),
+          kind: item.kind === 'ambience' ? 'ambience' : 'sfx',
+          layer: item.kind === 'ambience' ? (item.layer === 'dot' ? 'dot' : 'bed') : '',
+          strength: item.strength === '轻' || item.strength === '重' ? item.strength : '',
+          mime: String(item.mime || 'audio/mpeg'),
+          size: Number(item.size) || 0,
+          seconds: Number(item.seconds) || 0,
+          source: 'builtin',
+          describe: String(item.describe || ''),
+          remoteFile: file,
+          at: now,
+        });
+        added += 1;
+      }
+      try {
+        store.setItem(CATALOG_SEED_KEY, '1');
+      } catch {
+        /* ignore */
+      }
+      return added;
+    } catch (error) {
+      console.warn('[voice] 拉取默认音效目录失败', error);
+      return 0;
+    } finally {
+      seedingPromise = null;
+    }
+  })();
+  return seedingPromise;
+}
+
+/** 获取一条音效的可播放 Blob：本地已有直接返回；远端托管的按需下载并缓存进 IndexedDB */
+export async function resolveSoundBlob(row: SoundRow): Promise<Blob> {
+  if (row.blob && row.blob.size > 0) return row.blob;
+  if (!row.remoteFile) throw new Error(`音效「${row.name}」没有音频文件`);
+  const cleanFile = row.remoteFile.replace(/^\/+/, '');
+  const bytes = await firstOk(SOUND_HOSTS.map((base) => fetchBytesTimeout(`${base}/${cleanFile}`, 15000)));
+  const blob = new Blob([bytes as unknown as BlobPart], { type: row.mime || 'audio/mpeg' });
+  try {
+    await saveSound({ ...row, blob, size: blob.size });
+  } catch {
+    /* 缓存写不进去也不影响本次播放 */
+  }
+  return blob;
 }

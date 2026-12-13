@@ -31,8 +31,9 @@ export interface PromptBlock {
 }
 
 /** 兼容旧存储里的 key（v1 → v2 内容结构变了，读的时候直接升级） */
-const STORE_KEY = 'st-voice:prompts:v2';
-const LEGACY_KEY = 'st-voice:prompts:v1';
+const STORE_KEY = 'st-voice:prompts:v3';
+const LEGACY_KEY = 'st-voice:prompts:v2';
+const PICK_STORE_KEY = 'st-voice:pick-prompt:v1';
 
 /**
  * 正文插槽：用户把 `{{正文}}` 写在任意一块里，这一块**前面**的内容进 system，
@@ -43,14 +44,11 @@ export const STORY_SLOT = '{{正文}}';
 export const DEFAULT_BLOCKS: PromptBlock[] = [
   {
     id: 'task',
-    title: '任务与铁律',
+    title: '任务',
     enabled: true,
     text: [
-      '【任务】你是「台词标注器」，不是作者。用户给你一楼已经写好的正文，你的唯一工作是从里面找出对白、心声、电话和音效，按下面的行格式**一行一句**输出。',
-      '',
-      '【铁律 · 不写正文】不要复述、改写、续写、翻译正文，也不要输出标题 / 解释 / 代码块。你输出的每一行都必须长这样：正文里的原句 ⇒ 标签。原句必须和正文一字不差（不带引号），我们靠它把标签插回原位。',
-      '',
-      '【可以有的二次加工】只在这三处：①给台词挑一个准确的情绪词；②给台词挑 0–2 个声音/气息标签（受下方规则限制）；③决定音效插在什么位置。台词本身的文字，一个标点都不能动。',
+      '你是台词与音效标注器。用户发来一段故事正文，请找出其中的台词、心声、电话以及合适的音效和氛围音，按下方格式一行一条输出。',
+      '不要输出标题、解释、代码块，不要改动原文的任何文字或标点。',
     ].join('\n'),
   },
   {
@@ -58,9 +56,11 @@ export const DEFAULT_BLOCKS: PromptBlock[] = [
     title: '哪些话要标',
     enabled: true,
     text: [
-      '【必须覆盖】每一次真正说出口的台词都要标：问候、短答、单个语气词（"嗯""啊？"）、被打断的半句、连续几句、一段里的多句，全都一个不落。',
-      '同一段里换人说话，就要另起一组；中间插入旁白或动作，也另起一组。绝不要把两个人的发言塞进同一个标记。',
-      '旁白、动作描写、环境描写、还没说出口的叙述，一律不加标记。',
+      '每一次说出口的台词都要标：问候、短答、单个语气词（“嗯”“啊？”）、被打断的半句、连续多句，一个不落。',
+      '同一段里换人说话或中间插入旁白时另起一条，不要把两个人的话合在同一条里。',
+      '心里想的话（如 `*…*` 或上下文明确的内心独白）同样要标，情绪开头写「心声·」（如 `心声·不安`）。',
+      '隔着电话、听筒、广播传来的话同样要标，情绪开头写「电话·」（如 `电话·开心`）。',
+      '纯旁白、动作和环境描写不标；判断不出说话人时宁可不标，不要硬派。',
     ].join('\n'),
   },
   {
@@ -68,50 +68,38 @@ export const DEFAULT_BLOCKS: PromptBlock[] = [
     title: '台词格式',
     enabled: true,
     text: [
-      '【格式】每一句台词输出一行：**正文里的原句 ⇒ {{台词格式}}**',
+      '每句台词输出一行：正文原句 ⇒ {{台词格式}}',
       '例：今天天气真好 ⇒ {{示例}}',
-      '四个字段到底是什么意思（最容易搞混，按这里理解）：',
-      '- `{角色}`：说话人的名字，和角色表里的写法一致，不要原样抄占位符。',
-      '- `{情绪}`：这一句的情绪，按下方"情绪与声音标签写法"的引擎规则来；一个英文情绪词，可带很短的短语，不写 very / slightly 这类程度词。',
-      '- `{文本}`：**要念出来的那句原文**——这一组台词的完整原语言台词，逐字照抄，只允许追加引擎认可的声音标签。',
-      '- `{译文}`：**给人看的那句中文**，不是念出来的。原语言本来就是中文时，译文和文本是同一整句：两边都写完整，去掉标签和停顿时两边一字不差；是外语时，译文是这句原文的完整、自然的中文翻译（不概括、不漏译、不用省略号代替后半句）。',
-      '长台词按句或短意群拆成多组，每组各自完整；换说话者或中间插入旁白时另起一组。',
-      '标签里面两种写法都认：三段 `角色|情绪|原文`；需要单独给出译文时写四段 `角色|情绪|译文|原文`。同一楼里保持同一种写法。',
-      '字段里出现 `"` `<` `>` `&` 这类字符，用 HTML 实体转义（&quot; &lt; &gt; &amp;）；标签必须成对闭合，不要把整组标记写进代码块。',
-    ].join('\n'),
-  },
-  {
-    id: 'mind',
-    title: '心声与电话',
-    enabled: true,
-    text: [
-      '【心声】正文里被星号 `*…*` 包住的是心里想的话，这些同样要标，不能漏。照样标一组，情绪字段开头写「心声·」，例如 `心声·不安`。',
-      '有的心声用括号或引号包住，有的干脆没有标点（自由间接引语）：只要上下文能看出"这个人在心里说话"、且这段话有可念的内容，就按心声标。纯叙述、纯描写仍然不标。',
-      '',
-      '【电话】隔着电话、听筒、广播传来的话，情绪字段开头写「电话·」，例如 `电话·开心`。',
-      '电话不一定被写成某个固定格式：可能是「」空心直角引号、【】中文黑方括号、""双引号，也可能是"电话那头传来……"这种转述。只要剧情里是以引号 / 括号包住的对话，或明确是电话里在说话，就按台词标。',
-      '',
-      '【宁缺毋滥】说话人明确才标。上下文根本判断不出是谁在说时，宁可不标，也不要硬派给某个角色——标错人比不标更糟。',
+      '- 左侧「正文原句」必须与正文一字不差（不带外层引号）。',
+      '- `{角色}`：说话人名字，与角色表一致。',
+      '- `{情绪}`：按下方引擎规则填写。',
+      '- `{文本}`：这句台词要念出来的原文——正文原本是中文就放中文，原本是日文/英文等外语就放外语原文，逐字照抄（只允许按规则加声音标签），不要翻译、不要改写。',
+      '长台词可按句或短意群拆成多条，每条各自完整闭合；字段内出现 `<` `>` `&` 时用 HTML 实体转义。',
     ].join('\n'),
   },
   {
     id: 'sfx',
-    title: '音效标记',
+    title: '音效与氛围音',
     enabled: true,
     text: [
-      '【音效】音效也单独一行，用**正文里紧挨着的那句原话**做锚点：**原句 ⇒ <sfx>名字|轻重</sfx>**（轻重写 轻 或 重，可省略）。',
-      '氛围 / 环境底噪同理：**原句 ⇒ <ambience>名字</ambience>**；想让它从这一楼开头就响，也可以直接写一行 <ambience>名字</ambience>。',
-      '名字**只能**从下面这个清单里挑，一个字都不许改（包括不要加书名号、不要翻译）；清单里没有的声音就不要标，更不要自己起名字：',
-      '{{音效清单}}',
+      '【氛围音】用来铺场景底色，插在开头、结尾，或者地点转变、氛围变化等合适的位置：',
+      '- 从本楼开头就响：直接写一行 `<ambience>名字</ambience>`',
+      '- 途中切换场景/氛围：`正文原句 ⇒ <ambience>名字</ambience>`',
+      '- 需要停掉当前氛围音：`正文原句 ⇒ <ambience>停</ambience>`',
       '',
-      '一楼最多 3 处，宁可少不要多。只标具体的声音（关门、脚步、雨声、玻璃碎、心跳），不标抽象情绪；同一种声音连续出现只标一次。音效行和台词行可以指向同一句原话。',
+      '【音效】用来配具体动作或突发声响，插在紧挨着那句话的后面：',
+      '- `正文原句 ⇒ <sfx>名字|轻重</sfx>`（轻重写 `轻` 或 `重`，可省略）',
+      '- 同一种声音连续出现只标一次，音效行和台词行可以指向同一句原话。',
+      '',
+      '名字只能从下方清单挑选，一字不改（括号内是用途说明，不要把括号写进标签）；清单里没有的声音不要标：',
+      '{{音效清单}}',
     ].join('\n'),
   },
   {
     id: 'engine',
     title: '情绪与声音标签写法',
     enabled: true,
-    text: ['各说话者一般用同一个引擎：先按下面的**默认写法**。某个角色单独用了别的引擎 / 模型时，下面会再给一段「TA 的专门写法」，按那一份写。', '', '{{朗读规则}}', '', '【在场角色】{{角色表}}'].join('\n'),
+    text: ['{{朗读规则}}', '', '【在场角色】{{角色表}}'].join('\n'),
   },
   {
     id: 'style',
@@ -123,36 +111,49 @@ export const DEFAULT_BLOCKS: PromptBlock[] = [
     id: 'slot',
     title: '正文插槽',
     enabled: true,
-    text: [
-      '下面是这一楼的正文。只在正文里找台词和音效，按上面的行格式输出；不要重写正文。',
-      '',
-      STORY_SLOT,
-    ].join('\n'),
+    text: STORY_SLOT,
   },
   {
     id: 'output',
     title: '输出要求',
     enabled: true,
     text: [
-      '【输出】只输出标注行，一行一句，按正文里的先后顺序：',
-      '· 台词：正文原句 ⇒ {{台词格式}}',
-      '· 音效：正文原句 ⇒ <sfx>名字|轻重</sfx>（或 <ambience>名字</ambience>）',
-      '不要输出整楼正文，不要标题、解释、代码块；左侧原句必须和正文一字不差，不带引号。',
-      '正文里没有任何台词和音效就只输出「无」。',
-      '输出前在心里核对：每句台词是否都有对应行；左侧原句是否都能在正文里原样找到；所有标签是否闭合；音效名字是否都在清单里；心声和电话有没有漏。核对过程不要写出来。',
-    ].join('\n'),
-  },
-  {
-    id: 'free',
-    title: '自由正文模式',
-    enabled: false,
-    text: [
-      '【自由正文标注】正文显示与配音标签分开：保留正文原来的语言、引号、翻译括号与排版，不为插件强制改成中文，也不强制写中文译文。',
-      '每句台词单独一行：正文里的原句 ⇒ {{台词格式}}，角色、情绪和朗读原文完整填写，内容与对应的发言一致。长台词可按情绪拆成多行，但每行左侧都写正文里的整句原话。',
-      '台词外的叙述继续照常输出，不写进台词标签；不要在朗读原文里重复显示用的那句中文。',
+      '按正文先后顺序一行一条输出，不要输出正文以外的说明；左侧原句必须能在正文里一字不差找到。',
+      '没有任何可标内容时只输出「无」。',
     ].join('\n'),
   },
 ];
+
+export const DEFAULT_PICK_PROMPT = [
+  '你在给故事里的角色挑配音音色。',
+  '按角色的性别、年龄、身份、性格和说话方式挑。性别和大致年龄必须对得上（小孩不用成年人的声音，男性不用女声）；其次看气质和语气。',
+  '只能从候选里选，选最接近的一个；都对不上就只输出「无」，不要硬选。',
+  '只输出一行：编号｜一句话理由（例如「3｜少女音，清亮活泼，和她的性格对得上」）。不要输出别的。',
+].join('\n');
+
+export function loadPickPrompt(): string {
+  try {
+    const raw = storage().getItem(PICK_STORE_KEY);
+    return raw && raw.trim() ? raw : DEFAULT_PICK_PROMPT;
+  } catch {
+    return DEFAULT_PICK_PROMPT;
+  }
+}
+
+export function savePickPrompt(text: string): void {
+  try {
+    storage().setItem(PICK_STORE_KEY, String(text || '').trim() || DEFAULT_PICK_PROMPT);
+  } catch {
+    /* ignore */
+  }
+}
+
+/** 按标注模式动态过滤不相关的槽位（同一套提示词，只标台词不发音效块，只标音效不发台词块） */
+export function blocksForMode(blocks: PromptBlock[], mode: 'voice' | 'sound' | 'both' = 'both'): PromptBlock[] {
+  if (mode === 'voice') return blocks.filter((b) => b.id !== 'sfx');
+  if (mode === 'sound') return blocks.filter((b) => !['cover', 'format', 'mind', 'engine', 'style'].includes(b.id));
+  return blocks;
+}
 
 function normalize(block: any, index: number): PromptBlock {
   return {
@@ -169,12 +170,11 @@ function normalize(block: any, index: number): PromptBlock {
  * 模型会继续重写正文，所以这几块必须换掉；用户自己写的内容不动。
  */
 const LEGACY_MARKERS: Record<string, string[]> = {
-  task: ['原样返回整楼正文'],
-  format: ['每一组台词写成：'],
-  sfx: ['在"读到这里应该听见"的地方插标记'],
-  slot: ['然后按输出要求交付'],
-  output: ['第一个字就是正文的第一个字', '标注后的整楼正文'],
-  free: ['每段发言之后附一个'],
+  task: ['原样返回整楼正文', '【铁律 · 不写正文】'],
+  format: ['每一组台词写成：', '四个字段到底是什么意思'],
+  sfx: ['在"读到这里应该听见"的地方插标记', '一楼最多 3 处'],
+  slot: ['然后按输出要求交付', '下面是这一楼的正文'],
+  output: ['第一个字就是正文的第一个字', '标注后的整楼正文', '输出前在心里核对'],
 };
 
 function migrateFactoryBlock(block: PromptBlock): PromptBlock {
@@ -228,18 +228,33 @@ export interface PromptVars {
   正文: string;
 }
 
-/** 音效清单：名字（备注 / 分组）——名字是模型唯一能用的东西，备注和分组帮它判断什么时候用 */
-function soundList(rows: Array<{ name: string; note?: string; group?: string }>): string {
-  const seen = new Set<string>();
-  const lines: string[] = [];
-  for (const row of rows) {
-    const name = String(row.name || '').trim();
-    if (!name || seen.has(name)) continue;
-    seen.add(name);
-    const extra = [String(row.note || '').trim(), String(row.group || '').trim()].filter(Boolean).join(' · ');
-    lines.push(extra ? `- ${name}（${extra}）` : `- ${name}`);
-  }
-  return lines.length ? lines.join('\n') : '（音效库还是空的：这一楼不要加任何音效标记。）';
+/** 音效清单：分「氛围音 / 音效」并按分组列出，带备注说明，供模型挑选 */
+function soundList(rows: Array<{ name: string; kind?: string; describe?: string; group?: string }>): string {
+  const formatKind = (kind: 'ambience' | 'sfx', title: string): string => {
+    const byGroup = new Map<string, string[]>();
+    const seen = new Set<string>();
+    for (const row of rows) {
+      const rowKind = row.kind === 'ambience' ? 'ambience' : 'sfx';
+      if (rowKind !== kind) continue;
+      const name = String(row.name || '').trim();
+      if (!name || seen.has(name)) continue;
+      seen.add(name);
+      const group = String(row.group || '').trim() || (kind === 'ambience' ? '氛围音' : '未分组');
+      const desc = String(row.describe || '').trim();
+      const item = desc ? `${name}（${desc}）` : name;
+      const list = byGroup.get(group) || [];
+      list.push(item);
+      byGroup.set(group, list);
+    }
+    if (!byGroup.size) return '';
+    const lines = [`【${title}】`];
+    for (const [group, items] of byGroup) {
+      lines.push(`- ${group}：${items.join('、')}`);
+    }
+    return lines.join('\n');
+  };
+  const sections = [formatKind('ambience', '可用氛围音'), formatKind('sfx', '可用音效')].filter(Boolean);
+  return sections.length ? sections.join('\n') : '（音效库还是空的：本次不要输出音效或氛围音。）';
 }
 
 /**
@@ -276,7 +291,7 @@ function roleTable(speakers: RoleBinding[]): string {
 export async function promptVars(story?: string): Promise<PromptVars> {
   const settings = getSettings();
   const table = loadRules();
-  let sounds: Array<{ name: string; note?: string; group?: string }> = [];
+  let sounds: Array<{ name: string; kind?: string; describe?: string; group?: string }> = [];
   try {
     sounds = await listSounds();
   } catch {

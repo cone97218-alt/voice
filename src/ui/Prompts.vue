@@ -2,9 +2,12 @@
 import { computed, reactive, ref } from 'vue';
 import {
   DEFAULT_BLOCKS,
+  DEFAULT_PICK_PROMPT,
   loadBlocks,
+  loadPickPrompt,
   previewAnnotation,
   saveBlocks,
+  savePickPrompt,
   type PromptBlock,
   type PromptVars,
 } from '@/core/prompts';
@@ -28,8 +31,21 @@ import SheetSelect from './SheetSelect.vue';
  */
 
 const settings = useSettings();
+const activeTab = ref<'annotate' | 'pick'>('annotate');
+const pickPrompt = ref(loadPickPrompt());
 const blocks = reactive<PromptBlock[]>(loadBlocks());
 const openId = ref('');
+
+function commitPick(): void {
+  savePickPrompt(pickPrompt.value);
+  toast('success', '挑音色提示词已保存');
+}
+
+function resetPick(): void {
+  pickPrompt.value = DEFAULT_PICK_PROMPT;
+  savePickPrompt(DEFAULT_PICK_PROMPT);
+  toast('info', '已恢复出厂挑音色提示词');
+}
 const preview = ref(false);
 const previewSystem = ref('');
 const previewUser = ref('');
@@ -160,27 +176,59 @@ async function copyPreview(): Promise<void> {
     <div class="vv-bar">
       <span class="vv-bar-title">提示词</span>
       <span class="vv-spacer" />
-      <button class="vv-btn is-tiny is-ghost" title="看一眼真正发给文字模型的样子（变量已替换）" @click="togglePreview">
-        <Icon name="info" :size="12" />
-        预览
+      <template v-if="activeTab === 'annotate'">
+        <button class="vv-btn is-tiny is-ghost" title="看一眼真正发给文字模型的样子（变量已替换）" @click="togglePreview">
+          <Icon name="info" :size="12" />
+          预览
+        </button>
+        <button class="vv-btn is-tiny is-primary" title="保存到本机" @click="commit">
+          <Icon name="check" :size="12" />
+          保存
+        </button>
+      </template>
+      <template v-else>
+        <button class="vv-btn is-tiny is-primary" title="保存到本机" @click="commitPick">
+          <Icon name="check" :size="12" />
+          保存
+        </button>
+      </template>
+    </div>
+    <div class="vv-chips" style="padding-top: 6px">
+      <button class="vv-btn is-tiny" :class="{ 'is-primary': activeTab === 'annotate' }" @click="activeTab = 'annotate'">
+        标注（台词 + 音效）
       </button>
-      <button class="vv-btn is-tiny is-primary" title="保存到本机" @click="commit">
-        <Icon name="check" :size="12" />
-        保存
+      <button class="vv-btn is-tiny" :class="{ 'is-primary': activeTab === 'pick' }" @click="activeTab = 'pick'">
+        自动挑音色
       </button>
     </div>
-    <p class="vv-hint">
-      {{ blocks.length }} 块 · {{ enabledCount }} 块启用 · 点「标注台词」时作为 system 发给文字模型，正文作为 user
-    </p>
-    <p class="vv-hint">
-      台词格式 <code>{{ settings.general.dialogueFormat }}</code> ·
-      v0.3.0 起不再往酒馆聊天提示词里注入任何东西（原来的「角色前 / 世界书前」已删）
-    </p>
-    <p class="vv-hint">
-      把 <code v-text="'{{正文}}'"></code> 写在任意一块里，插槽就落在那里：它前面的块进 system，
-      后面的接在正文末尾一起发（先正文、再强调）。
+    <template v-if="activeTab === 'annotate'">
+      <p class="vv-hint">
+        {{ blocks.length }} 块 · {{ enabledCount }} 块启用 · 同一套提示词按模式自动裁剪槽位（只标台词不发音效块，只标音效不发台词块）
+      </p>
+      <p class="vv-hint">
+        台词格式 <code>{{ settings.general.dialogueFormat }}</code> · 把 <code v-text="'{{正文}}'"></code> 写在任意一块里，前面的进 system、后面的接正文末尾。
+      </p>
+    </template>
+    <p v-else class="vv-hint">
+      开启「设置 → 正文配音 → 自动挑音色」时，标注完有缺音色的新角色，会用这段提示词从音色库里挑。
     </p>
   </div>
+
+  <div v-if="activeTab === 'pick'" class="vv-card">
+    <div class="vv-set-row is-column">
+      <div class="vv-set-text">
+        <span>挑音色规则（system）</span>
+        <small>模型收到角色简介 + 收藏音色候选列表后，按这里的要求输出「编号｜理由」或「无」</small>
+      </div>
+      <textarea v-model="pickPrompt" class="vv-textarea" rows="8" spellcheck="false" />
+    </div>
+    <div class="vv-chips is-right" style="padding-top: 8px">
+      <button class="vv-btn is-tiny is-ghost is-danger" @click="resetPick">恢复出厂</button>
+      <button class="vv-btn is-tiny is-primary" @click="commitPick">保存</button>
+    </div>
+  </div>
+
+  <template v-if="activeTab === 'annotate'">
 
   <div v-if="preview" class="vv-card">
     <div class="vv-card-head">
@@ -284,4 +332,5 @@ async function copyPreview(): Promise<void> {
       </button>
     </div>
   </div>
+  </template>
 </template>

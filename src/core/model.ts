@@ -187,15 +187,9 @@ export async function annotateReply(
 
   const mode = options.mode || 'both';
   const format = options.format || activeDialogueFormat();
-  const parts = await annotationRules(text);
-  if (!parts.system.trim()) throw new Error('提示词页里一块启用的都没有：先去把「任务与铁律」那块打开');
-  const modeHint =
-    mode === 'voice'
-      ? '【这次只做】只标注台词，不要输出任何音效行。'
-      : mode === 'sound'
-        ? '【这次只做】只标注音效，不要输出任何台词行。'
-        : '';
-  const system = modeHint ? `${parts.system}\n\n${modeHint}` : parts.system;
+  const parts = await annotationRules(text, mode);
+  if (!parts.system.trim()) throw new Error('提示词页里一块启用的都没有：先去把「任务」那块打开');
+  const system = parts.system;
   const presetId = ensurePreset(PRESET_NAME, LEGACY_PRESET_NAME, annotationEntries(system, parts.afterStory));
   if (!presetId) throw new Error('柏宝绘的文字预设接口不可用（版本太旧？需要 0.6.0+）');
 
@@ -235,11 +229,11 @@ export async function annotateReply(
   };
 }
 
-/** 标注用的 system 提示词：由用户在「提示词」页编辑的那几块拼出来，最后硬追加输出契约 */
-export function annotationRules(story?: string): Promise<{ system: string; afterStory: string }> {
-  return import('./prompts').then(({ PLAN_CONTRACT, annotationParts, loadBlocks, promptVars }) =>
+/** 标注用的 system 提示词：按 mode 自动跳过不相关的槽位（只标台词不发音效块，只标音效不发台词块） */
+export function annotationRules(story?: string, mode: 'voice' | 'sound' | 'both' = 'both'): Promise<{ system: string; afterStory: string }> {
+  return import('./prompts').then(({ PLAN_CONTRACT, annotationParts, blocksForMode, loadBlocks, promptVars }) =>
     promptVars(story).then((vars) => {
-      const parts = annotationParts(loadBlocks(), vars);
+      const parts = annotationParts(blocksForMode(loadBlocks(), mode), vars);
       return { system: [parts.system, PLAN_CONTRACT].filter(Boolean).join('\n\n'), afterStory: parts.afterStory };
     }),
   );
@@ -251,13 +245,6 @@ export interface VoicePickCandidate {
   /** 给模型看的一行：名字 · 性别 · 年龄 · 风格 */
   label: string;
 }
-
-const PICK_RULES = [
-  '你在给故事里的角色挑配音音色。',
-  '按角色的性别、年龄、身份、性格和说话方式挑。性别和大致年龄必须对得上（小孩不用成年人的声音，男性不用女声）；其次看气质和语气。',
-  '只能从候选里选，选最接近的一个；都对不上就只输出「无」，不要硬选。',
-  '只输出一行：编号｜一句话理由（例如「3｜少女音，清亮活泼，和她的性格对得上」）。不要输出别的。',
-].join('\n');
 
 /**
  * 让 AI 从候选音色里挑一个，返回 0 起的编号；「无」或解析失败返回 null。
@@ -273,8 +260,9 @@ export async function pickVoiceWithAI(
   if (!bridge?.generateText) throw new Error('没找到柏宝绘的接口：请先启用柏宝绘扩展');
   if (!candidates.length) return null;
   const list = candidates.map((candidate, index) => `${index + 1}. ${candidate.label}`).join('\n');
+  const { loadPickPrompt } = await import('./prompts');
   const entries: PresetEntry[] = [
-    { id: 'voice_pick_rule', name: '挑音色规则', enabled: true, role: 'system', kind: 'text', content: PICK_RULES, builtin: false },
+    { id: 'voice_pick_rule', name: '挑音色规则', enabled: true, role: 'system', kind: 'text', content: loadPickPrompt(), builtin: false },
     { id: 'voice_pick_ask', name: '角色与候选', enabled: true, role: 'user', kind: 'text', content: '{{request}}', builtin: false },
   ];
   const presetId = ensurePreset(PICK_PRESET_NAME, PICK_PRESET_NAME, entries);

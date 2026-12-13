@@ -72,12 +72,16 @@ export async function exportAll(): Promise<{ blob: Blob; counts: Manifest['count
   const soundsIndex: Array<Record<string, unknown>> = [];
   const voicesWithAudio: FavoriteVoice[] = [];
   for (const row of sounds) {
-    if (!row?.id || !row.blob) continue;
-    const file = `sounds/${row.id}.${extOf(row.blob.type || row.mime || '')}`;
-    entries.push({ name: file, data: new Uint8Array(await row.blob.arrayBuffer()) });
+    if (!row?.id) continue;
     const { blob: _blob, ...rest } = row;
     void _blob;
-    soundsIndex.push({ ...rest, mime: row.blob.type || row.mime || 'audio/mpeg', file });
+    if (row.blob && row.blob.size > 0) {
+      const file = `sounds/${row.id}.${extOf(row.blob.type || row.mime || '')}`;
+      entries.push({ name: file, data: new Uint8Array(await row.blob.arrayBuffer()) });
+      soundsIndex.push({ ...rest, mime: row.blob.type || row.mime || 'audio/mpeg', file });
+    } else if (row.remoteFile) {
+      soundsIndex.push({ ...rest, mime: row.mime || 'audio/mpeg', file: '' });
+    }
   }
   for (const voice of voices) {
     if (voice.refAudio) {
@@ -177,15 +181,19 @@ export async function importAll(file: Blob, options: { merge?: boolean } = {}): 
     const existing = options.merge ? new Set((await idbAll<SoundRow>(STORE_SOUNDS).catch(() => [])).map((row) => row.id)) : null;
     for (const row of rows) {
       const id = String(row.id || '');
-      const bytes = files.get(String(row.file || ''));
-      if (!id || !bytes) continue;
+      const bytes = row.file ? files.get(String(row.file)) : undefined;
+      if (!id || (!bytes && !row.remoteFile)) continue;
       if (existing?.has(id)) continue;
       const { file: _file, ...rest } = row;
       void _file;
       await idbPut<SoundRow>(STORE_SOUNDS, {
         ...(rest as unknown as SoundRow),
-        blob: new Blob([bytes as unknown as BlobPart], { type: String(row.mime || 'audio/mpeg') }),
-        size: bytes.length,
+        ...(bytes
+          ? {
+              blob: new Blob([bytes as unknown as BlobPart], { type: String(row.mime || 'audio/mpeg') }),
+              size: bytes.length,
+            }
+          : {}),
       });
       sounds++;
     }

@@ -2371,7 +2371,7 @@
   --vv-wave-quote: var(--SmartThemeQuoteColor, var(--vv-accent, var(--vv-wave-body)));
   --vv-wave-em: var(--SmartThemeEmColor, var(--vv-wave-body));
   --vv-wave-under: var(--SmartThemeUnderlineColor, var(--vv-wave-em));
-  --vv-ws: var(--vv-wave-scale, 0.7);
+  --vv-ws: var(--vv-wave-scale, 0.65);
   display: inline-flex;
   align-items: center;
   justify-content: center;

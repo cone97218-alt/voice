@@ -1,7 +1,7 @@
 import { currentCardId, getSTContext, hostDocument, hostWindow, notify } from './env';
 import { activeDialogueFormat, getSettings, updateSettings, type RoleBinding } from './settings';
 import { knownFormats, dialogueProblems, parseDialogue, plainDialogue, tagRangeOf, translationShownBefore, type DialogueLine } from './protocol';
-import { findSounds, listSounds, parseSounds, pickSound, variation, type SoundTag } from './sounds';
+import { ensureBuiltinSounds, findSounds, listSounds, parseSounds, pickSound, resolveSoundBlob, variation, type SoundTag } from './sounds';
 import { voiceEffect } from './voiceFx';
 import { cacheHas } from './cache';
 import { findRole, peekKey, synthesize, voiceStatus } from './tts';
@@ -492,7 +492,8 @@ async function playSfx(name: string, kind: 'sfx' | 'ambience' = 'sfx', strength:
     const { rate, gain } = variation(strength);
     const general = getSettings().general;
     const busGain = kind === 'ambience' ? general.ambienceVolume : general.sfxVolume;
-    const url = URL.createObjectURL(picked.blob);
+    const blob = await resolveSoundBlob(picked);
+    const url = URL.createObjectURL(blob);
     const track = new Audio(url);
     track.playbackRate = rate;
     track.volume = Math.min(1, Math.max(0, gain * (Number.isFinite(busGain) ? busGain : 0.8)));
@@ -536,7 +537,8 @@ function scheduleDots(): void {
           const { rate, gain } = variation(pick.strength);
           const ambVol = Number(getSettings().general.ambienceVolume);
           const bus = Number.isFinite(ambVol) ? ambVol : 0.8;
-          const url = URL.createObjectURL(pick.blob);
+          const blob = await resolveSoundBlob(pick);
+          const url = URL.createObjectURL(blob);
           const track = new Audio(url);
           track.playbackRate = rate;
           track.volume = Math.min(1, Math.max(0, gain * 0.9 * bus));
@@ -743,6 +745,8 @@ export function attachStory(): void {
   observer = new MutationObserver(() => queueRender(40));
   observer.observe(hostDocument.body, { childList: true, subtree: true });
   decorateAll();
+  // 后台静默补齐一次默认音效目录（不阻塞启动，已初始化过直接跳过）
+  void ensureBuiltinSounds();
 }
 
 export function detachStory(): void {
