@@ -145,7 +145,7 @@ function decorateNode(root: HTMLElement): void {
   for (const textNode of targets) {
     const source = textNode.nodeValue || '';
     // 用和小手机同一套解析（认 i-tts、全角竖线、大小写、漏引号…），只换标签本身，译文留在正文里
-    const lines = parseDialogue(source, format);
+    const lines = parseWithKnownFormats(source, format);
     if (!lines.length) continue;
     let out = '';
     let cursor = 0;
@@ -191,7 +191,7 @@ function soundMarkup(tag: SoundTag): string {
 function decorateSounds(root: HTMLElement): void {
   if (!enabled()) return;
   const mark = (): string =>
-    `${root.querySelectorAll('.vv-sfx').length}:${root.querySelectorAll('sfx, ambience').length}:${/<(?:sfx|ambience)\b/i.test(root.textContent || '') ? 1 : 0}`;
+    `${root.querySelectorAll('[data-vv-sfx]').length}:${root.querySelectorAll('sfx, ambience').length}:${/<(?:sfx|ambience)\b/i.test(root.textContent || '') ? 1 : 0}`;
   if (root.dataset.vvSfxMark === mark()) return;
 
   // 同上：原地替换被浏览器解析成未知 HTML 元素的 <sfx> / <ambience>
@@ -632,47 +632,166 @@ function onClick(event: MouseEvent): void {
 let observer: MutationObserver | null = null;
 let decorateTimer: ReturnType<typeof setTimeout> | null = null;
 let hooked = false;
-let hookOff: (() => void) | null = null;
+let hookOffs: Array<() => void> = [];
 let lastEnabled = false;
 /** 上一次生效的台词格式：格式变了也要重画（原来只有开关翻转才重画） */
 let lastFormat = '';
 
-/** messageFormatter 钩子：严格挂在 AFTER_MARKDOWN / AFTER_REGEX 之后，绝不破坏酒馆正则与隐藏块 */
+/* ── 两段式无痕标记（照抄 ST-iPhonie/core/protocol.js 的 markDialogue + waveMarks）──
+   为什么必须分两段：
+   1. 酒馆在 BEFORE_REGEX → 正则 → Markdown → DOMPurify → AFTER_MARKDOWN 的链路里，
+      如果只在 AFTER_MARKDOWN 找 `<tts>`，Markdown 和 DOMPurify 早已把 `<tts>` 剥掉、转义或用 <q>/<em> 拆碎，
+      导致正文里残留标签或干脆画不出声波；
+   2. 如果在 BEFORE_REGEX 直接插 `<button>`，又会把角色卡的正则/隐藏块打断；
+   3. 所以 BEFORE_REGEX 只把 `<tts>` / `<sfx>` / `<ambience>` 换成**不可见纯文本私有区字符**（零 HTML 标签，
+      不干扰任何正则、隐藏块和 Markdown），等正则和 Markdown 全跑完，AFTER_MARKDOWN 再把存活下来的标记
+      换成真正的声波 / 音效按钮！ */
+const MARK_OPEN = '\uE000';
+const MARK_MID = '\uE001';
+const MARK_CLOSE = '\uE002';
+const SFX_OPEN = '\uE003';
+const SFX_CLOSE = '\uE004';
+const MARK_BASE = 0xE100;
+const DIALOGUE_MARK_RE = /\uE000([\uE100-\uE8FF])\uE001([\s\S]*?)\uE002/g;
+const SFX_MARK_RE = /\uE003([\uE100-\uE8FF])\uE004/g;
+const MARK_LEFTOVER_RE = /\uE000[\uE100-\uE8FF]?\uE001?|\uE002|\uE003[\uE100-\uE8FF]?|\uE004/g;
+const FRAMED_BLOCK_RE = /```[\s\S]*?(?:```|$)|<(?:!doctype\s+html|html)\b[\s\S]*?(?:<\/html\s*>|$)/gi;
+
+interface PendingMarks {
+  lines: DialogueLine[];
+  sounds: SoundTag[];
+}
+
+const pendingMarks = new Map<string, PendingMarks>();
+
+function markKeyOf(meta: any): string {
+  const id = Number(meta?.messageId);
+  return Number.isInteger(id) && id >= 0 ? String(id) : '__last__';
+}
+
+function savePendingMarks(key: string, data: PendingMarks): void {
+  pendingMarks.set(key, data);
+  if (pendingMarks.size > 120) {
+    const oldest = pendingMarks.keys().next().value;
+    if (oldest !== undefined) pendingMarks.delete(oldest);
+  }
+}
+
+function stripSoundTags(text: string): string {
+  return String(text || '').replace(/<(sfx|ambience)\b[^>]*>[\s\S]*?<\/\1>/gi, '');
+}
+
+function unmarkAll(text: string): string {
+  return String(text || '')
+    .replace(DIALOGUE_MARK_RE, '$2')
+    .replace(SFX_MARK_RE, '')
+    .replace(MARK_LEFTOVER_RE, '');
+}
+
+/** 检测某段文本内部是否存在被正则拆开的不成对 HTML 标签（成对的 <q>/<em>/<strong> 放行） */
+function cutIntoHtml(html: string): boolean {
+  let t = String(html).replace(/<br\s*\/?>/gi, '');
+  let before = '';
+  do {
+    before = t;
+    t = t.replace(/<([A-Za-z][\w-]*)(?:\s[^<>]*)?>([^<]*)<\/\1\s*>/g, '$2');
+  } while (t !== before);
+  return /<\/?[A-Za-z]/.test(t);
+}
+
+/** 单趟把原文里的 `<tts>` / `<i-tts>` / `<sfx>` / `<ambience>` 替换成不可见私有区标记 */
+function markMessageBeforeRegex(text: string, format: string, key: string): string {
+  const lines = parseWithKnownFormats(text, format);
+  const sounds = parseSounds(text);
+  if (!lines.length && !sounds.length) return text;
+  savePendingMarks(key, { lines, sounds });
+
+  type Span = { start: number; end: number; replacement: string };
+  const spans: Span[] = [];
+  lines.forEach((line, index) => {
+    if (index >= 2000) return;
+    const prefix = text.slice(0, line.start);
+    let visible = '';
+    if (line.translationFromTag) {
+      if (!translationShownBefore(prefix, line.translation)) visible = `“${line.translation}” `;
+    } else if (!line.tagOnly && line.translation) {
+      visible = line.innerMark ? line.translation : `“${line.translation}”`;
+    }
+    spans.push({
+      start: line.start,
+      end: line.end,
+      replacement: `${MARK_OPEN}${String.fromCharCode(MARK_BASE + index)}${MARK_MID}${visible}${MARK_CLOSE}`,
+    });
+  });
+  sounds.forEach((tag, index) => {
+    if (index >= 2000) return;
+    spans.push({
+      start: tag.index,
+      end: tag.index + tag.raw.length,
+      replacement: `${SFX_OPEN}${String.fromCharCode(MARK_BASE + index)}${SFX_CLOSE}`,
+    });
+  });
+  spans.sort((a, b) => a.start - b.start);
+
+  let out = '';
+  let at = 0;
+  for (const span of spans) {
+    if (span.start < at) continue;
+    out += text.slice(at, span.start) + span.replacement;
+    at = span.end;
+  }
+  return out + text.slice(at);
+}
+
+/** 正则 + Markdown 跑完后，把存活的不可见标记还原成真正的声波 / 音效按钮 */
+function renderMarksAfterMarkdown(html: string, key: string): string {
+  if (!html.includes(MARK_OPEN) && !html.includes(SFX_OPEN)) return html;
+  if (!enabled()) return unmarkAll(html);
+  const data = pendingMarks.get(key) || pendingMarks.get('__last__');
+  if (!data) return unmarkAll(html);
+
+  // 代码块或整页 <html> 里的标记清掉，不往里面插按钮
+  let out = html.replace(FRAMED_BLOCK_RE, (block) => unmarkAll(block));
+  out = out.replace(DIALOGUE_MARK_RE, (_m, ch: string, inner: string) => {
+    if (cutIntoHtml(inner)) return inner;
+    const line = data.lines[ch.charCodeAt(0) - MARK_BASE];
+    if (!line) return inner;
+    return `${inner}${waveMarkup({ role: line.role, emotion: line.emotion, text: line.text })}`;
+  });
+  out = out.replace(SFX_MARK_RE, (_m, ch: string) => {
+    const tag = data.sounds[ch.charCodeAt(0) - MARK_BASE];
+    return tag ? soundMarkup(tag) : '';
+  });
+  return out.replace(MARK_LEFTOVER_RE, '');
+}
+
+/** messageFormatter 钩子：BEFORE_REGEX 无痕打标 + AFTER_MARKDOWN 还原按钮（完全不破正则，也不被 DOMPurify 吃标签） */
 function attachFormatter(): void {
   const ctx = getSTContext();
   const formatter = (ctx as any)?.messageFormatter;
   if (!formatter?.addHook) return;
-  const stage = formatter.stage?.AFTER_MARKDOWN ?? formatter.stage?.AFTER_REGEX;
-  // 没有 AFTER_REGEX / AFTER_MARKDOWN 阶段标识时不挂 BEFORE_REGEX 钩子，直接走安全 DOM 原地替换，避免破坏正则
-  if (stage === undefined) return;
+  const beforeStage = formatter.stage?.BEFORE_REGEX;
+  const afterStage = formatter.stage?.AFTER_MARKDOWN ?? formatter.stage?.AFTER_REGEX;
+  if (beforeStage === undefined || afterStage === undefined) return;
   try {
-    const off = formatter.addHook(
+    const off1 = formatter.addHook(
       (text: string, meta: any) => {
         if (meta?.isUser || meta?.isReasoning) return text;
         const format = activeDialogueFormat();
-        // 配音关掉时：标签换成"只留译文"，正文里不留 <tts> 这种字样（小手机 plainDialogue 的做法）
-        if (!enabled()) return plainDialogue(text, format);
-        const lines: DialogueLine[] = parseDialogue(text, format);
-        if (!lines.length) return text;
-        let out = '';
-        let at = 0;
-        for (const line of lines) {
-          const prefix = text.slice(at, line.start);
-          out += prefix;
-          // 译文继续显示（读者要看的本来就是它），声波接在后面；自由正文里 tagOnly 的前文已经在正文里
-          if (line.translationFromTag) {
-            if (!translationShownBefore(prefix, line.translation)) out += `“${escapeHtml(line.translation)}” `;
-          } else if (!line.tagOnly && line.translation) {
-            out += `“${escapeHtml(line.translation)}” `;
-          }
-          out += waveMarkup({ role: line.role, emotion: line.emotion, text: line.text });
-          at = line.end;
-        }
-        return out + text.slice(at);
+        if (!enabled()) return stripSoundTags(plainDialogue(text, format));
+        return markMessageBeforeRegex(text, format, markKeyOf(meta));
       },
-      { stage, order: 100 },
+      { stage: beforeStage, order: 100 },
     );
-    hookOff = typeof off === 'function' ? off : null;
+    const off2 = formatter.addHook(
+      (text: string, meta: any) => {
+        if (meta?.isUser || meta?.isReasoning) return text;
+        return renderMarksAfterMarkdown(text, markKeyOf(meta));
+      },
+      { stage: afterStage, order: 100 },
+    );
+    if (typeof off1 === 'function') hookOffs.push(off1);
+    if (typeof off2 === 'function') hookOffs.push(off2);
     hooked = true;
   } catch (error) {
     console.warn('[voice] messageFormatter 钩子挂不上，只用 DOM 兜底', error);
@@ -712,6 +831,8 @@ function hookEvents(): void {
         ready.clear();
         played.clear();
         generating.clear();
+        healedFloors.clear();
+        pendingMarks.clear();
         hostDocument.querySelectorAll('.mes_text').forEach((node) => {
           delete (node as HTMLElement).dataset.vvWarmed;
         });
@@ -768,8 +889,15 @@ export function detachStory(): void {
       /* ignore */
     }
   }
-  if (hookOff) hookOff();
-  hookOff = null;
+  for (const off of hookOffs.splice(0)) {
+    try {
+      off();
+    } catch {
+      /* ignore */
+    }
+  }
+  pendingMarks.clear();
+  healedFloors.clear();
   hooked = false;
   closeFloorMenu();
   cancelBatch();
@@ -783,15 +911,24 @@ export function detachStory(): void {
   hostDocument.querySelectorAll('.vv-floor-btn, .vv-mes-voice, .vv-mes-play, .vv-mes-lint, .vv-mes-progress').forEach((node) => node.remove());
 }
 
-/** 让酒馆按 message.mes 重画每一楼（切开关、换格式之后要重来一遍才干净） */
+/** 让酒馆按 message.mes 重画每一楼（切开关、换格式之后要重来一遍才干净；隐藏楼走同步假渲染） */
 function rerenderChat(): boolean {
   const ctx = ctxOf();
   if (typeof ctx?.updateMessageBlock !== 'function') return false;
   const chat: any[] = Array.isArray(ctx?.chat) ? ctx.chat : [];
-  chat.forEach((_message, mesid) => {
+  chat.forEach((message, mesid) => {
     if (!isAiMessage(mesid)) return;
     try {
-      ctx.updateMessageBlock(mesid, chat[mesid]);
+      if (message?.is_system) {
+        message.is_system = false;
+        try {
+          ctx.updateMessageBlock(mesid, message);
+        } finally {
+          message.is_system = true;
+        }
+      } else {
+        ctx.updateMessageBlock(mesid, message);
+      }
     } catch {
       /* 版本不认就当没这回事 */
     }
@@ -845,7 +982,7 @@ function restorePlain(): void {
     span.textContent = el.dataset.vvText || '';
     el.replaceWith(span);
   });
-  hostDocument.querySelectorAll('.vv-sfx').forEach((node) => {
+  hostDocument.querySelectorAll('[data-vv-sfx]').forEach((node) => {
     const el = node as HTMLElement;
     const span = hostDocument.createElement('span');
     span.textContent = el.dataset.vvSfx || '';
@@ -1399,22 +1536,34 @@ export function floorAction(mesid: number, action: string): Promise<void> {
  * 临时把 m.is_system 设为 false → 同步调用 updateMessageBlock（完整走酒馆正则 + Markdown + AFTER_MARKDOWN 钩子）
  * → 立刻在 finally 里改回 true。不存盘、没有 await、绝不拿原始 mes 覆盖正则隐藏的内容。
  */
-const hiddenDrawn = new Map<number, { raw: string; at: number }>();
+/**
+ * 自愈重画：当脚本热更新/加载晚于聊天渲染，或隐藏楼/第三方美化重画丢了声波时，
+ * 按原楼重走一次酒馆 `updateMessageBlock`（走两段式无痕钩子，完整保留正则与排版），每楼每份正文只触发一次防循环。
+ */
+const healedFloors = new Map<number, { raw: string; at: number }>();
 
-function redrawHiddenFloor(mesid: number, raw: string): void {
+function healFloor(mesid: number, raw: string): void {
   const ctx = ctxOf();
   const message = ctx?.chat?.[mesid];
-  if (!message?.is_system || typeof ctx?.updateMessageBlock !== 'function') return;
-  const last = hiddenDrawn.get(mesid);
-  if (last && last.raw === raw && Date.now() - last.at < 800) return;
-  hiddenDrawn.set(mesid, { raw, at: Date.now() });
-  message.is_system = false;
-  try {
-    ctx.updateMessageBlock(mesid, message);
-  } catch {
-    /* ignore */
-  } finally {
-    message.is_system = true;
+  if (!message || typeof ctx?.updateMessageBlock !== 'function') return;
+  const last = healedFloors.get(mesid);
+  if (last && last.raw === raw && Date.now() - last.at < 3000) return;
+  healedFloors.set(mesid, { raw, at: Date.now() });
+  if (message.is_system) {
+    message.is_system = false;
+    try {
+      ctx.updateMessageBlock(mesid, message);
+    } catch {
+      /* ignore */
+    } finally {
+      message.is_system = true;
+    }
+  } else {
+    try {
+      ctx.updateMessageBlock(mesid, message);
+    } catch {
+      /* ignore */
+    }
   }
 }
 
@@ -1470,17 +1619,17 @@ function ensureMessageButtons(): void {
       }
     }
 
-    // 隐藏楼：只有当标签仍裸露在 DOM 中且尚未画出声波/音效时，走同步假渲染（完整保留酒馆正则与排版）
-    const hiddenFloor = element.getAttribute('is_system') === 'true' || element.classList.contains('is_system');
+    // 自愈：正文里确实有合法台词/音效标签，但当前 DOM 里一颗声波/音效按钮都没画出来（常见于加载/热更新晚于聊天渲染、或隐藏楼、或标签被 Markdown 拆开）
     const hasSoundRaw = /<(?:sfx|ambience)\b/i.test(raw);
     if (
       (tagged || hasSoundRaw) &&
-      hiddenFloor &&
+      hooked &&
       !element.querySelector('.edit_textarea, #curEditTextarea') &&
-      !host.querySelector('[data-vv-play="1"], [data-vv-sfx]') &&
-      (HAS_TAG.test(host.textContent || '') || /<(?:sfx|ambience)\b/i.test(host.textContent || '') || Boolean(host.querySelector('tts, i-tts, sfx, ambience')))
+      !host.querySelector('[data-vv-play="1"], [data-vv-sfx]')
     ) {
-      redrawHiddenFloor(mesid, raw);
+      const validVoice = tagged && parseWithKnownFormats(raw, activeDialogueFormat()).length > 0;
+      const validSound = hasSoundRaw && parseSounds(raw).length > 0;
+      if (validVoice || validSound) healFloor(mesid, raw);
     }
 
     // 标签写歪了就在楼层尾上挂一句原因（手机上 title 看不见，所以要有可见的字）

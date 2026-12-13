@@ -2360,9 +2360,10 @@
    酒馆渲染消息时会把 class 改名成 custom-xxx，所以正文声波必须全部用属性选择器
    [data-vv-play="1"] / [data-vv-bars] / [data-vv-bar]，绝不依赖 .vv-wave 类名！ */
 [data-vv-play='1'],
-.mes_text [data-vv-play='1'] {
-  --vv-wave-body: var(--SmartThemeBodyColor, var(--vv-text, currentColor));
-  --vv-wave-quote: var(--SmartThemeQuoteColor, var(--vv-accent, var(--vv-wave-body)));
+.mes_text [data-vv-play='1'],
+#chat .mes_text [data-vv-play='1'] {
+  --vv-wave-body: var(--SmartThemeBodyColor, currentColor);
+  --vv-wave-quote: var(--SmartThemeQuoteColor, var(--vv-wave-body));
   --vv-wave-em: var(--SmartThemeEmColor, var(--vv-wave-body));
   --vv-wave-under: var(--SmartThemeUnderlineColor, var(--vv-wave-em));
   --vv-ws: var(--vv-wave-scale, 0.65);
@@ -2382,12 +2383,14 @@
   background: transparent !important;
   cursor: pointer;
   touch-action: manipulation;
+  color: var(--vv-wave-body) !important;
   color: color-mix(in srgb, var(--vv-wave-body) 50%, transparent) !important;
   transition: color 160ms, background 160ms;
 }
 
 :root[data-vv-wave-color='custom'] [data-vv-play='1'],
-:root[data-vv-wave-color='custom'] .mes_text [data-vv-play='1'] {
+:root[data-vv-wave-color='custom'] .mes_text [data-vv-play='1'],
+:root[data-vv-wave-color='custom'] #chat .mes_text [data-vv-play='1'] {
   --vv-wave-body: var(--vv-wave-custom, #ff9d7a);
   --vv-wave-quote: var(--vv-wave-custom, #ff9d7a);
   --vv-wave-em: var(--vv-wave-custom, #ff9d7a);
@@ -2733,7 +2736,8 @@
 }
 
 /* ── 正文里的音效小按钮（同样用属性选择器，防酒馆改名 class） ──────────── */
-.mes_text [data-vv-sfx] {
+.mes_text [data-vv-sfx],
+#chat .mes_text [data-vv-sfx] {
   display: inline-flex !important;
   align-items: center;
   gap: 4px;

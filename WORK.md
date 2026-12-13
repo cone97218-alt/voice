@@ -58,13 +58,25 @@
 
 **接手顺序**：读 §6 准则 → 读 §7 清单里带 `◐` 的条目 → 读 §3.2 目录 → 动手。
 
-**当前版本**：`0.4.4`（2026-12-14：修复酒馆 DOMPurify 给 `.mes_text` 里 `class` 加 `custom-` 前缀导致声波变成小白条的 bug；外语原文+括号译文时 `<tts>` 自动插到译文后面；缺音色角色自动挑音色合并为单次批量请求；「朗读风格」去宏改为普通可编辑提示词块；「自动挑音色」页新增预览（含示例角色简介 + 真实收藏音色候选列表）；音效页改为分组折叠卡、去掉「显示更多」、加宽筛选下拉框、补齐氛围音/底子/点缀标签）。
+**当前版本**：`0.4.5`（2026-12-14：彻底修复正文有标签但不显示声波条的问题——照原版 ST-iPhonie 复刻两段式无痕钩子（`BEFORE_REGEX` 把 `<tts>`/`<sfx>`/`<ambience>` 换成不可见私有区纯文本标记，完全不破正则也不被 Markdown/DOMPurify 吃掉或拆碎；`AFTER_MARKDOWN` 再还原成声波/音效按钮），并补齐已渲染楼层自愈重画、隐藏楼切换重画、DOM 兜底 `parseWithKnownFormats` 与 `#chat .mes_text` 高优先级样式）。
 
 ---
 
 ## 工作日志
 
 > 每次改了代码就在这里加一条，最新的在最上面。只写「改了什么、为什么、落地在哪」，不写过程。
+
+### 2026-12-14 · 两段式无痕钩子根治「有标签不显示声波条」+ 自愈重画（v0.4.5）
+
+> 用户反馈：正文里能看到 `<tts>` 标签，但没有渲染出声波条。自查定位到根因：① v0.4.2 删掉 `BEFORE_REGEX` 只留 `AFTER_MARKDOWN` 后，酒馆 Markdown/DOMPurify 会抢先剥离、转义或用 `<q>`/`<em>` 拆碎 `<tts>`，导致 `AFTER_MARKDOWN` 匹配不到，且音效标签未进钩子；② DOM 兜底 `decorateNode()` 用了 `parseDialogue()` 而非 `parseWithKnownFormats()`，且 `decorateSounds()`/`restorePlain()` 仍查旧类名 `.vv-sfx`；③ 加载/热更新晚于聊天渲染时未触发楼层自愈重画。
+
+| # | 做了什么 | 细节 | 落地 |
+|---|---|---|---|
+| 1 | **两段式无痕钩子（照抄原版 ST-iPhonie）** | `BEFORE_REGEX` 单趟把 `<tts>`/`<i-tts>`/`<sfx>`/`<ambience>` 替换成不可见 Unicode 私有区纯文本标记（零 HTML 标签，不干扰任何角色卡正则与隐藏块，且防止 Markdown/DOMPurify 吃掉或拆碎标签）；`AFTER_MARKDOWN` 再把存活的标记还原成声波与音效按钮（自动避开代码块、`<html>` 整页和被正则截断的半截标签）。 | `core/story.ts` |
+| 2 | **自愈重画 + DOM 兜底补漏** | `ensureMessageButtons()` 增加 `healFloor()`：正文有合法台词/音效标签但当前 DOM 无按钮时自动按原楼重走一次 `updateMessageBlock`（含隐藏楼同步假渲染，3 秒防抖防循环）；`rerenderChat()` 补齐隐藏楼处理；`decorateNode()` 改用 `parseWithKnownFormats()`；`decorateSounds()` 与 `restorePlain()` 统一改查 `[data-vv-sfx]`。 | `core/story.ts` |
+| 3 | **声波 CSS 优先级与兜底色** | 补充 `#chat .mes_text [data-vv-play='1']` 与 `#chat .mes_text [data-vv-sfx]` 选择器，并在 `color-mix` 前加 `color: var(--vv-wave-body) !important;` 兜底，兼容旧版 WebView。 | `styles/main.css` |
+
+构建：`npm.cmd run typecheck` 0 error；`npm.cmd run build` 通过（bundle 432.8 KiB，build `8576da0170e47911`）；`node --check dist/st-voice.js` 通过。
 
 ### 2026-12-14 · 修声波小白条 / 外语+译文声波插位 / 单次批量自动挑音色 / 朗读风格去宏 / 音效分组折叠（v0.4.4）
 
