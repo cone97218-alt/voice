@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { audition, voiceStatus } from '@/core/tts';
+import { listFavorites } from '@/core/voices';
 import { currentCardId, currentCharacterName, currentChatId, getSTContext, hostDocument } from '@/core/env';
 import { roleLayers, testLineFor, updateSettings, visibleRoles, type RoleBinding, type RoleScope } from '@/core/settings';
 import { app, playBlob, stopAudio, toast } from '@/state/app';
@@ -29,6 +30,26 @@ import Icon from './Icon.vue';
 
 const settings = useSettings();
 const modalLayer = (hostDocument.querySelector('.vv-root') as HTMLElement | null) || hostDocument.body;
+/** 收藏音色名称映射（engine|voice → 收藏夹里的名字），有收藏优先显示收藏名，不显示英文乱码 ID */
+const favNames = ref<Map<string, string>>(new Map());
+
+async function refreshFavNames(): Promise<void> {
+  try {
+    const all = await listFavorites();
+    const map = new Map<string, string>();
+    for (const row of all) {
+      if (row.name) map.set(`${row.engine}|${row.voice}`, row.name);
+    }
+    favNames.value = map;
+  } catch {
+    /* ignore */
+  }
+}
+
+function voiceLabel(role: RoleBinding): string {
+  if (!role.voice) return '还没有选音色';
+  return favNames.value.get(`${role.engine}|${role.voice}`) || role.voiceName || role.voice;
+}
 
 /** 当前现场：宿主的 chatId/cardId 不是 Vue 响应式对象，切聊天或打开面板时推一次 tick 强制重算 */
 const contextTick = ref(0);
@@ -39,11 +60,15 @@ const where = computed(() => {
 watch(
   () => app.open,
   (opened) => {
-    if (opened) contextTick.value += 1;
+    if (opened) {
+      contextTick.value += 1;
+      void refreshFavNames();
+    }
   },
 );
 let offChatChange: (() => void) | null = null;
 onMounted(() => {
+  void refreshFavNames();
   const ctx = getSTContext() as any;
   const eventName = ctx?.eventTypes?.CHAT_CHANGED;
   if (ctx?.eventSource?.on && typeof eventName === 'string') {
@@ -92,7 +117,7 @@ const filtered = computed(() => {
     if (filter.value === 'ready' && !status.ready) return false;
     if (filter.value === 'missing' && status.ready) return false;
     if (!key) return true;
-    const haystack = `${role.name} ${role.alias} ${role.voice} ${role.language}`.toLowerCase();
+    const haystack = `${role.name} ${role.alias} ${role.voice} ${voiceLabel(role)} ${role.language}`.toLowerCase();
     return haystack.includes(key);
   });
 });
@@ -378,7 +403,7 @@ function statusOf(name: string): string {
         </span>
         <!-- 不能出声的原因直接写出来，别只挂个"缺东西" -->
         <span class="vv-hint vv-ellipsis" :style="statusOf(role.name) ? 'color: var(--vv-warn)' : ''">
-          {{ statusOf(role.name) || `${role.voice || '还没有选音色'} · ${role.language}` }}
+          {{ statusOf(role.name) || `${voiceLabel(role)} · ${role.language}` }}
         </span>
       </span>
       <span class="vv-scope" :class="`is-${role.scope}`">{{ SCOPE_TEXT[role.scope] }}</span>
@@ -412,7 +437,7 @@ function statusOf(name: string): string {
             <Icon name="close" :size="14" />
           </button>
         </div>
-        <p class="vv-hint">{{ statusOf(menu.role.name) || `${menu.role.voice} · ${menu.role.language}` }}</p>
+        <p class="vv-hint">{{ statusOf(menu.role.name) || `${voiceLabel(menu.role)} · ${menu.role.language}` }}</p>
         <button class="vv-btn" @click="menuPreview">
           <Icon name="play" :size="12" />
           试听这一句

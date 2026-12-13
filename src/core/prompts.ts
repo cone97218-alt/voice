@@ -304,6 +304,18 @@ export async function promptVars(story?: string): Promise<PromptVars> {
   const scoped = visibleRoles({ cardId: currentCardId(), chatId: currentChatId() }, settings.roles);
   const speakers = speakersIn(story, scoped);
   const format = activeDialogueFormat();
+  const engineModel = (engine: string, ownModel?: string): string => {
+    const m = String(ownModel || '').trim();
+    if (m) return m;
+    const conn = (settings.connections as Record<string, any>)[engine];
+    return String(conn?.model || '').trim();
+  };
+  const speakerRules = speakers.map((role) => ({
+    name: role.name,
+    engine: role.engine,
+    model: engineModel(role.engine, role.model),
+  }));
+  const fallbackEngine = speakerRules[0]?.engine || 'fish';
   return {
     台词格式: format,
     示例: formatExample(format, {
@@ -312,10 +324,11 @@ export async function promptVars(story?: string): Promise<PromptVars> {
       情绪: '开心',
       文本: '今天天气真好',
     }),
-    朗读规则: rulesFor(
-      speakers.map((role) => ({ name: role.name, engine: role.engine, model: role.model })),
-      { rules: table },
-    ),
+    朗读规则: rulesFor(speakerRules, {
+      rules: table,
+      defaultEngine: fallbackEngine,
+      defaultModel: engineModel(fallbackEngine),
+    }),
     朗读风格: String(table.style || '').trim(),
     音效清单: soundList(sounds),
     角色表: roleTable(speakers),

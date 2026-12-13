@@ -144,6 +144,7 @@ function pickFromLibrary(row: FavoriteVoice): void {
     return;
   }
   draft.voice = row.voice;
+  draft.voiceName = row.name || '';
   if (row.lang) draft.language = row.lang;
   libOpen.value = false;
 }
@@ -315,7 +316,7 @@ async function translateLine(): Promise<void> {
             title="选择引擎"
             :model-value="draft.engine"
             :options="engines.map((def) => ({ value: def.id, label: def.name }))"
-            @update="(value) => ((draft.engine = value), (draft.model = ''), (draft.voice = ''))"
+            @update="(value) => ((draft.engine = value), (draft.model = ''), (draft.voice = ''), (draft.voiceName = ''))"
           />
         </div>
         <div class="vv-set-row">
@@ -340,7 +341,7 @@ async function translateLine(): Promise<void> {
               style="flex: 1 1 auto; min-width: 0"
               :value="draft.voice"
               placeholder="音色 ID"
-              @input="draft.voice = ($event.target as HTMLInputElement).value"
+              @input="((draft.voice = ($event.target as HTMLInputElement).value), (draft.voiceName = ''))"
             />
             <button class="vv-btn is-icon" :disabled="busy === 'voices'" title="从引擎里搜音色" @click="loadVoices">
               <Icon :name="busy === 'voices' ? 'clock' : 'search'" :size="14" />
@@ -429,8 +430,8 @@ async function translateLine(): Promise<void> {
                 :class="{ 'is-picked': draft.voice === item.id }"
                 role="button"
                 tabindex="0"
-                @click="((draft.voice = item.id), (voiceOpen = false))"
-                @keydown.enter="((draft.voice = item.id), (voiceOpen = false))"
+                @click="((draft.voice = item.id), (draft.voiceName = item.name || ''), (voiceOpen = false))"
+                @keydown.enter="((draft.voice = item.id), (draft.voiceName = item.name || ''), (voiceOpen = false))"
               >
                 <span class="vv-row-main vv-ellipsis" :title="item.info || item.name">
                   <b style="font-size: 12.5px; font-weight: 600">{{ item.name }}</b>

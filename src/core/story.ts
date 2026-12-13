@@ -439,6 +439,8 @@ async function playLine(button: HTMLElement): Promise<void> {
     audio.volume = Number.isFinite(gain) && gain > 0 ? Math.min(1, gain) : 1;
     playingKey = key;
     setState(key, 'playing');
+    // 播这一句的时候，同步触发上一句到本句之间的音效/氛围音（照小手机 host-sounds.js，60 秒内同标签不重复）
+    cueSoundsForButton(button);
     // 播这一句的时候，把下一句先做出来（§7-F6）
     prefetchNext(button);
     audio.onended = () => {
@@ -500,7 +502,11 @@ async function playSfx(name: string, kind: 'sfx' | 'ambience' = 'sfx', strength:
     track.onended = () => URL.revokeObjectURL(url);
     track.onerror = () => URL.revokeObjectURL(url);
     if (kind === 'ambience') {
-      // 氛围音：当底子循环放着；同名再来就先停旧的
+      // 同名氛围音正在播时无缝继续（不重启打断）；只有手动再点氛围音按钮才切换停止
+      if (bedAudio && !bedAudio.paused && bedName === picked.name) {
+        URL.revokeObjectURL(url);
+        return;
+      }
       if (bedAudio) stopAmbience(300);
       bedAudio = track;
       bedUrl = url;
@@ -552,6 +558,47 @@ function scheduleDots(): void {
       scheduleDots();
     })();
   }, delay);
+}
+
+/** 照小手机 host-sounds.js：同楼同标签 60 秒内不重复自动触发（手动点芯片不受限制） */
+const SOUND_COOLDOWN = 60000;
+const soundFiredAt = new Map<string, number>();
+
+function canFireSoundOnce(mesid: number, tagIndex: number): boolean {
+  const key = `${mesid}:${tagIndex}`;
+  const now = Date.now();
+  const prev = soundFiredAt.get(key);
+  if (prev !== undefined && now - prev < SOUND_COOLDOWN) return false;
+  soundFiredAt.set(key, now);
+  if (soundFiredAt.size > 200) {
+    const oldest = soundFiredAt.keys().next().value;
+    if (oldest !== undefined) soundFiredAt.delete(oldest);
+  }
+  return true;
+}
+
+/** 点单句声波时，把「上一句结束 → 本句开始」之间的音效/氛围音自动播出来（照小手机 voice() 逻辑） */
+function cueSoundsForButton(button: HTMLElement): void {
+  const mes = button.closest<HTMLElement>('.mes[mesid]');
+  if (!mes) return;
+  const mesid = Number(mes.getAttribute('mesid'));
+  if (!Number.isInteger(mesid) || mesid < 0) return;
+  const raw = String(ctxOf()?.chat?.[mesid]?.mes || '');
+  if (!raw || !/<(?:sfx|ambience)\b/i.test(raw)) return;
+  const lines = parseWithKnownFormats(raw, activeDialogueFormat());
+  if (!lines.length) return;
+  const allBtns = [...mes.querySelectorAll<HTMLElement>('[data-vv-play="1"]')];
+  const idx = allBtns.indexOf(button);
+  if (idx < 0 || idx >= lines.length) return;
+  const from = idx > 0 ? lines[idx - 1].end : 0;
+  const to = lines[idx].start;
+  const tags = parseSounds(raw);
+  for (let i = 0; i < tags.length; i += 1) {
+    const tag = tags[i];
+    if (tag.index >= from && tag.index < to && canFireSoundOnce(mesid, i)) {
+      void playSoundTag(tag);
+    }
+  }
 }
 
 /** 停氛围音（带一点淡出，别硬切） */
@@ -613,8 +660,15 @@ function onClick(event: MouseEvent): void {
       return;
     }
     const kind = sfx.dataset.vvSfxKind === 'ambience' ? 'ambience' : 'sfx';
+    const name = sfx.dataset.vvSfx || '';
+    // 手动再点正在播的氛围音按钮 → 直接停掉（照小手机 tap()）
+    if (kind === 'ambience' && bedAudio && bedName === name) {
+      stopAmbience(500);
+      report('info', `已暂停氛围音：${bedName || name}`);
+      return;
+    }
     const strength = (sfx.dataset.vvSfxStrength || '') as '' | '轻' | '重';
-    void playSfx(sfx.dataset.vvSfx || '', kind, strength);
+    void playSfx(name, kind, strength);
     return;
   }
 
@@ -1030,6 +1084,8 @@ interface QueueItem {
 interface Session {
   mesid: number;
   queue: QueueItem[];
+  /** 最后一句台词之后的尾声效/氛围音（如结尾关门声或 <ambience>停</ambience>） */
+  tailSounds: SoundTag[];
   index: number;
   phase: PlayPhase;
   token: number;
@@ -1132,6 +1188,15 @@ function queueFor(mesid: number): QueueItem[] {
     for (const piece of narrationPieces(raw.slice(cursor))) items.push({ role: NARRATOR, emotion: '', text: piece, kind: 'narration', sounds: [] });
   }
   return items;
+}
+
+/** 这一楼末尾（最后一句台词之后）的尾声效/氛围音 */
+function tailSoundsFor(mesid: number): SoundTag[] {
+  const raw = String(ctxOf()?.chat?.[mesid]?.mes || '');
+  if (!raw || !/<(?:sfx|ambience)\b/i.test(raw)) return [];
+  const lines = parseWithKnownFormats(raw, activeDialogueFormat());
+  const tail = lines.length ? raw.slice(lines[lines.length - 1].end) : raw;
+  return parseSounds(tail);
 }
 
 /** 正在标注 / 生成配音的楼层：CC 按钮点开时直接拦住，别叠两次请求 */
@@ -1290,6 +1355,8 @@ async function runSession(token: number): Promise<void> {
     current.index += 1;
   }
   if (session && session.token === token) {
+    // 整楼播完最后一句后，顺手放掉最后一句之后的尾声效 / <ambience>停</ambience>
+    for (const tag of session.tailSounds) void playSoundTag(tag);
     stopPlayback(false);
     report('success', '整楼念完了');
   }
@@ -1327,7 +1394,7 @@ function startPlayback(mesid: number): void {
   }
   stopPlayback(false);
   stopAudio();
-  session = { mesid, queue, index: 0, phase: 'generating', token: ++sessionToken, waiters: [] };
+  session = { mesid, queue, tailSounds: tailSoundsFor(mesid), index: 0, phase: 'generating', token: ++sessionToken, waiters: [] };
   syncPlayButton();
   void runSession(session.token);
 }
@@ -1437,27 +1504,85 @@ function closeFloorMenu(): void {
 
 /** 悬浮卡：跟着「更多」里那颗按钮走，出了屏幕就翻到里面 */
 function openFloorMenu(mesid: number, anchor: HTMLElement): void {
-  if (floorBusy.has(mesid)) {
-    report('info', '这一楼正在标注 / 生成配音，等它跑完再点');
-    return;
-  }
   closeFloorMenu();
+  const raw = String(ctxOf()?.chat?.[mesid]?.mes || '');
+  const lines = parseWithKnownFormats(raw, activeDialogueFormat());
+  const sounds = parseSounds(raw);
+  const voiceTagged = lines.length > 0;
+  const soundTagged = sounds.length > 0;
+  const anyTagged = voiceTagged || soundTagged;
+  const isBusy = floorBusy.has(mesid);
+  const gen = floorGenState.get(mesid);
+  const readyCount = lines.filter((l) => ready.has(keyOf({ role: l.role, emotion: l.emotion, text: l.text }))).length;
+  const curPlay = session && session.mesid === mesid ? session : null;
+
+  const headStatus = isBusy
+    ? gen && gen.total > 0
+      ? `正在生成配音（${gen.done}/${gen.total} 句）`
+      : '正在标注中…'
+    : anyTagged
+      ? `本楼已标注（${lines.length} 句${soundTagged ? ` · ${sounds.length} 音效` : ''}）`
+      : '本楼尚未标注';
+
+  const genSuffix =
+    gen && gen.running && gen.total > 0
+      ? `（已生成 ${gen.done}/${gen.total} 句）`
+      : lines.length > 0
+        ? `（已生成 ${readyCount}/${lines.length} 句）`
+        : '';
+
+  const playTitle = curPlay
+    ? `整楼播放（第 ${Math.min(curPlay.index + 1, curPlay.queue.length)}/${curPlay.queue.length} 句 · ${curPlay.phase === 'paused' ? '已暂停' : '播放中'}）`
+    : lines.length > 0
+      ? `整楼播放（已生成 ${readyCount}/${lines.length} 句）`
+      : '整楼播放';
+
+  const playHint = curPlay
+    ? curPlay.phase === 'paused'
+      ? '点一下继续往下播放'
+      : '点一下暂停整楼播放'
+    : '从头一句一句往下播放（含音效 / 氛围音 / 旁白）';
+
   const box = hostDocument.createElement('div');
   box.id = FLOOR_MENU_ID;
   box.className = 'vv-floor-menu';
   box.dataset.vvTheme = theme.mode;
-  const item = (act: string, title: string, hint: string): string =>
-    `<button type="button" class="vv-floor-item" data-vv-floor-act="${act}">` +
+  const item = (act: string, title: string, hint: string, disabled = false): string =>
+    `<button type="button" class="vv-floor-item" data-vv-floor-act="${act}"${disabled ? ' disabled style="opacity:0.5;cursor:not-allowed"' : ''}>` +
     `<span class="vv-floor-ico">${FLOOR_ICONS[act] || ''}</span>` +
     `<span class="vv-floor-text"><b>${title}</b><small>${hint}</small></span>` +
     `</button>`;
   box.innerHTML =
-    `<div class="vv-floor-head">第 ${mesid + 1} 楼</div>` +
-    item('annotate-both', '标注台词和音效', '同时标注本楼台词、音效与氛围音') +
-    item('annotate-voice', '标注台词', '只标注台词，不标注音效') +
-    item('annotate-sound', '标注音效', '只标注音效与氛围音，不标注台词') +
-    item('annotate-play', '标注并生成配音', '标注台词与音效，标完立刻生成配音') +
-    item('play', '整楼播放', '从头一句一句往下播放（含音效 / 氛围音 / 旁白）') +
+    `<div class="vv-floor-head">第 ${mesid + 1} 楼 · ${headStatus}</div>` +
+    item(
+      'annotate-both',
+      '标注台词和音效',
+      anyTagged ? '本楼已标注，点击会重新标注台词、音效与氛围音' : '同时标注本楼台词、音效与氛围音',
+      isBusy,
+    ) +
+    item(
+      'annotate-voice',
+      '标注台词',
+      voiceTagged ? '本楼已标注台词，点击会重新标注台词' : '只标注台词，不标注音效',
+      isBusy,
+    ) +
+    item(
+      'annotate-sound',
+      '标注音效',
+      soundTagged ? '本楼已标注音效，点击会重新标注音效与氛围音' : '只标注音效与氛围音，不标注台词',
+      isBusy,
+    ) +
+    item(
+      'annotate-play',
+      `标注并生成配音${genSuffix}`,
+      isBusy
+        ? '本楼正在处理中，请稍候'
+        : anyTagged
+          ? '本楼已标注，点击会重新标注并立刻生成配音'
+          : '标注台词与音效，标完立刻生成配音',
+      isBusy,
+    ) +
+    item('play', playTitle, playHint) +
     (bedAudio ? item('stop-ambience', '暂停氛围音', `正在播放：${bedName || '氛围音'}，点一下停`) : '');
 
   hostDocument.body.appendChild(box);
@@ -1783,6 +1908,7 @@ async function autoPickRoles(
       setRoleById(rows, current.id, {
         engine: voice.engine,
         voice: voice.voice,
+        voiceName: voice.name || '',
         model: '',
         autoVoice: true,
         autoReason: `自动挑音色：${voice.name || voice.voice}${choice.reason ? `（${choice.reason}）` : ''}`,
@@ -1860,12 +1986,14 @@ async function ensureSpeakerRoles(
 /* ── 生成配音进度（楼层尾部一行字，不是按钮） ───────────────────────── */
 
 const progressTimers = new Map<number, ReturnType<typeof setTimeout>>();
+const floorGenState = new Map<number, { done: number; total: number; running: boolean }>();
 
 function progressNode(mesid: number): HTMLElement | null {
   return hostDocument.querySelector<HTMLElement>(`.vv-mes-progress[data-vv-progress="${mesid}"]`);
 }
 
 function setGenProgress(mesid: number, done: number, total: number, finished = false): void {
+  floorGenState.set(mesid, { done, total, running: !finished });
   const host = hostDocument.querySelector<HTMLElement>(`.mes[mesid="${mesid}"] .mes_text`);
   let chip = progressNode(mesid);
   if (!host) return;
@@ -1875,13 +2003,14 @@ function setGenProgress(mesid: number, done: number, total: number, finished = f
     chip.dataset.vvProgress = String(mesid);
     host.parentElement?.insertBefore(chip, host.nextSibling);
   }
-  chip.textContent = finished ? `生成配音完成 ${done}/${total}` : `生成配音 ${done}/${total}`;
+  chip.textContent = finished ? `生成配音完成（${done}/${total}）` : `生成配音（${done}/${total}）`;
   const old = progressTimers.get(mesid);
   if (old) clearTimeout(old);
   if (finished) {
     progressTimers.set(mesid, setTimeout(() => {
       progressNode(mesid)?.remove();
       progressTimers.delete(mesid);
+      floorGenState.delete(mesid);
     }, 5000));
   }
 }

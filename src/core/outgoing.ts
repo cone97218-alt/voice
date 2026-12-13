@@ -37,9 +37,9 @@ export function withoutVoice(message: string, formats: string[] = knownFormats(a
       out += text.slice(at, line.start) + (line.tagOnly ? '' : `“${line.translation}”`);
       at = line.end;
     }
-    return out + text.slice(at);
+    return (out + text.slice(at)).replace(/<(?:i-)?tts\b[^>]*>[\s\S]*?<\/(?:i-)?tts\s*>/gi, '');
   }
-  return text;
+  return text.replace(/<(?:i-)?tts\b[^>]*>[\s\S]*?<\/(?:i-)?tts\s*>/gi, '');
 }
 
 /** 音效标记整段去掉（留着也没人念，只是 token） */

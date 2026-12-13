@@ -63,6 +63,8 @@ export interface RoleBinding {
   engine: string;
   model: string;
   voice: string;
+  /** 可读音色名（从收藏夹或引擎搜索挑中时记一份，列表不显示一串英文乱码 ID） */
+  voiceName?: string;
   language: string;
   /** 0.2–2，1 = 原始音量 */
   volume: number;
@@ -446,6 +448,7 @@ function normalizeRole(raw: any): RoleBinding {
     engine: String(raw?.engine || 'fish'),
     model: String(raw?.model || ''),
     voice: String(raw?.voice || '').trim(),
+    voiceName: String(raw?.voiceName || '').trim(),
     language: String(raw?.language || 'zh').trim(),
     volume: clamp(Number(raw?.volume) || 1, 0.2, 2),
     speed: clamp(Number(raw?.speed) || 1, 0.5, 2),

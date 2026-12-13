@@ -51,9 +51,9 @@ export const DEFAULT_RULES: Record<RuleId, string> = {
   ].join('\n'),
   s1: '情绪只能从固定英文词表里选一个，写成句首圆括号，例如 (sad)、(angry)、(happy)。不要自造词，也不要写短语。',
   drama: [
-    '情绪写成句首的**中文方括号**，里面是一整句"给配音演员说戏"的话，可以具体到气息、音量、语速、尾音，例如 [压低声音，带一点疲惫和自嘲]、[气声，慢一点，尾音发抖]。',
-    '一句台词只放一个方括号，放在最前面，不要连写两个；方括号里的内容控制在 60 字以内。',
-    '不要写成英文单词表（那是 S1/S2 的写法），也不要把动作描写塞进去；要让配音演员照着就能念出情绪。',
+    '情绪字段像给配音演员说戏那样写这一句怎么演（情绪、意图、节奏、气息、音量、尾音），中英文皆可（中文脚本优先直接用中文，例如：压低声音，带一点疲惫和自嘲 / 强忍着眼泪，却努力笑着 / 气声，慢一点，尾音发抖）；插件会把它放进原文开头的方括号 […] 里。',
+    '原文里如果句中语气转折，可以在转折位置再插一个方括号说明（例如 [停顿一下，声音突然冷下来]）或声音标签（如 [sighing]、[laughing]、[whispering]、[break]）。',
+    '方括号里只写怎么说，不要写动作和场景描写，也不用圆括号（那是旧版 S1 的写法）；单条方括号控制在 60 字以内。',
   ].join('\n'),
   eleven: [
     '方括号里的标签只描述"声音"，不描述动作，例如 [sighs]、[laughs softly]、[whispers]。',
@@ -155,12 +155,15 @@ export interface SpeakerRule {
  */
 export function rulesFor(
   speakers: SpeakerRule[],
-  options: { nameless?: boolean; rules?: RuleTable; defaultEngine?: string } = {},
+  options: { nameless?: boolean; rules?: RuleTable; defaultEngine?: string; defaultModel?: string } = {},
 ): string {
   const table = options.rules || loadRules();
   const list = speakers.filter((speaker) => speaker?.name || speaker?.engine);
   const defaultEngine = String(options.defaultEngine || '').trim() || mostCommonEngine(list) || 'fish';
-  const defaultModel = list.find((speaker) => String(speaker.engine || '').toLowerCase() === defaultEngine.toLowerCase())?.model || '';
+  const defaultModel =
+    String(options.defaultModel || '').trim() ||
+    list.find((speaker) => String(speaker.engine || '').toLowerCase() === defaultEngine.toLowerCase() && speaker.model)?.model ||
+    '';
   const defaultId = ruleIdFor(defaultEngine, defaultModel);
   const byRule = new Map<RuleId, string[]>();
   for (const speaker of list) {
