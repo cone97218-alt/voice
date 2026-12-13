@@ -5,7 +5,20 @@ import { audition, cancel, synthesize, voiceStatus, type SynthOptions, type Synt
 import { ledgerDays, ledgerTotal } from './core/ledger';
 import { listEngines, registerEngine, getEngine, type EngineDef } from './engines';
 import { playBlob, stopAudio, toast, app } from './state/app';
-import { annotateNow, annotateRecent, cancelBatch, decorateNow, playbackPhase, stopPlayback, togglePlayback, storyQueue, type BatchProgress } from './core/story';
+import {
+  annotateNow,
+  annotateRecent,
+  cancelBatch,
+  decorateNow,
+  floorAudioInfo,
+  playbackPhase,
+  stopPlayback,
+  storyQueue,
+  togglePlayback,
+  voicedFloors,
+  type BatchProgress,
+  type FloorAudioInfo,
+} from './core/story';
 import { chatSoundNames, generateSfx, missingSoundNames, sfxGenReason, type SfxGenOptions, type SfxGenResult } from './core/sfxGen';
 import { listSounds } from './core/sounds';
 
@@ -83,6 +96,9 @@ export interface VoiceApi {
     total(): ReturnType<typeof ledgerTotal>;
   };
 
+  /** 快速查询整篇聊天里所有有配音/音效的楼层 mesid（目录脚本等第三方可直接调） */
+  getVoicedFloors: () => number[];
+
   /** 正文配音：手动标注台词与音效（第三方脚本也能自己做一个「标注台词」按钮） */
   story: {
     /** 标这一楼；已经标过就直接返回 true，不花钱 */
@@ -100,6 +116,10 @@ export interface VoiceApi {
     phase: (mesid?: number) => string;
     /** 这一楼能念的内容（台词 / 旁白切段），给第三方预览用 */
     queue: (mesid: number) => Array<{ role: string; text: string; kind: string }>;
+    /** 整篇聊天里所有带配音/音效的楼层 mesid（含隐藏楼） */
+    voicedFloors: () => number[];
+    /** 单楼的配音/音效统计 */
+    floorAudio: (mesid: number) => FloorAudioInfo;
   };
 
   /** 音效：现场生成 + 正文里用到但库里没有的名字 */
@@ -275,6 +295,8 @@ export function createApi(openPanel: (options?: OpenOptions) => void, closePanel
       total: () => ledgerTotal(),
     },
 
+    getVoicedFloors: () => voicedFloors(),
+
     story: {
       annotate: (mesid) => annotateNow(mesid),
       annotateRecent: (count = 0, force = false) => annotateRecent(count, undefined, force),
@@ -284,6 +306,8 @@ export function createApi(openPanel: (options?: OpenOptions) => void, closePanel
       stop: () => stopPlayback(false),
       phase: (mesid) => playbackPhase(mesid),
       queue: (mesid) => storyQueue(mesid).map((item) => ({ role: item.role, text: item.text, kind: item.kind })),
+      voicedFloors: () => voicedFloors(),
+      floorAudio: (mesid) => floorAudioInfo(mesid),
     },
 
     sfx: {

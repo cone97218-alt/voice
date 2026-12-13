@@ -1,5 +1,7 @@
+import { hostWindow } from '../core/env';
 import { request } from '../core/http';
-import type { Balance, EngineContext, EngineDef, VoiceItem } from './types';
+import { getSettings } from '../core/settings';
+import type { Balance, BuiltRequest, EngineContext, EngineDef, SynthRequest, VoiceItem } from './types';
 
 /**
  * ElevenLabs（WORK.md §7-A6–A8 / §9.3，照小手机 `providers.js` 的 eleven 分支 + `parameters.js`）。
@@ -93,6 +95,132 @@ export function voiceSettingsOf(model: string, params: Record<string, any>): Rec
   // 语速：v3 / v4 不认，flash 及更早认
   if (!isV3(model) && !isV4(model)) settings.speed = Number(params.speed ?? 1);
   return settings;
+}
+
+const V4_TURBO_LIMIT = 64 * 1024 * 1024;
+
+/** Eleven v4 Turbo 走 Text-to-Dialogue WebSocket，不走普通 /v1/text-to-speech（照小手机 core/eleven-dialogue.js） */
+async function sendV4Turbo(
+  conn: Record<string, any>,
+  req: SynthRequest,
+  key: string | null,
+  signal?: AbortSignal,
+): Promise<Uint8Array> {
+  const WS = ((hostWindow as any).WebSocket || WebSocket) as typeof WebSocket | undefined;
+  if (typeof WS !== 'function') throw new Error('当前浏览器不支持 WebSocket，无法使用 Eleven v4 Turbo');
+  if (signal?.aborted) throw new DOMException('已停止', 'AbortError');
+  const voice = String(req.voice || '').trim();
+  const text = decorateEleven(req.text, req.emotion || '', 'eleven_v4_turbo').trim();
+  if (!voice || !text) throw new Error('Eleven v4 Turbo 需要音色 ID 和台词');
+  if (!key) throw new Error('请先填写 ElevenLabs API Key');
+
+  const root = new URL(baseOf(conn));
+  if (root.protocol !== 'https:' && root.protocol !== 'http:') throw new Error('ElevenLabs 接口地址不安全');
+  const wsUrl = new URL(root.origin);
+  wsUrl.protocol = root.protocol === 'https:' ? 'wss:' : 'ws:';
+  wsUrl.pathname = '/v1/text-to-dialogue/stream-input';
+  wsUrl.searchParams.set('model_id', 'eleven_v4_turbo');
+  wsUrl.searchParams.set('output_format', formatOf(conn));
+  const lang = String(req.language || '').trim().toLowerCase().split(/[-_]/)[0];
+  if (lang && /^[a-z]{2,3}$/.test(lang)) wsUrl.searchParams.set('language_code', lang);
+
+  const rawSettings = voiceSettingsOf('eleven_v4_turbo', conn?.params || {});
+  const voiceSettings: Record<string, number> = {};
+  if (typeof rawSettings.stability === 'number') voiceSettings.stability = rawSettings.stability;
+  if (typeof rawSettings.similarity_boost === 'number') voiceSettings.similarity_boost = rawSettings.similarity_boost;
+
+  const firstFrame: Record<string, unknown> = { voices: [voice], xi_api_key: key };
+  if (Object.keys(voiceSettings).length) firstFrame.voice_settings = voiceSettings;
+  const frames = [firstFrame, { inputs: [{ text, voice_id: voice, new_turn: true }] }, { close_socket: true }];
+  const timeoutMs = Math.max(15000, Number(getSettings().general.timeoutMs) || 60000);
+
+  return new Promise<Uint8Array>((resolve, reject) => {
+    let ws: WebSocket | null = null;
+    let finished = false;
+    let totalBytes = 0;
+    const chunks: Uint8Array[] = [];
+    const onAbort = (): void => finish(new DOMException('已停止', 'AbortError'));
+    const timer = setTimeout(() => finish(new Error('Eleven v4 Turbo 语音生成超时')), timeoutMs);
+
+    function finish(error: unknown, out?: Uint8Array): void {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+      try {
+        ws?.close();
+      } catch {
+        /* ignore */
+      }
+      if (error) reject(error);
+      else resolve(out || new Uint8Array());
+    }
+
+    signal?.addEventListener('abort', onAbort, { once: true });
+    try {
+      ws = new WS(wsUrl.href);
+    } catch (error) {
+      finish(new Error(`无法建立 Eleven v4 Turbo 连接：${error instanceof Error ? error.message : String(error)}`));
+      return;
+    }
+
+    ws.onopen = () => {
+      if (finished || !ws) return;
+      try {
+        for (const frame of frames) ws.send(JSON.stringify(frame));
+      } catch (error) {
+        finish(error);
+      }
+    };
+    ws.onerror = () => finish(new Error('Eleven v4 Turbo WebSocket 连接失败，请检查接口地址、网络和权限'));
+    ws.onclose = (event) => {
+      if (!finished) finish(new Error(`Eleven v4 Turbo 连接提前关闭（${event?.code || '未知'}）`));
+    };
+    ws.onmessage = (event) => {
+      if (finished) return;
+      let data: any;
+      try {
+        data = JSON.parse(String(event.data || ''));
+      } catch {
+        finish(new Error('Eleven v4 Turbo 返回了无效消息'));
+        return;
+      }
+      if (data?.error) {
+        const info = typeof data.error === 'string' ? data.error : data.error?.message || data.error?.code || '服务拒绝请求';
+        finish(new Error(`Eleven v4 Turbo：${String(info).slice(0, 200)}`));
+        return;
+      }
+      if (data?.audio) {
+        try {
+          const bin = atob(String(data.audio));
+          const buf = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i += 1) buf[i] = bin.charCodeAt(i);
+          totalBytes += buf.length;
+          if (totalBytes > V4_TURBO_LIMIT) {
+            finish(new Error('单段音频过大，请缩短台词'));
+            return;
+          }
+          chunks.push(buf);
+        } catch (error) {
+          finish(error);
+          return;
+        }
+      }
+      if (data?.is_final) {
+        if (!totalBytes) {
+          finish(new Error('Eleven v4 Turbo 没有返回声音'));
+          return;
+        }
+        const merged = new Uint8Array(totalBytes);
+        let offset = 0;
+        for (const chunk of chunks) {
+          merged.set(chunk, offset);
+          offset += chunk.length;
+        }
+        finish(null, merged);
+      }
+    };
+  });
 }
 
 export const elevenEngine: EngineDef<Record<string, any>> = {
@@ -197,6 +325,12 @@ export const elevenEngine: EngineDef<Record<string, any>> = {
       format: family,
       sampleRate,
     };
+  },
+
+  async send(conn, req, key, _built: BuiltRequest, signal) {
+    const model = String(req.model || conn?.model || 'eleven_v4');
+    if (model !== 'eleven_v4_turbo') return null;
+    return sendV4Turbo(conn, req, key, signal);
   },
 
   async decode(response) {

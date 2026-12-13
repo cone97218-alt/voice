@@ -403,6 +403,7 @@ function stopAudio(): void {
     setState(playingKey, played.has(playingKey) ? 'played' : 'ready');
     playingKey = '';
   }
+  if (!sessionAudio) setAmbienceDuck(false);
 }
 
 async function playLine(button: HTMLElement): Promise<void> {
@@ -445,6 +446,7 @@ async function playLine(button: HTMLElement): Promise<void> {
       stopAudio();
     };
     audio.onerror = () => stopAudio();
+    setAmbienceDuck(true);
     await audio.play();
   } catch (error) {
     generating.delete(key);
@@ -464,7 +466,41 @@ let sfxAudio: HTMLAudioElement | null = null;
 let bedAudio: HTMLAudioElement | null = null;
 let bedUrl = '';
 let bedName = '';
+let bedBaseVolume = 0.8;
+let bedDucked = false;
+let bedFadeTimer: ReturnType<typeof setInterval> | null = null;
 let dotTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** 人物说话时把氛围音平滑压低到原音量的 32%，说完/暂停/停止后再平滑恢复（Ducking） */
+const AMBIENCE_DUCK_FACTOR = 0.32;
+
+function setAmbienceDuck(duck: boolean): void {
+  if (bedDucked === duck && !bedFadeTimer) return;
+  bedDucked = duck;
+  if (!bedAudio) return;
+  if (bedFadeTimer) {
+    clearInterval(bedFadeTimer);
+    bedFadeTimer = null;
+  }
+  const track = bedAudio;
+  const from = track.volume;
+  const target = Math.min(1, Math.max(0, bedBaseVolume * (duck ? AMBIENCE_DUCK_FACTOR : 1)));
+  const duration = duck ? 220 : 450;
+  const start = Date.now();
+  bedFadeTimer = setInterval(() => {
+    if (bedAudio !== track) {
+      if (bedFadeTimer) clearInterval(bedFadeTimer);
+      bedFadeTimer = null;
+      return;
+    }
+    const t = Math.min(1, (Date.now() - start) / duration);
+    track.volume = Math.min(1, Math.max(0, from + (target - from) * t));
+    if (t >= 1) {
+      if (bedFadeTimer) clearInterval(bedFadeTimer);
+      bedFadeTimer = null;
+    }
+  }, 30);
+}
 
 function clearSfx(): void {
   if (sfxAudio) {
@@ -495,7 +531,8 @@ async function playSfx(name: string, kind: 'sfx' | 'ambience' = 'sfx', strength:
     const url = URL.createObjectURL(blob);
     const track = new Audio(url);
     track.playbackRate = rate;
-    track.volume = Math.min(1, Math.max(0, gain * (Number.isFinite(busGain) ? busGain : 0.8)));
+    const baseVol = Math.min(1, Math.max(0, gain * (Number.isFinite(busGain) ? busGain : 0.8)));
+    track.volume = kind === 'ambience' && bedDucked ? baseVol * AMBIENCE_DUCK_FACTOR : baseVol;
     track.onended = () => URL.revokeObjectURL(url);
     track.onerror = () => URL.revokeObjectURL(url);
     if (kind === 'ambience') {
@@ -508,6 +545,7 @@ async function playSfx(name: string, kind: 'sfx' | 'ambience' = 'sfx', strength:
       bedAudio = track;
       bedUrl = url;
       bedName = picked.name;
+      bedBaseVolume = baseVol;
       track.loop = true;
       void track.play().catch(() => undefined);
       scheduleDots();
@@ -544,7 +582,8 @@ function scheduleDots(): void {
           const url = URL.createObjectURL(blob);
           const track = new Audio(url);
           track.playbackRate = rate;
-          track.volume = Math.min(1, Math.max(0, gain * 0.9 * bus));
+          const duckMul = bedDucked ? AMBIENCE_DUCK_FACTOR : 1;
+          track.volume = Math.min(1, Math.max(0, gain * 0.9 * bus * duckMul));
           track.onended = () => URL.revokeObjectURL(url);
           track.onerror = () => URL.revokeObjectURL(url);
           void track.play().catch(() => URL.revokeObjectURL(url));
@@ -600,6 +639,10 @@ function cueSoundsForButton(button: HTMLElement): void {
 
 /** 停氛围音（带一点淡出，别硬切） */
 function stopAmbience(fadeMs = 800): void {
+  if (bedFadeTimer) {
+    clearInterval(bedFadeTimer);
+    bedFadeTimer = null;
+  }
   if (dotTimer) {
     clearTimeout(dotTimer);
     dotTimer = null;
@@ -1252,9 +1295,19 @@ function playBlobInSession(blob: Blob, gain: number): Promise<boolean> {
     const track = new Audio(sessionUrl);
     sessionAudio = track;
     track.volume = Math.min(1, Math.max(0, gain));
-    track.onended = () => clearSessionAudio(true);
-    track.onerror = () => clearSessionAudio(false);
-    void track.play().catch(() => clearSessionAudio(false));
+    track.onended = () => {
+      if (!audio) setAmbienceDuck(false);
+      clearSessionAudio(true);
+    };
+    track.onerror = () => {
+      if (!audio) setAmbienceDuck(false);
+      clearSessionAudio(false);
+    };
+    setAmbienceDuck(true);
+    void track.play().catch(() => {
+      if (!audio) setAmbienceDuck(false);
+      clearSessionAudio(false);
+    });
   });
 }
 
@@ -1268,11 +1321,19 @@ function speakWithSystem(text: string): Promise<boolean> {
       const utter = new Utterance(text);
       utter.lang = 'zh-CN';
       utter.rate = 1;
-      utter.onend = () => resolve(true);
-      utter.onerror = () => resolve(false);
+      utter.onend = () => {
+        if (!audio && !sessionAudio) setAmbienceDuck(false);
+        resolve(true);
+      };
+      utter.onerror = () => {
+        if (!audio && !sessionAudio) setAmbienceDuck(false);
+        resolve(false);
+      };
+      setAmbienceDuck(true);
       synth.cancel();
       synth.speak(utter);
     } catch {
+      if (!audio && !sessionAudio) setAmbienceDuck(false);
       resolve(false);
     }
   });
@@ -1367,6 +1428,7 @@ export function togglePlayback(mesid: number): void {
     if (session.phase === 'playing' || session.phase === 'generating') {
       if (sessionAudio) sessionAudio.pause();
       else if (synth?.speaking) synth.pause?.();
+      if (!audio) setAmbienceDuck(false);
       updateSessionPhase('paused');
       return;
     }
@@ -1375,8 +1437,13 @@ export function togglePlayback(mesid: number): void {
       updateSessionPhase(sessionAudio || resumedSystem ? 'playing' : 'generating');
       const waiters = session.waiters.splice(0);
       for (const wake of waiters) wake();
-      if (sessionAudio) void sessionAudio.play().catch(() => undefined);
-      else if (resumedSystem) synth.resume?.();
+      if (sessionAudio) {
+        setAmbienceDuck(true);
+        void sessionAudio.play().catch(() => undefined);
+      } else if (resumedSystem) {
+        setAmbienceDuck(true);
+        synth.resume?.();
+      }
       return;
     }
   }
@@ -1405,6 +1472,7 @@ export function stopPlayback(quiet = true): void {
     session = null;
   }
   clearSessionAudio();
+  if (!audio) setAmbienceDuck(false);
   try {
     (hostWindow as any).speechSynthesis?.cancel?.();
   } catch {
@@ -1429,6 +1497,57 @@ export function storyQueue(mesid: number): QueueItem[] {
   return queueFor(mesid);
 }
 
+export interface FloorAudioInfo {
+  mesid: number;
+  hasVoice: boolean;
+  hasSound: boolean;
+  hasAudio: boolean;
+  lines: number;
+  sfx: number;
+  ambience: number;
+}
+
+/** 扫描整篇聊天（含未渲染的隐藏楼），返回所有带有配音台词或音效/氛围音的楼层 mesid 列表（给目录脚本等第三方快速定位用） */
+export function voicedFloors(): number[] {
+  const chat = ctxOf()?.chat;
+  if (!Array.isArray(chat)) return [];
+  const fmt = activeDialogueFormat();
+  const out: number[] = [];
+  for (let i = 0; i < chat.length; i += 1) {
+    const raw = String(chat[i]?.mes || '');
+    if (!raw) continue;
+    const maybeVoice = HAS_TAG.test(raw);
+    const maybeSound = /<(?:sfx|ambience)\b/i.test(raw);
+    if (!maybeVoice && !maybeSound) continue;
+    if ((maybeVoice && parseWithKnownFormats(raw, fmt).length > 0) || (maybeSound && parseSounds(raw).length > 0)) {
+      out.push(i);
+    }
+  }
+  return out;
+}
+
+/** 查询某一楼的台词 / 音效统计（给目录脚本、第三方插件做精确徽章或筛选用） */
+export function floorAudioInfo(mesid: number): FloorAudioInfo {
+  const raw = String(ctxOf()?.chat?.[mesid]?.mes || '');
+  const lines = raw && HAS_TAG.test(raw) ? parseWithKnownFormats(raw, activeDialogueFormat()).length : 0;
+  const sounds = raw && /<(?:sfx|ambience)\b/i.test(raw) ? parseSounds(raw) : [];
+  let sfx = 0;
+  let ambience = 0;
+  for (const tag of sounds) {
+    if (tag.kind === 'ambience') ambience += 1;
+    else sfx += 1;
+  }
+  return {
+    mesid,
+    hasVoice: lines > 0,
+    hasSound: sounds.length > 0,
+    hasAudio: lines > 0 || sounds.length > 0,
+    lines,
+    sfx,
+    ambience,
+  };
+}
+
 /* ── 手动给楼层标注（用户 2026-12-12 定案） ───────────────────────────────
    流程：正文写完 → 用户点这一楼的「标注台词」→ 发一次请求（柏宝绘接口）让模型
    把**台词标记 + 音效标记**一起插进正文 → 写回楼层 → decorate → 用户点声波播放（这是生成配音）。
@@ -1450,11 +1569,16 @@ function hasTags(text: string): boolean {
   return HAS_TAG.test(text);
 }
 
-/** 把标注过的标记全部去掉，还原成模型当初看到的正文（整篇重标用） */
-function stripTags(text: string): string {
-  return String(text || '')
-    .replace(/<(?:i-)?tts\b[^>]*>[\s\S]*?<\/(?:i-)?tts>/gi, '')
-    .replace(/<(sfx|ambience)\b[^>]*>[\s\S]*?<\/\1>/gi, '')
+/** 把标注过的标记按模式去掉，还原成模型当初看到的正文（重标用） */
+function stripTags(text: string, mode: 'both' | 'voice' | 'sound' = 'both'): string {
+  let out = String(text || '');
+  if (mode === 'both' || mode === 'voice') {
+    out = out.replace(/<(?:i-)?tts\b[^>]*>[\s\S]*?<\/(?:i-)?tts>/gi, '');
+  }
+  if (mode === 'both' || mode === 'sound') {
+    out = out.replace(/<(sfx|ambience)\b[^>]*>[\s\S]*?<\/\1>/gi, '');
+  }
+  return out
     .replace(/[ \t]+\n/g, '\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
@@ -1631,20 +1755,52 @@ async function runFloorAction(mesid: number, action: string): Promise<void> {
     togglePlayback(mesid);
     return;
   }
+  if (floorBusy.has(mesid)) {
+    report('info', `第 ${mesid + 1} 楼正在标注中，请稍候…`);
+    return;
+  }
+
+  const raw = String(ctxOf()?.chat?.[mesid]?.mes || '');
+  const lines = parseWithKnownFormats(raw, activeDialogueFormat());
+  const sounds = parseSounds(raw);
+  const voiceTagged = lines.length > 0;
+  const soundTagged = sounds.length > 0;
+  const anyTagged = voiceTagged || soundTagged;
+
   if (action === 'annotate' || action === 'annotate-both') {
-    await annotateMessage(mesid, { prefetch: false, mode: 'both' });
+    if (anyTagged) {
+      const ok = hostWindow.confirm(
+        `第 ${mesid + 1} 楼已经标注过（${lines.length} 句台词${soundTagged ? ` · ${sounds.length} 个音效` : ''}），确定要清除旧标记并重新标注吗？`,
+      );
+      if (!ok) return;
+    }
+    await annotateMessage(mesid, { prefetch: false, mode: 'both', force: anyTagged });
     return;
   }
   if (action === 'annotate-voice') {
-    await annotateMessage(mesid, { prefetch: false, mode: 'voice' });
+    if (voiceTagged) {
+      const ok = hostWindow.confirm(`第 ${mesid + 1} 楼已经标注过 ${lines.length} 句台词，确定要清除旧台词标记并重新标注吗？`);
+      if (!ok) return;
+    }
+    await annotateMessage(mesid, { prefetch: false, mode: 'voice', force: voiceTagged });
     return;
   }
   if (action === 'annotate-sound') {
-    await annotateMessage(mesid, { prefetch: false, mode: 'sound' });
+    if (soundTagged) {
+      const ok = hostWindow.confirm(`第 ${mesid + 1} 楼已经标注过 ${sounds.length} 个音效/氛围音，确定要清除旧音效标记并重新标注吗？`);
+      if (!ok) return;
+    }
+    await annotateMessage(mesid, { prefetch: false, mode: 'sound', force: soundTagged });
     return;
   }
   if (action === 'annotate-play') {
-    await annotateMessage(mesid, { prefetch: true, progress: true, mode: 'both' });
+    if (anyTagged) {
+      const ok = hostWindow.confirm(
+        `第 ${mesid + 1} 楼已经标注过（${lines.length} 句台词${soundTagged ? ` · ${sounds.length} 个音效` : ''}）。确定要清除旧标记重新标注并生成配音吗？`,
+      );
+      if (!ok) return;
+    }
+    await annotateMessage(mesid, { prefetch: true, progress: true, mode: 'both', force: anyTagged });
   }
 }
 
@@ -1727,14 +1883,27 @@ function ensureMessageButtons(): void {
         floorBtn.addEventListener('click', (event) => {
           event.preventDefault();
           event.stopPropagation();
+          if (floorBusy.has(mesid)) {
+            report('info', `第 ${mesid + 1} 楼正在标注中，请稍候…`);
+            return;
+          }
           openFloorMenu(mesid, floorBtn!);
         });
         holder.appendChild(floorBtn);
       }
     }
     if (floorBtn) {
+      const busy = floorBusy.has(mesid);
       floorBtn.dataset.vvTagged = tagged ? '1' : '';
-      if (floorBtn.dataset.vvBusy !== '1') {
+      floorBtn.dataset.vvBusy = busy ? '1' : '';
+      if (busy) {
+        floorBtn.setAttribute('aria-disabled', 'true');
+        floorBtn.style.opacity = '0.45';
+        floorBtn.style.cursor = 'not-allowed';
+      } else {
+        floorBtn.removeAttribute('aria-disabled');
+        floorBtn.style.opacity = '';
+        floorBtn.style.cursor = '';
         floorBtn.title = tagged
           ? '这一楼已经标注过：点开可以重标 / 整楼播放'
           : FLOOR_TITLE;
@@ -2052,7 +2221,7 @@ async function annotateMessage(
     return true;
   }
   if (floorBusy.has(mesid)) return false;
-  const storyText = options.force ? stripTags(raw) : raw;
+  const storyText = options.force ? stripTags(raw, mode) : raw;
   if (!storyText.trim()) {
     report('warning', '这一楼去掉标注标记之后没有正文了，跳过');
     return false;
@@ -2064,6 +2233,9 @@ async function annotateMessage(
   const button = messageButton(mesid);
   if (button) {
     button.dataset.vvBusy = '1';
+    button.setAttribute('aria-disabled', 'true');
+    button.style.opacity = '0.45';
+    button.style.cursor = 'not-allowed';
     button.title = `正在标注${modeText}…`;
   }
   floorBusy.add(mesid);
@@ -2082,7 +2254,7 @@ async function annotateMessage(
     // 补角色 / 自动挑音色写回后，立刻同步楼层里刚画出来的声波按钮（unbound → ungenerated）
     syncWaveBindings();
     const waves = parsed.filter((line) => !!line.role).length;
-    const sfxCount = host ? host.querySelectorAll('.vv-sfx').length : result.sounds;
+    const sfxCount = host ? host.querySelectorAll('[data-vv-sfx]').length : result.sounds;
 
     if (!batchQuiet) {
       const bits = [`${mesid + 1} 楼标注好了：${waves} 句台词${sfxCount ? ` · ${sfxCount} 个音效` : ''}`];
@@ -2114,9 +2286,13 @@ async function annotateMessage(
     return false;
   } finally {
     floorBusy.delete(mesid);
-    if (button) {
-      button.dataset.vvBusy = '';
-      button.title = hasTags(String(message.mes || '')) ? '这一楼已经标注过：点开可以重标 / 整楼播放' : FLOOR_TITLE;
+    const liveBtn = messageButton(mesid) || button;
+    if (liveBtn) {
+      liveBtn.dataset.vvBusy = '';
+      liveBtn.removeAttribute('aria-disabled');
+      liveBtn.style.opacity = '';
+      liveBtn.style.cursor = '';
+      liveBtn.title = hasTags(String(message.mes || '')) ? '这一楼已经标注过：点开可以重标 / 整楼播放' : FLOOR_TITLE;
     }
   }
 }

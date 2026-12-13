@@ -288,9 +288,22 @@ async function sendOnce(def: EngineDef<any>, built: BuiltRequest, signal?: Abort
  * 带自愈的发请求：400 + 「Providing X …」→ 记住、删掉、重发一次。
  * 返回字节和**实际用的那个 built**（format / sampleRate 以它为准）。
  */
-async function sendHealed(def: EngineDef<any>, engineId: string, model: string, built0: BuiltRequest, signal?: AbortSignal): Promise<{ bytes: Uint8Array; built: BuiltRequest }> {
+async function sendHealed(
+  def: EngineDef<any>,
+  conn: Record<string, any>,
+  req: SynthRequest,
+  keyValue: string | null,
+  engineId: string,
+  model: string,
+  built0: BuiltRequest,
+  signal?: AbortSignal,
+): Promise<{ bytes: Uint8Array; built: BuiltRequest }> {
   const known = healedOf(engineId, model);
   const built = withFieldsDropped(built0, known);
+  if (typeof def.send === 'function') {
+    const custom = await def.send(conn, req, keyValue, built, signal);
+    if (custom) return { bytes: custom, built };
+  }
   try {
     return { bytes: await sendOnce(def, built, signal), built };
   } catch (error) {
@@ -347,7 +360,7 @@ export async function synthesize(options: SynthOptions): Promise<SynthResult> {
       for (const keyValue of keys) {
         try {
           const built0 = def.build(conn, req, keyValue || null);
-          const { bytes, built } = await sendHealed(def, engineId, model, built0, signal);
+          const { bytes, built } = await sendHealed(def, conn, req, keyValue || null, engineId, model, built0, signal);
           promoteKey(engineId, conn, keyValue || null);
           // 心声贴耳压低 / 电话窄带：和请求放在同一个队列任务里，同 key 合并时只处理一次
           return await applyVoiceEffect(toBlob(bytes, built.format, built.sampleRate, built.channels), effect);
@@ -405,7 +418,7 @@ export async function audition(options: SynthOptions): Promise<Blob> {
   for (const keyValue of keys) {
     try {
       const built0 = def.build(conn, req, keyValue || null);
-      const { bytes, built } = await sendHealed(def, engineId, model, built0, options.signal);
+      const { bytes, built } = await sendHealed(def, conn, req, keyValue || null, engineId, model, built0, options.signal);
       promoteKey(engineId, conn, keyValue || null);
       const shaped = await applyVoiceEffect(toBlob(bytes, built.format, built.sampleRate, built.channels), effect);
       // 试听也是真花了额度，同样算"用过这家渠道"

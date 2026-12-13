@@ -100,6 +100,8 @@ export interface EngineDef<C = any> {
   decorate?(text: string, emotion: string, conn: C): string;
   /** 生成"要发的请求" */
   build(conn: C, req: SynthRequest, key: string | null): BuiltRequest;
+  /** 可选自定义传输（如 Eleven v4 Turbo 的 WebSocket）：返回 Uint8Array 跳过默认 HTTP，返回 null 走默认 HTTP */
+  send?(conn: C, req: SynthRequest, key: string | null, built: BuiltRequest, signal?: AbortSignal): Promise<Uint8Array | null>;
   /** 特殊返回格式的解码（默认按字节处理） */
   decode?(response: Response, built: BuiltRequest): Promise<Uint8Array>;
   /** 音色列表（没有列表接口的引擎可以不实现） */

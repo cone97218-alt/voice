@@ -66,6 +66,13 @@
 
 > 每次改了代码就在这里加一条，最新的在最上面。只写「改了什么、为什么、落地在哪」，不写过程。
 
+### 2026-12-14 · Eleven v4 Turbo WebSocket、氛围音自动压低（Ducking）、CC 菜单防呆与目录脚本接口（v0.4.8）
+
+- **ElevenLabs `eleven_v4_turbo` WebSocket 支持**（`src/engines/types.ts`、`src/core/tts.ts`、`src/engines/elevenlabs.ts`）：为 `EngineDef` 增加可选 `send()` 自定义传输钩子；`eleven_v4_turbo` 按原版 `eleven-dialogue.js` 走 `wss://.../v1/text-to-dialogue/stream-input`，其余模型仍走 HTTP。
+- **说话时自动压低氛围音（Ducking）**（`src/core/story.ts`）：单句播报、整楼播报、系统旁白朗读及暂停/继续期间，平滑把正在播放的氛围音（含点缀音）压低至 32%（220ms 淡下），语音结束/暂停/停止后平滑恢复（450ms 淡回）。
+- **CC 楼层菜单防呆提示与忙碌锁**（`src/core/story.ts`）：本楼已标注时，点击标注类操作弹窗确认是否清除旧标记重标（按模式只清对应标签）；本楼正在标注时，楼层 CC 按钮置灰不可用（`aria-disabled="true"`），再次点击给出「正在标注中」提示，避免并发重标。
+- **目录脚本楼层音频接口**（`src/core/story.ts`、`src/api.ts`）：暴露 `window.STVoice.getVoicedFloors()`、`story.voicedFloors()` 与 `story.floorAudio(mesid)`，扫描全聊（含隐藏楼）返回带配音/音效的楼层列表，并与目录脚本 `menunew` 对接。
+
 ### 2026-12-14 · 内部代码去重、清理死文件与统一基础工具（v0.4.7）
 
 > 用户要求对内部代码做一轮冗余清理与去重，方便后续长期维护和拓展。
