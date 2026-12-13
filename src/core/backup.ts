@@ -8,8 +8,7 @@ import { loadRules, saveRules, type RuleId } from './promptRules';
 import type { CacheRow } from './cache';
 import type { FavoriteVoice } from './voices';
 import type { SoundRow } from './sounds';
-import { downloadBlob, makeZip, type ZipEntry } from './zip';
-import { readZip } from './zipread';
+import { downloadBlob, makeZip, readZip, type ZipEntry } from './zip';
 
 /**
  * 全量备份 / 迁移（WORK.md §6.12 的「数据」）。

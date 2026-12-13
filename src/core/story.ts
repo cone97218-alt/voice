@@ -1,6 +1,6 @@
 import { currentCardId, getSTContext, hostDocument, hostWindow, notify } from './env';
 import { activeDialogueFormat, getSettings, updateSettings, type RoleBinding } from './settings';
-import { knownFormats, dialogueProblems, parseDialogue, plainDialogue, tagRangeOf, translationShownBefore, type DialogueLine } from './protocol';
+import { escapeHTML, knownFormats, dialogueProblems, parseDialogue, plainDialogue, tagRangeOf, translationShownBefore, type DialogueLine } from './protocol';
 import { ensureBuiltinSounds, findSounds, listSounds, parseSounds, pickSound, resolveSoundBlob, variation, type SoundTag } from './sounds';
 import { voiceEffect } from './voiceFx';
 import { cacheHas } from './cache';
@@ -99,11 +99,8 @@ function waveMarkup(line: LineRef): string {
   );
 }
 
-function escapeHtml(text: string): string {
-  return String(text).replace(/[&<>"]/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[char] || char);
-}
-
-const escapeAttr = escapeHtml;
+const escapeHtml = escapeHTML;
+const escapeAttr = escapeHTML;
 
 /** 把一个 .mes_text 里的台词换成声波按钮（先原地换被浏览器当成 HTML 元素的 <tts>/<i-tts>，再扫文本节点，完整保留排版与正则） */
 function decorateNode(root: HTMLElement): void {

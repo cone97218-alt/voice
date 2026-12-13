@@ -13,6 +13,7 @@ import { compileFormat, parseDialogue, renderDialogue, dialogueProblems, builtin
 import { DEFAULT_RULES, RULE_TITLES, loadRules, rulesFor, saveRules, type RuleId } from '@/core/promptRules';
 import { annotateRecent, cancelBatch, type BatchProgress } from '@/core/story';
 import { downloadBackup, importAll, importIPhonie } from '@/core/backup';
+import { downloadBlob } from '@/core/zip';
 import { applyUpdate, checkUpdate, rememberCheck } from '@/core/update';
 
 /**
@@ -356,13 +357,7 @@ function importCss(event: Event): void {
 }
 
 function exportSettings(): void {
-  const blob = new Blob([JSON.stringify(getSettings(), null, 2)], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = 'voice-settings.json';
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 4000);
+  downloadBlob(new Blob([JSON.stringify(getSettings(), null, 2)], { type: 'application/json' }), 'voice-settings.json');
   toast('success', '设置已导出（里面有密钥，别随手发给别人）');
 }
 

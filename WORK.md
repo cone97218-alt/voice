@@ -58,13 +58,25 @@
 
 **接手顺序**：读 §6 准则 → 读 §7 清单里带 `◐` 的条目 → 读 §3.2 目录 → 动手。
 
-**当前版本**：`0.4.6`（2026-12-14：修复 Fish S3 Pro / S3 Pro Free 角色未单独覆盖模型时提示词错落回 S2/S1 的 bug 并按官方规范更新 S3/Drama 说戏规则；借鉴原版小手机 `host-sounds.js` 补齐单句点播联动前文音效/氛围音、60 秒防重复、同氛围音无缝续播、点击氛围音开关停止、整楼播完触发尾声效；CC 菜单标明「本楼已标注/点击将重新标注」及「标注并生成配音 / 整楼播放」括号进度；配音页角色音色优先显示收藏夹名/引擎可读名不再显示英文 UUID 乱码；外发聊天剥离补全残留 `<tts>` 兜底）。
+**当前版本**：`0.4.7`（2026-12-14：内部代码去重与清理——删除零引用的死文件 `core/autoVoice.ts`、`ui/Placeholder.vue`；将 `core/zipread.ts` 合并入统一的 `core/zip.ts` 并补齐 Deflate 压缩包解压支持与 iframe 安全下载；统一复用 `env.ts` 的 `hostStorage()`、`protocol.ts` 的 `escapeHTML()` 与 `zip.ts` 的 `downloadBlob()`，降低长期维护成本）。
 
 ---
 
 ## 工作日志
 
 > 每次改了代码就在这里加一条，最新的在最上面。只写「改了什么、为什么、落地在哪」，不写过程。
+
+### 2026-12-14 · 内部代码去重、清理死文件与统一基础工具（v0.4.7）
+
+> 用户要求对内部代码做一轮冗余清理与去重，方便后续长期维护和拓展。
+
+| # | 做了什么 | 细节 | 落地 |
+|---|---|---|---|
+| 1 | **清理零引用死文件** | 删除已被 `story.ts` + `model.ts` 取代的 `core/autoVoice.ts`（80 行）与所有页面落地后不再使用的 `ui/Placeholder.vue`（16 行），同步清理 `App.vue` 里的 `placeholderProps` 死分支。 | `core/autoVoice.ts`（删）、`ui/Placeholder.vue`（删）、`ui/App.vue` |
+| 2 | **合并 ZIP 读写模块并升级解压能力** | 将 `core/zipread.ts` 合并进 `core/zip.ts`（删 `zipread.ts`），同时用 `DecompressionStream('deflate-raw')` 补齐标准 Deflate 压缩 `.zip` 音效包的解压支持；`downloadBlob()` 改为使用 `hostWindow` / `hostDocument`（iframe 安全），`SettingsView.vue` 直接复用它。 | `core/zip.ts`、`core/zipread.ts`（删）、`core/backup.ts`、`ui/Sfx.vue`、`ui/SettingsView.vue` |
+| 3 | **统一高频基础工具** | `env.ts` 导出 `hostStorage()`，替换 `prompts.ts` 与 `promptRules.ts` 里重复定义的 `storage()`；`story.ts` 去掉自写的 `escapeHtml()`，直接复用 `protocol.ts` 的 `escapeHTML()`。 | `core/env.ts`、`core/prompts.ts`、`core/promptRules.ts`、`core/story.ts` |
+
+构建：`npm.cmd run typecheck` 0 error；`npm.cmd run build` 通过（bundle 435.8 KiB，build `2b32446c546468c6`）；`node --check dist/st-voice.js` 通过。
 
 ### 2026-12-14 · 修 S3 Pro 提示词匹配 / 声波与音效联动播放 / CC 菜单状态与进度 / 角色音色名可读显示（v0.4.6）
 

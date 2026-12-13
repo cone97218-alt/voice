@@ -325,7 +325,7 @@ async function onImport(event: Event): Promise<void> {
     }
     // zip：里面的音频按"子目录 = 分组"批量入库（v0.3.0，用户要能一次导入多个压缩包）
     try {
-      const { readZip } = await import('@/core/zipread');
+      const { readZip } = await import('@/core/zip');
       const entries = await readZip(file);
       for (const [path, bytes] of entries) {
         if (!AUDIO_EXT.test(path)) continue;

@@ -92,6 +92,11 @@ export function notify(kind: NotifyKind, message: string): void {
 
 export const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
+/** 宿主 localStorage（iframe 下优先取宿主的，保证配置跟着酒馆域名走） */
+export function hostStorage(): Storage {
+  return hostWindow.localStorage || localStorage;
+}
+
 export function uid(prefix = 'v'): string {
   try {
     if (globalThis.crypto?.randomUUID) return `${prefix}_${globalThis.crypto.randomUUID().slice(0, 8)}`;

@@ -1,8 +1,10 @@
+import { hostDocument, hostWindow } from './env';
+
 /**
- * 极小的 ZIP 打包（只做 store / 不压缩）：导出音频时打成**一个** zip，
- * 而不是一条一条弹下载（几百条会把浏览器下载列表刷爆）。
- *
- * store 模式不需要压缩，只需要 CRC32 和三种头：local / central directory / EOCD。
+ * 统一的极简 ZIP 打包 + 解包模块（零外部依赖）：
+ * - `makeZip`：Store 模式（音频/图片已压缩，0 损极速）+ UTF-8 文件名；
+ * - `readZip`：同时支持 Store（0）与 Deflate（8，走浏览器 DecompressionStream）；
+ * - `downloadBlob`：iframe 安全的统一下载动作。
  */
 
 const CRC_TABLE = (() => {
@@ -95,12 +97,72 @@ export function makeZip(entries: ZipEntry[]): Blob {
   return new Blob([...parts, ...central, eocd] as unknown as BlobPart[], { type: 'application/zip' });
 }
 
-/** 统一下载动作（省得每处都写一遍）。 */
+async function inflateRaw(bytes: Uint8Array): Promise<Uint8Array> {
+  const Ctor = (globalThis as any).DecompressionStream;
+  if (typeof Ctor !== 'function') throw new Error('当前浏览器不支持解压压缩过的 ZIP，请重新导出不压缩的备份包');
+  const stream = new Blob([bytes as unknown as BlobPart]).stream().pipeThrough(new Ctor('deflate-raw'));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
+/** 从 ZIP 里读出所有条目 → 名字到字节的映射（支持 Store 与 Deflate） */
+export async function readZip(blob: Blob): Promise<Map<string, Uint8Array>> {
+  const buffer = new Uint8Array(await blob.arrayBuffer());
+  const view = new DataView(buffer.buffer, buffer.byteOffset, buffer.byteLength);
+  const out = new Map<string, Uint8Array>();
+
+  let eocd = -1;
+  for (let at = buffer.length - 22; at >= 0 && at > buffer.length - 22 - 65535; at--) {
+    if (view.getUint32(at, true) === 0x06054b50) {
+      eocd = at;
+      break;
+    }
+  }
+  if (eocd < 0) throw new Error('这不是一个 zip 文件（找不到目录区）');
+
+  const count = view.getUint16(eocd + 10, true);
+  let at = view.getUint32(eocd + 16, true);
+  const decoder = new TextDecoder();
+
+  for (let index = 0; index < count; index++) {
+    if (at + 46 > buffer.length || view.getUint32(at, true) !== 0x02014b50) break;
+    const method = view.getUint16(at + 10, true);
+    const compSize = view.getUint32(at + 20, true);
+    const nameLength = view.getUint16(at + 28, true);
+    const extraLength = view.getUint16(at + 30, true);
+    const commentLength = view.getUint16(at + 32, true);
+    const offset = view.getUint32(at + 42, true);
+    const name = decoder.decode(buffer.subarray(at + 46, at + 46 + nameLength));
+    at += 46 + nameLength + extraLength + commentLength;
+
+    if (name.endsWith('/') || offset + 30 > buffer.length) continue;
+    const lNameLen = view.getUint16(offset + 26, true);
+    const lExtraLen = view.getUint16(offset + 28, true);
+    const start = offset + 30 + lNameLen + lExtraLen;
+    const raw = buffer.subarray(start, start + compSize);
+    if (method === 0) out.set(name, new Uint8Array(raw));
+    else if (method === 8) out.set(name, await inflateRaw(raw));
+    else throw new Error(`不支持的 ZIP 压缩方式 (${method})：${name}`);
+  }
+  return out;
+}
+
+/** 统一下载动作（用宿主窗口的 URL / document，iframe 下也能正常下载）。 */
 export function downloadBlob(blob: Blob, fileName: string): void {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
+  const urlApi = hostWindow.URL || URL;
+  const url = urlApi.createObjectURL(blob);
+  const a = hostDocument.createElement('a');
   a.href = url;
   a.download = fileName;
+  a.rel = 'noopener';
+  a.style.display = 'none';
+  hostDocument.body.appendChild(a);
   a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 5000);
+  a.remove();
+  setTimeout(() => {
+    try {
+      urlApi.revokeObjectURL(url);
+    } catch {
+      /* ignore */
+    }
+  }, 5000);
 }

@@ -1,4 +1,4 @@
-import { currentCardId, currentChatId, hostWindow } from './env';
+import { currentCardId, currentChatId, hostStorage } from './env';
 import { activeDialogueFormat, getSettings, parseAliases, visibleRoles, type RoleBinding } from './settings';
 import { DEFAULT_RULES, fillPrompt, loadRules, rulesFor } from './promptRules';
 import { formatExample } from './protocol';
@@ -133,7 +133,7 @@ export const DEFAULT_PICK_PROMPT = [
 
 export function loadPickPrompt(): string {
   try {
-    const raw = storage().getItem(PICK_STORE_KEY);
+    const raw = hostStorage().getItem(PICK_STORE_KEY);
     return raw && raw.trim() ? raw : DEFAULT_PICK_PROMPT;
   } catch {
     return DEFAULT_PICK_PROMPT;
@@ -142,7 +142,7 @@ export function loadPickPrompt(): string {
 
 export function savePickPrompt(text: string): void {
   try {
-    storage().setItem(PICK_STORE_KEY, String(text || '').trim() || DEFAULT_PICK_PROMPT);
+    hostStorage().setItem(PICK_STORE_KEY, String(text || '').trim() || DEFAULT_PICK_PROMPT);
   } catch {
     /* ignore */
   }
@@ -188,13 +188,9 @@ function migrateFactoryBlock(block: PromptBlock): PromptBlock {
   return markers.some((marker) => block.text.includes(marker)) ? { ...def } : block;
 }
 
-function storage(): Storage {
-  return hostWindow.localStorage || localStorage;
-}
-
 export function loadBlocks(): PromptBlock[] {
   try {
-    const raw = storage().getItem(STORE_KEY) || storage().getItem(LEGACY_KEY);
+    const raw = hostStorage().getItem(STORE_KEY) || hostStorage().getItem(LEGACY_KEY);
     if (!raw) return DEFAULT_BLOCKS.map((block) => ({ ...block }));
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed) || !parsed.length) return DEFAULT_BLOCKS.map((block) => ({ ...block }));
@@ -209,7 +205,7 @@ export function loadBlocks(): PromptBlock[] {
 
 export function saveBlocks(blocks: PromptBlock[]): void {
   try {
-    storage().setItem(
+    hostStorage().setItem(
       STORE_KEY,
       JSON.stringify(blocks.map(({ id, title, text, enabled }) => ({ id, title, text, enabled }))),
     );

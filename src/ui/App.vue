@@ -59,7 +59,6 @@ const toastIcon = computed(() => {
   if (app.toastKind === 'error' || app.toastKind === 'warning') return 'alert';
   return 'info';
 });const currentPage = computed(() => PAGES.find((page) => page.id === app.page) || PAGES[0]);
-const placeholderProps = computed(() => ({ icon: currentPage.value.icon, label: currentPage.value.label }));
 
 const queueText = computed(() => {
   const { running, waiting } = app.queue;
@@ -366,7 +365,7 @@ onBeforeUnmount(() => {
           @touchcancel="springBack"
         >
           <div ref="innerRef" class="vv-body-inner">
-            <component :is="view" v-bind="currentPage.soon ? placeholderProps : {}" />
+            <component :is="view" />
           </div>
         </div>
       </section>

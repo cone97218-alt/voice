@@ -1,4 +1,4 @@
-import { hostWindow } from './env';
+import { hostStorage } from './env';
 
 /**
  * 朗读规则与提示词（WORK.md §8.1 / §7-D7/D8/D9，对照小手机
@@ -70,14 +70,10 @@ const STORE_KEY = 'st-voice:rules:v1';
 
 type RuleTable = Record<RuleId, string>;
 
-function storage(): Storage {
-  return hostWindow.localStorage || localStorage;
-}
-
 /** 出厂规则 + localStorage 里用户改过的部分（规则是低频设置，不进主设置文件）。 */
 export function loadRules(): RuleTable {
   try {
-    const raw = storage().getItem(STORE_KEY);
+    const raw = hostStorage().getItem(STORE_KEY);
     if (!raw) return { ...DEFAULT_RULES };
     const parsed = JSON.parse(raw) as Partial<RuleTable>;
     return { ...DEFAULT_RULES, ...parsed };
@@ -88,7 +84,7 @@ export function loadRules(): RuleTable {
 
 export function saveRules(rules: RuleTable): void {
   try {
-    storage().setItem(STORE_KEY, JSON.stringify(rules));
+    hostStorage().setItem(STORE_KEY, JSON.stringify(rules));
   } catch {
     /* ignore */
   }
