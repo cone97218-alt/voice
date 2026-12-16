@@ -170,6 +170,94 @@ async function callStApiChat(messages: ChatMessage[]): Promise<{ text: string; c
   }
 
   // 3) OpenAI 兼容接口（绝大多数中转/反代/DeepSeek/OpenRouter 等）
+  // 优先走酒馆服务端代理 /api/backends/chat-completions/generate + 流式 SSE（无 CORS、防 Cloudflare 空闲超时）
+  const ctx = getSTContext();
+  const normalizeProxyBase = (u: string): string => {
+    const c = u.trim().replace(/\/+$/, '');
+    if (/\/chat\/completions$/i.test(c)) return c.replace(/\/chat\/completions$/i, '');
+    if (/^https?:\/\/[^/?#]+$/i.test(c)) return `${c}/v1`;
+    return c;
+  };
+  const readSse = async (resp: Response): Promise<string> => {
+    const reader = resp.body?.getReader?.();
+    if (!reader) {
+      const d = await resp.json().catch(() => null);
+      const msg = d?.choices?.[0]?.message;
+      const c = typeof msg?.content === 'string' ? msg.content : '';
+      return c.trim() || String(msg?.reasoning ?? msg?.reasoning_content ?? msg?.thinking ?? '').trim();
+    }
+    const decoder = new TextDecoder();
+    let buf = '';
+    let out = '';
+    let reasoningOut = '';
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      const lines = buf.split('\n');
+      buf = lines.pop() ?? '';
+      for (const line of lines) {
+        const t = line.trim();
+        if (!t || !t.startsWith('data:')) continue;
+        const payload = t.slice(5).trim();
+        if (payload === '[DONE]') continue;
+        try {
+          const json = JSON.parse(payload);
+          if (json?.error) throw new Error(json.error.message || '接口返回错误');
+          const choice = json?.choices?.[0];
+          const src = choice?.delta ?? choice?.message;
+          const delta = src?.content ?? choice?.text;
+          if (typeof delta === 'string') out += delta;
+          const rDelta = src?.reasoning ?? src?.reasoning_content ?? src?.thinking;
+          if (typeof rDelta === 'string') reasoningOut += rDelta;
+        } catch (err: any) {
+          if (err?.message && !/JSON/i.test(err.message)) throw err;
+        }
+      }
+    }
+    return out.trim() || reasoningOut.trim();
+  };
+
+  if (ctx) {
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), llmTimeoutMs);
+    try {
+      const headers = typeof ctx.getRequestHeaders === 'function'
+        ? ctx.getRequestHeaders()
+        : { 'Content-Type': 'application/json' };
+      const resp = await hostWindow.fetch('/api/backends/chat-completions/generate', {
+        method: 'POST',
+        headers,
+        signal: ac.signal,
+        body: JSON.stringify({
+          chat_completion_source: 'openai',
+          reverse_proxy: normalizeProxyBase(base),
+          proxy_password: profile.key,
+          model,
+          messages,
+          temperature: 0.3,
+          max_tokens: 16384,
+          stream: true,
+        }),
+      });
+      if (!resp.ok) {
+        const errText = await resp.text().catch(() => '');
+        throw new Error(`API 请求失败（${profile.name}，HTTP ${resp.status}）：${errText.slice(0, 200)}`);
+      }
+      const text = await readSse(resp);
+      if (!text) throw new Error(`API 返回空内容（${profile.name}）`);
+      return { text, channel: `stapi:${profile.name}`, model };
+    } catch (err: any) {
+      if (err?.name === 'AbortError') {
+        throw new Error(`API 请求超时（>${Math.round(llmTimeoutMs / 1000)}秒，${profile.name}）`);
+      }
+      throw err;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  // 无 ST 上下文时兜底直连
   const endpoint = normalizeOpenAIEndpoint(base);
   const res = await request(endpoint, {
     method: 'POST',
@@ -182,6 +270,7 @@ async function callStApiChat(messages: ChatMessage[]): Promise<{ text: string; c
       model,
       messages,
       temperature: 0.3,
+      max_tokens: 16384,
     }),
   });
   const data = await res.json().catch(() => null);
@@ -189,12 +278,14 @@ async function callStApiChat(messages: ChatMessage[]): Promise<{ text: string; c
     const msg = data?.error?.message || data?.message || `HTTP ${res.status}`;
     throw new Error(`API 请求失败（${profile.name}）：${msg}`);
   }
-  const choice = data?.choices?.[0]?.message?.content;
-  const text = typeof choice === 'string'
+  const msgObj = data?.choices?.[0]?.message;
+  const choice = msgObj?.content;
+  const text = (typeof choice === 'string'
     ? choice
     : Array.isArray(choice)
       ? choice.map((item: any) => (typeof item === 'string' ? item : String(item?.text || ''))).join('')
-      : '';
+      : ''
+  ).trim() || String(msgObj?.reasoning ?? msgObj?.reasoning_content ?? msgObj?.thinking ?? '').trim();
   return { text, channel: `stapi:${profile.name}`, model: String(data?.model || model) };
 }
 
