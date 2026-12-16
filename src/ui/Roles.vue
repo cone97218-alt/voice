@@ -8,6 +8,8 @@ import { app, playBlob, stopAudio, toast } from '@/state/app';
 import { useSettings } from '@/state/useSettings';
 import RoleEditor from './RoleEditor.vue';
 import SheetSelect from './SheetSelect.vue';
+import BatchBar from './BatchBar.vue';
+import { useBatch } from './useBatch';
 import Icon from './Icon.vue';
 
 /**
@@ -82,10 +84,6 @@ onMounted(() => {
 onBeforeUnmount(() => {
   offChatChange?.();
   offChatChange = null;
-  if (pressTimer) {
-    clearTimeout(pressTimer);
-    pressTimer = null;
-  }
 });
 const list = computed(() => visibleRoles(where.value, settings.value.roles));
 const readyCount = computed(() => list.value.filter((role) => voiceStatus(role.name).ready).length);
@@ -97,11 +95,6 @@ const menu = ref<{ role: RoleBinding; confirmDelete: boolean } | null>(null);
 /** 搜索 + 筛选（照小手机的"搜索 + 计数 chips"） */
 const query = ref('');
 const filter = ref<'' | 'ready' | 'missing'>('');
-/** 长按计时器；按下时记录起点，滑动超过 12px 就当作滚动，不算长按 */
-let pressTimer: ReturnType<typeof setTimeout> | null = null;
-let pressMoved = false;
-let pressX = 0;
-let pressY = 0;
 /** 动作卡刚关掉的那一下不要顺带把编辑页打开 */
 let suppressClick = 0;
 
@@ -257,30 +250,73 @@ async function previewRow(role: RoleBinding): Promise<void> {
   }
 }
 
-function rowPressStart(role: RoleBinding, event: TouchEvent): void {
-  pressMoved = false;
-  pressX = event.touches[0]?.clientX || 0;
-  pressY = event.touches[0]?.clientY || 0;
-  if (pressTimer) clearTimeout(pressTimer);
-  pressTimer = setTimeout(() => {
-    pressTimer = null;
-    if (pressMoved) return;
-    // 长按 = 打开动作卡（和小手机一样：长按出菜单，不是直接删）
-    openMenu(role);
-  }, 520);
+/* ── 批量编辑（长按 / 顶栏多选 → 全选 / 反选 / 连选 / 转层级 / 调参数 / 删） ── */
+
+const batch = useBatch(() => filtered.value.map((r) => r.id));
+const batchConfirmDelete = ref(false);
+watch(() => batch.count.value, () => {
+  batchConfirmDelete.value = false;
+});
+
+function batchSetScope(scope: string): void {
+  const target = (scope === 'chat' || scope === 'role' || scope === 'global' ? scope : 'chat') as RoleScope;
+  const ids = new Set(batch.selectedList());
+  if (!ids.size) return;
+  const chatId = currentChatId();
+  const cardId = currentCardId();
+  const next = settings.value.roles.map((r) => {
+    if (!ids.has(r.id)) return r;
+    return {
+      ...r,
+      scope: target,
+      cardId: target === 'role' ? r.cardId || cardId : '',
+      chatId: target === 'chat' ? r.chatId || chatId : '',
+    };
+  });
+  updateSettings({ roles: next });
+  toast('success', `已将 ${ids.size} 个角色转换为「${SCOPE_TEXT[target]}」层级`);
 }
 
-function rowPressMove(event: TouchEvent): void {
-  const dx = Math.abs((event.touches[0]?.clientX || 0) - pressX);
-  const dy = Math.abs((event.touches[0]?.clientY || 0) - pressY);
-  if (dx > 12 || dy > 12) pressMoved = true;
+function batchSetVolume(value: string): void {
+  const vol = Number(value);
+  const ids = new Set(batch.selectedList());
+  if (!ids.size || !Number.isFinite(vol)) return;
+  updateSettings({
+    roles: settings.value.roles.map((r) => (ids.has(r.id) ? { ...r, volume: vol } : r)),
+  });
+  toast('success', `已将 ${ids.size} 个角色音量设为 ${Math.round(vol * 100)}%`);
 }
 
-function rowPressEnd(): void {
-  if (pressTimer) {
-    clearTimeout(pressTimer);
-    pressTimer = null;
+function batchSetSpeed(value: string): void {
+  const speed = Number(value);
+  const ids = new Set(batch.selectedList());
+  if (!ids.size || !Number.isFinite(speed)) return;
+  updateSettings({
+    roles: settings.value.roles.map((r) => (ids.has(r.id) ? { ...r, speed } : r)),
+  });
+  toast('success', `已将 ${ids.size} 个角色语速设为 ${speed.toFixed(2)}x`);
+}
+
+function batchSetLanguage(lang: string): void {
+  const ids = new Set(batch.selectedList());
+  if (!ids.size || !lang) return;
+  updateSettings({
+    roles: settings.value.roles.map((r) => (ids.has(r.id) ? { ...r, language: lang } : r)),
+  });
+  toast('success', `已将 ${ids.size} 个角色语种设为 ${lang}`);
+}
+
+function batchDeleteRoles(): void {
+  const ids = new Set(batch.selectedList());
+  if (!ids.size) return;
+  if (!batchConfirmDelete.value) {
+    batchConfirmDelete.value = true;
+    return;
   }
+  batchConfirmDelete.value = false;
+  updateSettings({ roles: settings.value.roles.filter((r) => !ids.has(r.id)) });
+  toast('success', `已删除 ${ids.size} 个角色`);
+  batch.exit();
 }
 
 function openMenu(role: RoleBinding): void {
@@ -293,9 +329,13 @@ function closeMenu(): void {
   menu.value = null;
 }
 
-/** 点行：动作卡刚关掉就吞掉这一次（不然会顺带打开编辑页，甚至把刚删的人复活） */
-function onRowClick(role: RoleBinding): void {
-  if (Date.now() < suppressClick) return;
+/** 点行：多选模式下切换勾选（支持 Shift/连选）；普通模式下打开编辑页 */
+function onRowClick(role: RoleBinding, event?: MouseEvent | KeyboardEvent): void {
+  if (Date.now() < suppressClick || batch.shouldSuppressClick()) return;
+  if (batch.active.value) {
+    batch.toggle(role.id, event);
+    return;
+  }
   openEdit(role);
 }
 
@@ -347,13 +387,23 @@ function statusOf(name: string): string {
         :options="list.map((role) => ({ value: role.id, label: role.name, hint: SCOPE_TEXT[role.scope] }))"
         @update="jumpTo"
       />
+      <button
+        v-if="list.length"
+        class="vv-btn is-tiny"
+        :class="{ 'is-primary': batch.active.value }"
+        title="批量编辑（也可长按任意角色行进入）"
+        @click="batch.active.value ? batch.exit() : batch.enter()"
+      >
+        <Icon name="checklist" :size="12" />
+        {{ batch.active.value ? '退出多选' : '多选' }}
+      </button>
       <button class="vv-btn is-tiny is-primary" @click="openNew">
         <Icon name="plus" :size="12" />
         添加
       </button>
     </div>
     <p class="vv-hint">
-      {{ list.length }} 个人 · {{ readyCount }} 个可以出声 · 点一个人改设置（改完记得保存）
+      {{ list.length }} 个人 · {{ readyCount }} 个可以出声 · {{ batch.active.value ? '点行勾选，支持全选 / 反选 / 连选' : '点一个人改设置，长按可进入批量编辑' }}
     </p>
   </div>
 
@@ -387,15 +437,23 @@ function statusOf(name: string): string {
       v-for="role in filtered"
       :key="role.id"
       class="vv-role-row"
+      :class="{ 'is-batch-on': batch.active.value, 'is-selected': batch.active.value && batch.isSelected(role.id) }"
       role="button"
       tabindex="0"
-      @click="onRowClick(role)"
-      @keydown.enter="onRowClick(role)"
-      @touchstart.passive="rowPressStart(role, $event)"
-      @touchmove.passive="rowPressMove"
-      @touchend="rowPressEnd"
-      @touchcancel="rowPressEnd"
+      @click="onRowClick(role, $event)"
+      @keydown.enter="onRowClick(role, $event)"
+      @touchstart.passive="batch.startPress(role.id, $event)"
+      @touchmove.passive="batch.movePress($event)"
+      @touchend="batch.endPress()"
+      @touchcancel="batch.endPress()"
+      @mousedown="batch.startPress(role.id, $event)"
+      @mousemove="batch.movePress($event)"
+      @mouseup="batch.endPress()"
+      @mouseleave="batch.endPress()"
     >
+      <span v-if="batch.active.value" class="vv-check" :class="{ 'is-on': batch.isSelected(role.id) }" aria-hidden="true">
+        <Icon v-if="batch.isSelected(role.id)" name="check" :size="12" />
+      </span>
       <span class="vv-avatar">{{ initialOf(role.name) }}</span>
       <span class="vv-role-main">
         <span class="vv-role-name">
@@ -460,6 +518,86 @@ function statusOf(name: string): string {
     <Icon name="info" :size="11" />
     {{ list.filter((role) => layerHint(role.name)).map((role) => `${role.name}：${layerHint(role.name)}`).join('；') }}
   </p>
+
+  <!-- 批量操作悬浮底栏 -->
+  <BatchBar
+    :active="batch.active.value"
+    :count="batch.count.value"
+    :total="batch.total.value"
+    :all-selected="batch.allSelected.value"
+    :range-mode="batch.rangeMode.value"
+    @select-all="batch.selectAll()"
+    @invert="batch.invert()"
+    @toggle-range="batch.toggleRange()"
+    @exit="batch.exit()"
+  >
+    <SheetSelect
+      compact
+      title="批量转换层级"
+      placeholder="转层级…"
+      :model-value="''"
+      :options="[
+        { value: 'chat', label: '聊天层级', hint: '只属于当前这份聊天' },
+        { value: 'role', label: '角色层级', hint: '属于当前角色卡的所有聊天' },
+        { value: 'global', label: '全局层级', hint: '所有角色卡与聊天通用' },
+      ]"
+      @update="batchSetScope"
+    />
+    <SheetSelect
+      compact
+      title="批量设置音量"
+      placeholder="音量…"
+      :model-value="''"
+      :options="[
+        { value: '0.5', label: '50%' },
+        { value: '0.75', label: '75%' },
+        { value: '1', label: '100%（默认）' },
+        { value: '1.25', label: '125%' },
+        { value: '1.5', label: '150%' },
+        { value: '1.8', label: '180%' },
+        { value: '2', label: '200%' },
+      ]"
+      @update="batchSetVolume"
+    />
+    <SheetSelect
+      compact
+      title="批量设置语速"
+      placeholder="语速…"
+      :model-value="''"
+      :options="[
+        { value: '0.8', label: '0.80x' },
+        { value: '0.9', label: '0.90x' },
+        { value: '1', label: '1.00x（默认）' },
+        { value: '1.1', label: '1.10x' },
+        { value: '1.2', label: '1.20x' },
+      ]"
+      @update="batchSetSpeed"
+    />
+    <SheetSelect
+      compact
+      title="批量设置语种"
+      placeholder="语种…"
+      :model-value="''"
+      :options="[
+        { value: 'zh', label: '中文 (zh)' },
+        { value: 'ja', label: '日语 (ja)' },
+        { value: 'en', label: '英语 (en)' },
+        { value: 'ko', label: '韩语 (ko)' },
+        { value: 'yue', label: '粤语 (yue)' },
+      ]"
+      @update="batchSetLanguage"
+    />
+    <span class="vv-spacer" />
+    <button
+      type="button"
+      class="vv-btn is-tiny is-danger"
+      :disabled="!batch.count.value"
+      @click="batchDeleteRoles"
+    >
+      <Icon name="trash" :size="12" />
+      {{ batchConfirmDelete ? `确认删 ${batch.count.value} 个` : '删除' }}
+    </button>
+  </BatchBar>
 
   <!-- 全屏角色设置 -->
   <RoleEditor

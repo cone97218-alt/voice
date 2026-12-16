@@ -7,6 +7,8 @@ import { stopAudio, app, playBlob, toast } from '@/state/app';
 import { useSettings } from '@/state/useSettings';
 import { excerpt, formatBytes, formatTime } from './format';
 import SheetSelect from './SheetSelect.vue';
+import BatchBar from './BatchBar.vue';
+import { useBatch } from './useBatch';
 import Icon from './Icon.vue';
 
 /**
@@ -62,6 +64,93 @@ function onSwipeEnd(event: TouchEvent): void {
 
 const confirmClear = ref(false);
 const settings = useSettings();
+
+/* ── 音频库批量编辑（长按 / 多选 → 收藏 / 取消收藏 / 导出 zip / 删除） ── */
+
+const batch = useBatch(() => filtered.value.map((r) => r.key));
+const batchConfirmDelete = ref(false);
+watch(() => batch.count.value, () => {
+  batchConfirmDelete.value = false;
+});
+
+function onRowClick(row: Row, event: MouseEvent): void {
+  if (batch.shouldSuppressClick()) return;
+  if (batch.active.value) {
+    batch.toggle(row.key, event);
+  }
+}
+
+function onRowTouchStart(row: Row, event: TouchEvent): void {
+  batch.startPress(row.key, event);
+  if (!batch.active.value) onSwipeStart(row, event);
+}
+
+function onRowTouchEnd(event: TouchEvent): void {
+  batch.endPress();
+  if (!batch.active.value) onSwipeEnd(event);
+}
+
+async function batchFavorite(fav: boolean): Promise<void> {
+  const keys = batch.selectedList();
+  if (!keys.length) return;
+  try {
+    for (const key of keys) {
+      await cacheSetFavorite(key, fav);
+    }
+    const set = new Set(keys);
+    rows.value = rows.value.map((item) => (set.has(item.key) ? { ...item, favorite: fav } : item));
+    toast('success', fav ? `已收藏 ${keys.length} 条音频` : `已取消收藏 ${keys.length} 条音频`);
+  } catch (error) {
+    toast('error', error instanceof Error ? error.message : String(error));
+  }
+}
+
+async function batchExport(): Promise<void> {
+  const keys = new Set(batch.selectedList());
+  const targets = rows.value.filter((r) => keys.has(r.key));
+  if (!targets.length) return;
+  try {
+    const entries: ZipEntry[] = [];
+    for (let i = 0; i < targets.length; i += 1) {
+      const row = targets[i];
+      const blob = await cacheBlob(row.key);
+      if (!blob) continue;
+      const ext = blob.type.includes('wav') ? 'wav' : blob.type.includes('ogg') ? 'ogg' : 'mp3';
+      const safe = excerpt(row.meta.text, 24).replace(/[\\/:*?"<>|\s]+/g, '_') || row.key.slice(0, 8);
+      entries.push({ name: `${String(i + 1).padStart(3, '0')}_${safe}.${ext}`, data: new Uint8Array(await blob.arrayBuffer()) });
+    }
+    if (!entries.length) {
+      toast('warning', '选中的音频已不在本地缓存中');
+      return;
+    }
+    const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+    downloadBlob(makeZip(entries), `voice-selected-${stamp}.zip`);
+    toast('success', `已打包导出 ${entries.length} 条音频`);
+  } catch (error) {
+    toast('error', error instanceof Error ? error.message : String(error));
+  }
+}
+
+async function batchDelete(): Promise<void> {
+  const keys = batch.selectedList();
+  if (!keys.length) return;
+  if (!batchConfirmDelete.value) {
+    batchConfirmDelete.value = true;
+    return;
+  }
+  batchConfirmDelete.value = false;
+  try {
+    for (const key of keys) {
+      if (app.playing === key) stopAudio();
+      await cacheRemove(key);
+    }
+    toast('success', `已删除 ${keys.length} 条缓存音频`);
+    batch.exit();
+    await reload();
+  } catch (error) {
+    toast('error', error instanceof Error ? error.message : String(error));
+  }
+}
 
 const filtered = computed(() => {
   const q = appliedSearch.value.trim().toLowerCase();
@@ -236,6 +325,16 @@ onBeforeUnmount(() => {
         <Icon name="check" :size="12" />
         {{ onlyFavorite ? '只看收藏' : '全部' }}
       </button>
+      <button
+        v-if="filtered.length"
+        class="vv-btn is-tiny"
+        :class="{ 'is-primary': batch.active.value }"
+        title="批量编辑音频（也可长按任意音频行进入）"
+        @click="batch.active.value ? batch.exit() : batch.enter()"
+      >
+        <Icon name="checklist" :size="12" />
+        {{ batch.active.value ? '退出多选' : '多选' }}
+      </button>
       <button class="vv-btn is-tiny" :disabled="loading" @click="reload">
         <Icon name="refresh" :size="12" />
         刷新
@@ -258,8 +357,25 @@ onBeforeUnmount(() => {
   </div>
 
   <div v-else class="vv-list">
-    <div v-for="row in shown" :key="row.key" class="vv-list-row" @touchstart.passive="onSwipeStart(row, $event)" @touchend="onSwipeEnd">
-      <button class="vv-play" :class="{ 'is-on': app.playing === row.key }" :title="app.playing === row.key ? '停止' : '播放'" @click="play(row)">
+    <div
+      v-for="row in shown"
+      :key="row.key"
+      class="vv-list-row"
+      :class="{ 'is-batch-on': batch.active.value, 'is-selected': batch.active.value && batch.isSelected(row.key) }"
+      @click="onRowClick(row, $event)"
+      @touchstart.passive="onRowTouchStart(row, $event)"
+      @touchmove.passive="batch.movePress($event)"
+      @touchend="onRowTouchEnd"
+      @touchcancel="batch.endPress()"
+      @mousedown="batch.startPress(row.key, $event)"
+      @mousemove="batch.movePress($event)"
+      @mouseup="batch.endPress()"
+      @mouseleave="batch.endPress()"
+    >
+      <span v-if="batch.active.value" class="vv-check" :class="{ 'is-on': batch.isSelected(row.key) }" aria-hidden="true">
+        <Icon v-if="batch.isSelected(row.key)" name="check" :size="12" />
+      </span>
+      <button class="vv-play" :class="{ 'is-on': app.playing === row.key }" :title="app.playing === row.key ? '停止' : '播放'" @click.stop="play(row)">
         <Icon :name="app.playing === row.key ? 'stop' : 'play'" :size="12" />
       </button>
       <span class="vv-row-main vv-ellipsis" :title="row.meta.text">
@@ -270,17 +386,46 @@ onBeforeUnmount(() => {
       </span>
       <span class="vv-hint vv-mono" style="white-space: nowrap">{{ formatBytes(row.size) }}</span>
       <span class="vv-hint" style="white-space: nowrap">{{ formatTime(row.at) }}</span>
-      <button class="vv-btn is-tiny is-icon is-ghost" :class="{ 'is-on': row.favorite }" :title="row.favorite ? '取消收藏' : '收藏'" @click="toggleFavorite(row)">
+      <button class="vv-btn is-tiny is-icon is-ghost" :class="{ 'is-on': row.favorite }" :title="row.favorite ? '取消收藏' : '收藏'" @click.stop="toggleFavorite(row)">
         <Icon :name="row.favorite ? 'check' : 'plus'" :size="12" />
       </button>
-      <button class="vv-btn is-tiny is-icon is-ghost" title="下载" @click="download(row)">
+      <button class="vv-btn is-tiny is-icon is-ghost" title="下载" @click.stop="download(row)">
         <Icon name="download" :size="12" />
       </button>
-      <button class="vv-btn is-tiny is-icon is-ghost is-danger" title="删除这一条" @click="remove(row)">
+      <button class="vv-btn is-tiny is-icon is-ghost is-danger" title="删除这一条" @click.stop="remove(row)">
         <Icon name="trash" :size="12" />
       </button>
     </div>
   </div>
+
+  <BatchBar
+    :active="batch.active.value"
+    :count="batch.count.value"
+    :total="batch.total.value"
+    :all-selected="batch.allSelected.value"
+    :range-mode="batch.rangeMode.value"
+    @select-all="batch.selectAll()"
+    @invert="batch.invert()"
+    @toggle-range="batch.toggleRange()"
+    @exit="batch.exit()"
+  >
+    <button type="button" class="vv-btn is-tiny" :disabled="!batch.count.value" @click="batchFavorite(true)">
+      <Icon name="check" :size="12" />
+      收藏
+    </button>
+    <button type="button" class="vv-btn is-tiny is-ghost" :disabled="!batch.count.value" @click="batchFavorite(false)">
+      取消收藏
+    </button>
+    <button type="button" class="vv-btn is-tiny" :disabled="!batch.count.value" @click="batchExport">
+      <Icon name="download" :size="12" />
+      导出 zip
+    </button>
+    <span class="vv-spacer" />
+    <button type="button" class="vv-btn is-tiny is-danger" :disabled="!batch.count.value" @click="batchDelete">
+      <Icon name="trash" :size="12" />
+      {{ batchConfirmDelete ? `确认删 ${batch.count.value} 条` : '删除' }}
+    </button>
+  </BatchBar>
 
   <div v-if="filtered.length > shown.length" class="vv-card">
     <div class="vv-chips is-right">

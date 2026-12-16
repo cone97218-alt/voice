@@ -23,6 +23,8 @@ import { downloadBlob } from '@/core/zip';
 import { useSettings } from '@/state/useSettings';
 import Icon from './Icon.vue';
 import SheetSelect from './SheetSelect.vue';
+import BatchBar from './BatchBar.vue';
+import { useBatch } from './useBatch';
 
 /**
  * 音色页（WORK.md §6.7）：两个分段——**全部音色** / **音色库**。
@@ -129,6 +131,61 @@ const filterCount = computed(
 );
 
 const previewText = computed(() => testLineFor(settings.value.general.defaultLanguage, settings.value.general.testLines));
+
+/* ── 音色库批量编辑（长按 / 多选 → 改分组 / 语种 / 性别 / 年龄 / 解除独占 / 删） ── */
+
+const batch = useBatch(() => filteredFavorites.value.map((r) => r.id));
+const batchConfirmDelete = ref(false);
+watch(() => batch.count.value, () => {
+  batchConfirmDelete.value = false;
+});
+watch(tab, () => {
+  if (batch.active.value) batch.exit();
+});
+
+function onFavRowClick(row: FavoriteVoice, event: MouseEvent): void {
+  if (batch.shouldSuppressClick()) return;
+  if (batch.active.value) {
+    batch.toggle(row.id, event);
+    return;
+  }
+}
+
+async function batchPatchFavorites(patch: Partial<FavoriteVoice>, label: string): Promise<void> {
+  const ids = new Set(batch.selectedList());
+  if (!ids.size) return;
+  const targets = favorites.value.filter((r) => ids.has(r.id));
+  try {
+    for (const row of targets) {
+      await saveFavorite({ ...row, ...patch });
+    }
+    await reload();
+    toast('success', `已更新 ${targets.length} 个音色的${label}`);
+  } catch (error) {
+    toast('error', error instanceof Error ? error.message : String(error));
+  }
+}
+
+async function batchDeleteFavorites(): Promise<void> {
+  const ids = batch.selectedList();
+  if (!ids.length) return;
+  if (!batchConfirmDelete.value) {
+    batchConfirmDelete.value = true;
+    return;
+  }
+  batchConfirmDelete.value = false;
+  try {
+    for (const id of ids) {
+      await removeFavorite(id);
+    }
+    if (ids.includes(editing.value)) editing.value = '';
+    await reload();
+    toast('success', `已删除 ${ids.length} 个音色收藏`);
+    batch.exit();
+  } catch (error) {
+    toast('error', error instanceof Error ? error.message : String(error));
+  }
+}
 
 function initialOf(name: string): string {
   return String(name || '?').trim().slice(0, 1).toUpperCase();
@@ -408,6 +465,16 @@ onMounted(() => {
           <Icon name="close" :size="11" />
           清除筛选
         </button>
+        <button
+          v-if="filteredFavorites.length"
+          class="vv-btn is-tiny"
+          :class="{ 'is-primary': batch.active.value }"
+          title="批量编辑音色（也可长按任意音色行进入）"
+          @click="batch.active.value ? batch.exit() : batch.enter()"
+        >
+          <Icon name="checklist" :size="12" />
+          {{ batch.active.value ? '退出多选' : '多选' }}
+        </button>
         <button class="vv-btn is-tiny" :disabled="!favorites.length" @click="exportLibrary">
           <Icon name="download" :size="12" />
           导出音色库
@@ -434,7 +501,24 @@ onMounted(() => {
 
     <div v-if="filteredFavorites.length" class="vv-card" style="padding: 4px 10px">
       <template v-for="row in shown" :key="row.id">
-        <div class="vv-role-row" :data-fav-id="row.id" style="cursor: default">
+        <div
+          class="vv-role-row"
+          :class="{ 'is-batch-on': batch.active.value, 'is-selected': batch.active.value && batch.isSelected(row.id) }"
+          :data-fav-id="row.id"
+          style="cursor: default"
+          @click="onFavRowClick(row, $event)"
+          @touchstart.passive="batch.startPress(row.id, $event)"
+          @touchmove.passive="batch.movePress($event)"
+          @touchend="batch.endPress()"
+          @touchcancel="batch.endPress()"
+          @mousedown="batch.startPress(row.id, $event)"
+          @mousemove="batch.movePress($event)"
+          @mouseup="batch.endPress()"
+          @mouseleave="batch.endPress()"
+        >
+          <span v-if="batch.active.value" class="vv-check" :class="{ 'is-on': batch.isSelected(row.id) }" aria-hidden="true">
+            <Icon v-if="batch.isSelected(row.id)" name="check" :size="12" />
+          </span>
           <span class="vv-avatar">{{ initialOf(row.name) }}</span>
           <span class="vv-role-main">
             <span class="vv-role-name">
@@ -550,6 +634,70 @@ onMounted(() => {
       <button class="vv-btn is-tiny" @click="limit += 60">显示更多（还有 {{ filteredFavorites.length - shown.length }} 条）</button>
     </div>
   </div>
+
+  <BatchBar
+    :active="tab === 'library' && batch.active.value"
+    :count="batch.count.value"
+    :total="batch.total.value"
+    :all-selected="batch.allSelected.value"
+    :range-mode="batch.rangeMode.value"
+    @select-all="batch.selectAll()"
+    @invert="batch.invert()"
+    @toggle-range="batch.toggleRange()"
+    @exit="batch.exit()"
+  >
+    <SheetSelect
+      compact
+      title="批量改分组"
+      placeholder="改分组…"
+      :model-value="''"
+      :options="editGroupOptions"
+      @update="(value) => batchPatchFavorites({ group: value }, '分组')"
+    />
+    <SheetSelect
+      compact
+      title="批量改语种"
+      placeholder="语种…"
+      :model-value="''"
+      :options="editLangOptions"
+      @update="(value) => batchPatchFavorites({ lang: value }, '语种')"
+    />
+    <SheetSelect
+      compact
+      title="批量改性别"
+      placeholder="性别…"
+      :model-value="''"
+      :options="editGenderOptions"
+      @update="(value) => batchPatchFavorites({ gender: value as FavoriteVoice['gender'] }, '性别')"
+    />
+    <SheetSelect
+      compact
+      title="批量改年龄"
+      placeholder="年龄…"
+      :model-value="''"
+      :options="editAgeOptions"
+      @update="(value) => batchPatchFavorites({ age: value as FavoriteVoice['age'] }, '年龄')"
+    />
+    <button
+      type="button"
+      class="vv-btn is-tiny"
+      :disabled="!batch.count.value"
+      title="让选中音色回到公共随机库，不再独占给某个人"
+      @click="batchPatchFavorites({ exclusiveTo: '' }, '独占状态')"
+    >
+      解除独占
+    </button>
+    <span class="vv-spacer" />
+    <button
+      type="button"
+      class="vv-btn is-tiny is-danger"
+      :disabled="!batch.count.value"
+      @click="batchDeleteFavorites"
+    >
+      <Icon name="trash" :size="12" />
+      {{ batchConfirmDelete ? `确认删 ${batch.count.value} 个` : '删除' }}
+    </button>
+  </BatchBar>
 
   <div v-if="app.playing" class="vv-card is-playing">
     <div class="vv-bar">

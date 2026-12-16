@@ -18,6 +18,7 @@ const icons: Record<string, string[]> = {
   // 通用
   close: ['M6 6l12 12', 'M18 6L6 18'],
   check: ['M5 12.5l4.5 4.5L20 6.5'],
+  checklist: ['M4 7l2 2 3.5-3.5', 'M13 7h7', 'M4 17l2 2 3.5-3.5', 'M13 17h7', 'M4 12h16'],
   plus: ['M12 5v14', 'M5 12h14'],
   minus: ['M5 12h14'],
   trash: ['M4 7h16', 'M9 7V4h6v3', 'M6 7l1 13h10l1-13', 'M10 11v6', 'M14 11v6'],

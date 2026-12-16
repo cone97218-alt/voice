@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref, watch } from 'vue';
 import {
   KIND_TEXT,
   LAYER_TEXT,
@@ -21,6 +21,8 @@ import { app, playBlob, stopAudio, toast } from '@/state/app';
 import { missingSoundNames, generateSfx, guessPrompt, sfxGenReason } from '@/core/sfxGen';
 import Icon from './Icon.vue';
 import SheetSelect from './SheetSelect.vue';
+import BatchBar from './BatchBar.vue';
+import { useBatch } from './useBatch';
 
 /**
  * 音效页（WORK.md §6.9）：导入 + 分组 + 多版本随机 + 分类。
@@ -39,6 +41,65 @@ const seeding = ref(false);
 const busy = reactive<Record<string, string>>({});
 /** 分组折叠状态（默认折叠；搜索或选定单一分组时自动展开） */
 const openFolders = reactive<Record<string, boolean>>({});
+
+/* ── 音效库批量编辑（长按 / 多选 → 改分组 / 改类型 / 删除） ── */
+
+const batch = useBatch(() => filtered.value.flatMap((g) => g.rows.map((r) => r.id)));
+const batchConfirmDelete = ref(false);
+watch(() => batch.count.value, () => {
+  batchConfirmDelete.value = false;
+});
+
+const batchGroupOptions = computed(() => {
+  const names = [...new Set(rows.value.map((r) => String(r.group || '').trim()).filter(Boolean))];
+  return [{ value: '', label: '未分组' }, ...names.map((g) => ({ value: g, label: g }))];
+});
+
+function onSoundRowClick(row: SoundRow, event: MouseEvent): void {
+  if (batch.shouldSuppressClick()) return;
+  if (batch.active.value) {
+    batch.toggle(row.id, event);
+  }
+}
+
+async function batchPatchSounds(changes: Partial<SoundRow>, label: string): Promise<void> {
+  const ids = new Set(batch.selectedList());
+  if (!ids.size) return;
+  const targets = rows.value.filter((r) => ids.has(r.id));
+  try {
+    for (const row of targets) {
+      const nextKind = changes.kind ?? row.kind;
+      const nextLayer: SoundLayer = nextKind === 'ambience' ? (changes.layer ?? (row.layer || 'bed')) : '';
+      await saveSound({ ...row, ...changes, kind: nextKind, layer: nextLayer });
+    }
+    rows.value = await listSounds();
+    toast('success', `已更新 ${targets.length} 个音效的${label}`);
+  } catch (error) {
+    toast('error', error instanceof Error ? error.message : String(error));
+  }
+}
+
+async function batchDeleteSounds(): Promise<void> {
+  const ids = batch.selectedList();
+  if (!ids.length) return;
+  if (!batchConfirmDelete.value) {
+    batchConfirmDelete.value = true;
+    return;
+  }
+  batchConfirmDelete.value = false;
+  try {
+    for (const id of ids) {
+      if (app.playing === id) stopAudio();
+      await removeSound(id);
+    }
+    if (ids.includes(editing.value)) editing.value = '';
+    rows.value = await listSounds();
+    toast('success', `已删除 ${ids.length} 个音效文件`);
+    batch.exit();
+  } catch (error) {
+    toast('error', error instanceof Error ? error.message : String(error));
+  }
+}
 
 /* ── 缺失音效 / 现场生成（§6.9 G7） ───────────────────────────────────
    正文里标了、库里没有的名字，可以就地让 ElevenLabs 做一个。
@@ -448,6 +509,16 @@ onMounted(async () => {
     <div class="vv-bar">
       <span class="vv-bar-title">音效</span>
       <span class="vv-spacer" />
+      <button
+        v-if="filtered.length"
+        class="vv-btn is-tiny"
+        :class="{ 'is-primary': batch.active.value }"
+        title="批量编辑音效（也可长按任意音效行进入）"
+        @click="batch.active.value ? batch.exit() : batch.enter()"
+      >
+        <Icon name="checklist" :size="12" />
+        {{ batch.active.value ? '退出多选' : '多选' }}
+      </button>
       <button class="vv-btn is-tiny is-ghost" :disabled="seeding" title="补回缺失的默认音效（不覆盖已修改的备注和分组）" @click="restoreBuiltins">
         <Icon name="refresh" :size="12" />
         {{ seeding ? '拉取中…' : '默认音效' }}
@@ -605,8 +676,26 @@ onMounted(async () => {
           </button>
         </div>
 
-        <div v-for="row in group.rows" :key="row.id" class="vv-role-row" style="cursor: default">
-          <button class="vv-play" :class="{ 'is-on': app.playing === row.id }" :title="app.playing === row.id ? '停止' : '播放'" @click="play(row)">
+        <div
+          v-for="row in group.rows"
+          :key="row.id"
+          class="vv-role-row"
+          :class="{ 'is-batch-on': batch.active.value, 'is-selected': batch.active.value && batch.isSelected(row.id) }"
+          style="cursor: default"
+          @click="onSoundRowClick(row, $event)"
+          @touchstart.passive="batch.startPress(row.id, $event)"
+          @touchmove.passive="batch.movePress($event)"
+          @touchend="batch.endPress()"
+          @touchcancel="batch.endPress()"
+          @mousedown="batch.startPress(row.id, $event)"
+          @mousemove="batch.movePress($event)"
+          @mouseup="batch.endPress()"
+          @mouseleave="batch.endPress()"
+        >
+          <span v-if="batch.active.value" class="vv-check" :class="{ 'is-on': batch.isSelected(row.id) }" aria-hidden="true">
+            <Icon v-if="batch.isSelected(row.id)" name="check" :size="12" />
+          </span>
+          <button class="vv-play" :class="{ 'is-on': app.playing === row.id }" :title="app.playing === row.id ? '停止' : '播放'" @click.stop="play(row)">
             <Icon :name="app.playing === row.id ? 'stop' : 'play'" :size="12" />
           </button>
           <span class="vv-role-main">
@@ -615,10 +704,10 @@ onMounted(async () => {
               {{ KIND_TEXT[row.kind] }}{{ row.kind === 'ambience' && row.layer ? ` · ${LAYER_TEXT[row.layer as 'bed' | 'dot']}` : '' }}{{ row.strength ? ` · ${row.strength}` : '' }}{{ row.describe ? ` · ${row.describe}` : '' }}
             </span>
           </span>
-          <button class="vv-btn is-icon is-ghost" :title="editing === row.id ? '收起' : '编辑'" @click="editing = editing === row.id ? '' : row.id">
+          <button class="vv-btn is-icon is-ghost" :title="editing === row.id ? '收起' : '编辑'" @click.stop="editing = editing === row.id ? '' : row.id">
             <Icon name="sliders" :size="14" />
           </button>
-          <button class="vv-btn is-icon is-ghost is-danger" title="删除这个文件" @click="drop(row.id)">
+          <button class="vv-btn is-icon is-ghost is-danger" title="删除这个文件" @click.stop="drop(row.id)">
             <Icon name="trash" :size="14" />
           </button>
         </div>
@@ -686,6 +775,43 @@ onMounted(async () => {
       </div>
     </div>
   </div>
+
+  <BatchBar
+    :active="batch.active.value"
+    :count="batch.count.value"
+    :total="batch.total.value"
+    :all-selected="batch.allSelected.value"
+    :range-mode="batch.rangeMode.value"
+    @select-all="batch.selectAll()"
+    @invert="batch.invert()"
+    @toggle-range="batch.toggleRange()"
+    @exit="batch.exit()"
+  >
+    <SheetSelect
+      compact
+      title="批量改分组"
+      placeholder="改分组…"
+      :model-value="''"
+      :options="batchGroupOptions"
+      @update="(value) => batchPatchSounds({ group: value }, '分组')"
+    />
+    <SheetSelect
+      compact
+      title="批量改类型"
+      placeholder="改类型…"
+      :model-value="''"
+      :options="[
+        { value: 'sfx', label: '音效（响一下）' },
+        { value: 'ambience', label: '氛围音（循环底色）' },
+      ]"
+      @update="(value) => batchPatchSounds({ kind: value as SoundKind }, '类型')"
+    />
+    <span class="vv-spacer" />
+    <button type="button" class="vv-btn is-tiny is-danger" :disabled="!batch.count.value" @click="batchDeleteSounds">
+      <Icon name="trash" :size="12" />
+      {{ batchConfirmDelete ? `确认删 ${batch.count.value} 个` : '删除' }}
+    </button>
+  </BatchBar>
 
   <div v-if="app.playing" class="vv-card is-playing">
     <div class="vv-bar">
