@@ -1,4 +1,4 @@
-import { getSTContext } from './env';
+import { getSTContext, hostWindow } from './env';
 import { request } from './http';
 import { maskExtraBlocks, stripExtraText } from './outgoing';
 import { activeDialogueFormat, getSettings, updateSettings, type StoryChannel } from './settings';
