@@ -198,7 +198,7 @@ function isOpen(id: string): boolean {
 
 function toggle(id: string): void {
   open[id] = !isOpen(id);
-  if (id === 'story' && open[id]) refreshStApiProfiles();
+  if (id === 'annotate' && open[id]) refreshStApiProfiles();
 }
 
 /* ── ST-API（API 管理）自定义渠道勾选 ─────────────────────────────────── */
@@ -272,8 +272,10 @@ type Section = {
   summary?: () => string;
   fields?: import('@/engines/types').Field[];
   /** 特殊内容的卡片 */
-  slot?: 'lang' | 'style' | 'data' | 'story';
+  slot?: 'lang' | 'style' | 'data' | 'wave' | 'annotate' | 'playback' | 'format';
 };
+
+const SUB_POS_LABEL: Record<string, string> = { top: '顶居中', 'top-left': '左上方', bottom: '底部' };
 
 const SECTIONS: Section[] = [
   {
@@ -284,7 +286,39 @@ const SECTIONS: Section[] = [
       { key: 'theme', label: '外观', type: 'select', value: 'system', options: [['system', '跟随酒馆'], ['light', '浅色'], ['dark', '深色']] },
     ],
   },
-  { id: 'story', title: '正文配音', fold: true, slot: 'story', summary: () => '台词格式 · 朗读规则' },
+  {
+    id: 'wave',
+    title: '声波小窗',
+    fold: true,
+    slot: 'wave',
+    summary: () =>
+      `${settings.value.general.storyVoice ? '声波开' : '声波关'} · ${settings.value.general.subtitleBar ? `小窗${SUB_POS_LABEL[settings.value.general.subtitlePos] || '顶居中'}` : '小窗关'}`,
+  },
+  {
+    id: 'annotate',
+    title: '标注与 API',
+    fold: true,
+    slot: 'annotate',
+    summary: () => {
+      const p = selectedStApiProfile.value;
+      const model = settings.value.general.storyApiModel || p?.model || '';
+      return p ? `${p.name}${model ? ` · ${model}` : ''}` : '未选 API 渠道';
+    },
+  },
+  {
+    id: 'playback',
+    title: '播放与菜单',
+    fold: true,
+    slot: 'playback',
+    summary: () => `音效 ${Math.round(settings.value.general.sfxVolume * 100)}% · 氛围 ${Math.round(settings.value.general.ambienceVolume * 100)}%`,
+  },
+  {
+    id: 'format',
+    title: '格式与规则',
+    fold: true,
+    slot: 'format',
+    summary: () => `${settings.value.general.shortTags ? '短标签' : '标准标签'} · ${RULE_IDS.length} 条规则`,
+  },
   {
     id: 'lang',
     title: '语言与试听台词',
@@ -548,43 +582,8 @@ function resetAll(): void {
       </div>
     </div>
 
-    <!-- 正文配音：台词格式 + 朗读规则 -->
-    <div v-if="section.slot === 'story' && isOpen(section.id)" class="vv-set-group">
-      <p class="vv-hint">
-        正文里的台词照这个格式写，才能被认出来变成声波按钮。四个字段
-        <code>{译文}</code> <code>{角色}</code> <code>{情绪}</code> <code>{文本}</code> 各出现一次，中间要有固定文字。
-        标签里面两种写法都认：三段 <code>角色|情绪|原文</code>，四段 <code>角色|情绪|译文|原文</code>。
-      </p>
-      <div class="vv-set-row is-column">
-        <div class="vv-set-text">
-          <span>台词格式</span>
-          <small :style="{ color: formatCheck.ok ? '' : 'var(--vv-danger)' }">
-            {{ formatCheck.ok ? '格式合法' : (formatCheck as any).error }}
-          </small>
-        </div>
-        <textarea class="vv-textarea" rows="3" spellcheck="false" v-model="formatDraft" />
-        <div class="vv-chips is-right">
-          <button class="vv-btn is-tiny" @click="formatDraft = settings.general.dialogueFormat">还原</button>
-          <button class="vv-btn is-tiny is-primary" @click="saveFormat">保存格式</button>
-        </div>
-      </div>
-
-      <div class="vv-set-row is-switch">
-        <div class="vv-set-text">
-          <span>新输出用短标签 &lt;i-tts&gt;</span>
-          <small>和出图、手机消息的短标签统一，别的插件排除成对标签时不会漏；两种写法永远都能读</small>
-        </div>
-        <button
-          type="button"
-          class="vv-switch"
-          :class="{ 'is-on': settings.general.shortTags }"
-          :aria-pressed="settings.general.shortTags"
-          @click="patch('shortTags', !settings.general.shortTags)"
-        >
-          <span />
-        </button>
-      </div>
-
+    <!-- 1. 声波小窗 -->
+    <div v-if="section.slot === 'wave' && isOpen(section.id)" class="vv-set-group">
       <div class="vv-set-row is-switch">
         <div class="vv-set-text">
           <span>在正文里挂声波按钮</span>
@@ -600,7 +599,7 @@ function resetAll(): void {
           <span />
         </button>
       </div>
-      
+
       <div class="vv-set-row is-switch is-child">
         <div class="vv-set-text">
           <span>声波律动动画</span>
@@ -701,7 +700,7 @@ function resetAll(): void {
         </div>
       </div>
 
-      <div class="vv-set-row is-switch is-child">
+      <div class="vv-set-row is-switch">
         <div class="vv-set-text">
           <span>台词播放小窗</span>
           <small>播台词时浮现极窄灵动胶囊条，双语台词自动读原文、显示中文译文，播完自动收起</small>
@@ -756,38 +755,65 @@ function resetAll(): void {
           </button>
         </div>
       </div>
+    </div>
 
-      <div class="vv-set-row is-stack">
+    <!-- 2. 标注与 API -->
+    <div v-if="section.slot === 'annotate' && isOpen(section.id)" class="vv-set-group">
+      <div class="vv-set-row is-inline">
         <div class="vv-set-text">
-          <span>楼层按钮（CC 菜单）显示项</span>
-          <small>勾选的动作才会出现在楼层 CC 悬浮菜单里，不勾选则隐藏</small>
+          <span>ST-API 渠道</span>
+          <small v-if="stApiProfiles.length">仅读取 ST-API（API 管理）已保存的渠道</small>
+          <small v-else style="color: var(--vv-danger)">未读到渠道：请确认已启用 ST-API 并添加渠道，再点右侧刷新</small>
         </div>
-        <div class="vv-chips" style="margin-top: 6px">
+        <div style="display: flex; align-items: center; gap: 6px; min-width: 0">
+          <SheetSelect
+            v-if="stApiProfiles.length"
+            title="勾选 ST-API 渠道"
+            placeholder="点击选择渠道…"
+            :model-value="selectedStApiProfile?.id || ''"
+            :options="stApiProfileOptions"
+            @update="onSelectStApiProfile"
+          />
           <button
-            v-for="opt in [
-              ['annotateBoth', '标注台词和音效'],
-              ['annotateVoice', '标注台词'],
-              ['annotateSound', '标注音效'],
-              ['annotatePlay', '标注并生成配音'],
-              ['play', '整楼播放'],
-              ['stopAmbience', '暂停氛围音'],
-            ] as const"
-            :key="opt[0]"
             type="button"
-            class="vv-btn is-tiny"
-            :class="{ 'is-ghost': !settings.general.floorMenuItems[opt[0]] }"
-            @click="patch('floorMenuItems', { ...settings.general.floorMenuItems, [opt[0]]: !settings.general.floorMenuItems[opt[0]] })"
+            class="vv-btn is-tiny is-icon"
+            title="重新读取 ST-API 渠道列表"
+            @click="refreshStApiProfiles(false)"
           >
-            <Icon :name="settings.general.floorMenuItems[opt[0]] ? 'check' : 'plus'" :size="11" />
-            {{ opt[1] }}
+            <Icon name="refresh" :size="12" />
           </button>
+        </div>
+      </div>
+
+      <div v-if="selectedStApiProfile" class="vv-set-row is-column is-child">
+        <div class="vv-set-text">
+          <span>使用模型</span>
+          <small>可从该渠道模型列表勾选，或直接手动输入模型名（切换后立即生效，留空用渠道默认）</small>
+        </div>
+        <div style="display: flex; align-items: center; gap: 6px; width: 100%; flex-wrap: wrap">
+          <SheetSelect
+            v-if="stApiModelOptions.length"
+            title="选择模型"
+            placeholder="从列表勾选…"
+            :model-value="settings.general.storyApiModel"
+            :options="stApiModelOptions"
+            @update="(value) => patch('storyApiModel', value)"
+          />
+          <input
+            class="vv-input"
+            style="flex: 1 1 160px; min-width: 0"
+            :value="settings.general.storyApiModel"
+            :placeholder="selectedStApiProfile.model || '例如 gpt-4o-mini / gemini-2.5-flash'"
+            @input="patch('storyApiModel', ($event.target as HTMLInputElement).value.trim())"
+            @change="patch('storyApiModel', ($event.target as HTMLInputElement).value.trim())"
+          />
         </div>
       </div>
 
       <div class="vv-set-row is-switch">
         <div class="vv-set-text">
           <span>自动标注</span>
-          <small>正文出来之后自动标注台词与音效（不生成配音）；关掉就是手动标注</small>
+          <small>正文出来之后自动标注台词与音效；关掉就是手动标注</small>
         </div>
         <button
           type="button"
@@ -803,7 +829,7 @@ function resetAll(): void {
       <div class="vv-set-row is-switch">
         <div class="vv-set-text">
           <span>自动生成配音</span>
-          <small>台词标完后自动生成配音（拓展二）；关掉就等你点声波</small>
+          <small>标注台词完成后立刻自动生成配音（手动标注与自动标注均生效）；关掉就等你点声波</small>
         </div>
         <button
           type="button"
@@ -818,8 +844,8 @@ function resetAll(): void {
 
       <div class="vv-set-row is-switch">
         <div class="vv-set-text">
-          <span>自动挑音色（自动挑选配音）</span>
-          <small>标注完成后，让 AI 按角色从配音页的音色库里挑一个音色；没挑到会留「待配」标记</small>
+          <span>自动挑音色</span>
+          <small>标注完成后，让 AI 按角色从音色库里挑一个音色；没挑到会留「待配」标记</small>
         </div>
         <button
           type="button"
@@ -832,10 +858,50 @@ function resetAll(): void {
         </button>
       </div>
 
+      <div class="vv-set-row is-column">
+        <div class="vv-set-text">
+          <span>批量标注</span>
+          <small>一次标完几楼；已经标过的跳过，不重复花钱</small>
+        </div>
+        <div class="vv-chips is-right">
+          <button class="vv-btn is-tiny" :disabled="batch.running" @click="runBatch(3)">最近 3 楼</button>
+          <button class="vv-btn is-tiny" :disabled="batch.running" @click="runBatch(10)">最近 10 楼</button>
+          <button class="vv-btn is-tiny" :disabled="batch.running" @click="runBatch(0)">整篇</button>
+          <button
+            class="vv-btn is-tiny is-ghost"
+            :disabled="batch.running"
+            title="先摘掉旧标记再重新标一遍（会重新花模型调用）"
+            @click="runBatch(0, true)"
+          >
+            整篇重标
+          </button>
+          <button v-if="batch.running" class="vv-btn is-tiny is-ghost is-danger" @click="cancelBatch()">停</button>
+        </div>
+        <p class="vv-hint">{{ batchText }}</p>
+      </div>
+
+      <div class="vv-set-row is-column">
+        <div class="vv-set-text">
+          <span>额外剥离</span>
+          <small>一行一条：&lt;details&gt; 表示整段删掉同名成对标签；/正则/gi 按正则删。发给标注模型与正文聊天模型前都会剥离（楼层原文仍完整保留）。</small>
+        </div>
+        <textarea
+          class="vv-textarea"
+          rows="4"
+          spellcheck="false"
+          :value="settings.general.stripExtra"
+          placeholder="&lt;details&gt;"
+          @change="patch('stripExtra', ($event.target as HTMLTextAreaElement).value)"
+        />
+      </div>
+    </div>
+
+    <!-- 3. 播放与菜单 -->
+    <div v-if="section.slot === 'playback' && isOpen(section.id)" class="vv-set-group">
       <div class="vv-set-row is-switch">
         <div class="vv-set-text">
           <span>整楼播放时把正文也念出来（旁白）</span>
-          <small>台词之间的叙述按段落念；默认关。打开后点楼层的「整楼」会连旁白一起念</small>
+          <small>台词之间的叙述按段落念；默认关。打开后点楼层的「整楼播放」会连旁白一起念</small>
         </div>
         <button
           type="button"
@@ -848,7 +914,7 @@ function resetAll(): void {
         </button>
       </div>
 
-      <div v-if="settings.general.storyNarration" class="vv-set-row is-inline">
+      <div v-if="settings.general.storyNarration" class="vv-set-row is-inline is-child">
         <div class="vv-set-text"><span>旁白用谁</span><small>系统朗读免费、不占额度；用角色就走「旁白」这个人的绑定</small></div>
         <SheetSelect
           title="旁白的声音"
@@ -889,95 +955,69 @@ function resetAll(): void {
         </div>
       </div>
 
-      
-
-            <div class="vv-set-row is-column">
+      <div class="vv-set-row is-stack">
         <div class="vv-set-text">
-          <span>额外剥离</span>
-          <small>一行一条：&lt;details&gt; 表示整段删掉同名成对标签；/正则/gi 按正则删。发给台词/音效标注模型与正文聊天模型前都会剥离（楼层原文仍完整保留）。</small>
+          <span>楼层按钮（CC 菜单）显示项</span>
+          <small>勾选的动作才会出现在楼层 CC 悬浮菜单里，不勾选则隐藏</small>
         </div>
-        <textarea
-          class="vv-textarea"
-          rows="4"
-          spellcheck="false"
-          :value="settings.general.stripExtra"
-          placeholder="&lt;details&gt;"
-          @change="patch('stripExtra', ($event.target as HTMLTextAreaElement).value)"
-        />
-      </div>
-      
-
-      <div class="vv-set-row is-inline">
-        <div class="vv-set-text">
-          <span>ST-API 渠道</span>
-          <small v-if="stApiProfiles.length">仅读取 ST-API（API 管理）已保存的渠道</small>
-          <small v-else style="color: var(--vv-danger)">未读到渠道：请确认已启用 ST-API 并添加渠道，再点右侧刷新</small>
-        </div>
-        <div style="display: flex; align-items: center; gap: 6px; min-width: 0">
-          <SheetSelect
-            v-if="stApiProfiles.length"
-            title="勾选 ST-API 渠道"
-            placeholder="点击选择渠道…"
-            :model-value="selectedStApiProfile?.id || ''"
-            :options="stApiProfileOptions"
-            @update="onSelectStApiProfile"
-          />
+        <div class="vv-chips" style="margin-top: 6px">
           <button
+            v-for="opt in [
+              ['annotateBoth', '标注台词和音效'],
+              ['annotateVoice', '标注台词'],
+              ['annotateSound', '标注音效'],
+              ['annotatePlay', '标注并生成配音'],
+              ['play', '整楼播放'],
+              ['stopAmbience', '暂停氛围音'],
+            ] as const"
+            :key="opt[0]"
             type="button"
-            class="vv-btn is-tiny is-icon"
-            title="重新读取 ST-API 渠道列表"
-            @click="refreshStApiProfiles(false)"
+            class="vv-btn is-tiny"
+            :class="{ 'is-ghost': !settings.general.floorMenuItems[opt[0]] }"
+            @click="patch('floorMenuItems', { ...settings.general.floorMenuItems, [opt[0]]: !settings.general.floorMenuItems[opt[0]] })"
           >
-            <Icon name="refresh" :size="12" />
+            <Icon :name="settings.general.floorMenuItems[opt[0]] ? 'check' : 'plus'" :size="11" />
+            {{ opt[1] }}
           </button>
         </div>
       </div>
+    </div>
 
-      <div v-if="selectedStApiProfile" class="vv-set-row is-column is-child">
-        <div class="vv-set-text">
-          <span>使用模型</span>
-          <small>可从该渠道模型列表勾选，或直接手动输入模型名（留空则用渠道默认模型）</small>
-        </div>
-        <div style="display: flex; align-items: center; gap: 6px; width: 100%; flex-wrap: wrap">
-          <SheetSelect
-            v-if="stApiModelOptions.length"
-            title="选择模型"
-            placeholder="从列表勾选…"
-            :model-value="settings.general.storyApiModel"
-            :options="stApiModelOptions"
-            @update="(value) => patch('storyApiModel', value)"
-          />
-          <input
-            class="vv-input"
-            style="flex: 1 1 160px; min-width: 0"
-            :value="settings.general.storyApiModel"
-            :placeholder="selectedStApiProfile.model || '例如 gpt-4o-mini / gemini-2.5-flash'"
-            @change="patch('storyApiModel', ($event.target as HTMLInputElement).value.trim())"
-          />
-        </div>
-      </div>
-
-
+    <!-- 4. 格式与规则 -->
+    <div v-if="section.slot === 'format' && isOpen(section.id)" class="vv-set-group">
+      <p class="vv-hint">
+        正文里的台词照这个格式写，才能被认出来变成声波按钮。四个字段
+        <code>{译文}</code> <code>{角色}</code> <code>{情绪}</code> <code>{文本}</code> 各出现一次，中间要有固定文字。
+        标签里面两种写法都认：三段 <code>角色|情绪|原文</code>，四段 <code>角色|情绪|译文|原文</code>。
+      </p>
       <div class="vv-set-row is-column">
         <div class="vv-set-text">
-          <span>批量标注</span>
-          <small>一次标完几楼；已经标过的跳过，不重复花钱</small>
+          <span>台词格式</span>
+          <small :style="{ color: formatCheck.ok ? '' : 'var(--vv-danger)' }">
+            {{ formatCheck.ok ? '格式合法' : (formatCheck as any).error }}
+          </small>
         </div>
+        <textarea class="vv-textarea" rows="3" spellcheck="false" v-model="formatDraft" />
         <div class="vv-chips is-right">
-          <button class="vv-btn is-tiny" :disabled="batch.running" @click="runBatch(3)">最近 3 楼</button>
-          <button class="vv-btn is-tiny" :disabled="batch.running" @click="runBatch(10)">最近 10 楼</button>
-          <button class="vv-btn is-tiny" :disabled="batch.running" @click="runBatch(0)">整篇</button>
-          <button
-            class="vv-btn is-tiny is-ghost"
-            :disabled="batch.running"
-            title="先摘掉旧标记再重新标一遍（会重新花模型调用）"
-            @click="runBatch(0, true)"
-          >
-            整篇重标
-          </button>
-          <button v-if="batch.running" class="vv-btn is-tiny is-ghost is-danger" @click="cancelBatch()">停</button>
+          <button class="vv-btn is-tiny" @click="formatDraft = settings.general.dialogueFormat">还原</button>
+          <button class="vv-btn is-tiny is-primary" @click="saveFormat">保存格式</button>
         </div>
-        <p class="vv-hint">{{ batchText }}</p>
+      </div>
+
+      <div class="vv-set-row is-switch">
+        <div class="vv-set-text">
+          <span>新输出用短标签 &lt;i-tts&gt;</span>
+          <small>和出图、手机消息的短标签统一，别的插件排除成对标签时不会漏；两种写法永远都能读</small>
+        </div>
+        <button
+          type="button"
+          class="vv-switch"
+          :class="{ 'is-on': settings.general.shortTags }"
+          :aria-pressed="settings.general.shortTags"
+          @click="patch('shortTags', !settings.general.shortTags)"
+        >
+          <span />
+        </button>
       </div>
 
       <div class="vv-section" style="margin: 10px 0 4px">
@@ -1007,7 +1047,7 @@ function resetAll(): void {
         <textarea v-if="ruleOpen === id" class="vv-textarea" rows="6" v-model="rules[id]" spellcheck="false" />
       </div>
       <div class="vv-chips is-right" style="padding-top: 8px">
-        <button class="vv-btn is-tiny is-ghost is-danger" @click="resetRules">恢复出厂规则</button>
+        <button class="vv-btn is-tiny is-ghost" @click="resetRules">恢复出厂规则</button>
         <button class="vv-btn is-tiny is-primary" @click="commitRules">保存规则</button>
       </div>
 

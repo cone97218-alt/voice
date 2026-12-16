@@ -242,7 +242,7 @@ function ensureSubtitleBar(): HTMLElement {
     `<span class="vv-sub-spacer" aria-hidden="true"></span>` +
     `<div class="vv-sub-track" title="点击展开/收起完整台词"><span class="vv-sub-text"></span></div>` +
     `<button type="button" class="vv-sub-btn" data-vv-sub-act="toggle" title="暂停 / 继续" aria-label="暂停或继续"></button>` +
-    `<button type="button" class="vv-sub-btn" data-vv-sub-act="stop" title="停止播放" aria-label="停止播放">×</button>`;
+    `<button type="button" class="vv-sub-btn" data-vv-sub-act="dismiss" title="收起小窗（继续播放）" aria-label="收起小窗">×</button>`;
   for (const ev of ['pointerdown', 'mousedown', 'touchstart'] as const) {
     el.addEventListener(ev, (e) => e.stopPropagation());
   }
@@ -252,9 +252,7 @@ function ensureSubtitleBar(): HTMLElement {
     const btn = target?.closest<HTMLElement>('[data-vv-sub-act]');
     if (btn) {
       const act = btn.dataset.vvSubAct;
-      if (act === 'stop') {
-        if (session) stopPlayback(true);
-        stopAudio();
+      if (act === 'dismiss') {
         hideSubtitleBar(true);
       } else if (act === 'toggle' && session) {
         togglePlayback(session.mesid);
@@ -718,8 +716,8 @@ function decorateAll(): void {
  * 提前生成：把这一楼的台词先做出来（优先级 5），**几条一起发**（受队列的引擎并发限制）。
  * 跳过没绑音色的角色，别浪费请求；`generating` 里有的不重复发。
  */
-async function prefetchLines(lines: LineRef[], onProgress?: (done: number, total: number) => void): Promise<void> {
-  if (!prefetchOn() || !lines.length) return;
+async function prefetchLines(lines: LineRef[], onProgress?: (done: number, total: number) => void, force = false): Promise<void> {
+  if ((!force && !prefetchOn()) || !lines.length) return;
   const todo: LineRef[] = [];
   for (const line of lines) {
     const key = keyOf(line);
@@ -918,6 +916,7 @@ let sfxAudio: HTMLAudioElement | null = null;
 let bedAudio: HTMLAudioElement | null = null;
 let bedUrl = '';
 let bedName = '';
+let bedMesid = -1;
 let bedBaseVolume = 0.8;
 let bedDucked = false;
 let bedFadeTimer: ReturnType<typeof setInterval> | null = null;
@@ -965,7 +964,7 @@ function clearSfx(): void {
   }
 }
 
-async function playSfx(name: string, kind: 'sfx' | 'ambience' = 'sfx', strength: '' | '轻' | '重' = ''): Promise<void> {
+async function playSfx(name: string, kind: 'sfx' | 'ambience' = 'sfx', strength: '' | '轻' | '重' = '', mesid = -1): Promise<void> {
   const wanted = String(name || '').trim();
   if (!wanted) return;
   try {
@@ -997,6 +996,7 @@ async function playSfx(name: string, kind: 'sfx' | 'ambience' = 'sfx', strength:
       bedAudio = track;
       bedUrl = url;
       bedName = picked.name;
+      bedMesid = mesid;
       bedBaseVolume = baseVol;
       track.loop = true;
       void track.play().catch(() => undefined);
@@ -1084,7 +1084,7 @@ function cueSoundsForButton(button: HTMLElement): void {
   for (let i = 0; i < tags.length; i += 1) {
     const tag = tags[i];
     if (tag.index >= from && tag.index < to && canFireSoundOnce(mesid, i)) {
-      void playSoundTag(tag);
+      void playSoundTag(tag, mesid);
     }
   }
 }
@@ -1104,6 +1104,7 @@ function stopAmbience(fadeMs = 800): void {
   bedAudio = null;
   bedUrl = '';
   bedName = '';
+  bedMesid = -1;
   if (!track) {
     if (url) URL.revokeObjectURL(url);
     return;
@@ -1160,7 +1161,9 @@ function onClick(event: MouseEvent): void {
       return;
     }
     const strength = (sfx.dataset.vvSfxStrength || '') as '' | '轻' | '重';
-    void playSfx(name, kind, strength);
+    const mesEl = sfx.closest<HTMLElement>('.mes[mesid]');
+    const sfxMesid = mesEl ? Number(mesEl.getAttribute('mesid')) : -1;
+    void playSfx(name, kind, strength, Number.isInteger(sfxMesid) ? sfxMesid : -1);
     return;
   }
 
@@ -1389,6 +1392,15 @@ function hookEvents(): void {
         hostDocument.querySelectorAll('.mes_text').forEach((node) => {
           delete (node as HTMLElement).dataset.vvWarmed;
         });
+      }
+      if (name === 'MESSAGE_DELETED' || name === 'MESSAGE_SWIPED' || name === 'MESSAGE_EDITED') {
+        // 如果触发当前氛围音的楼层被删掉或被改掉了，自动淡出停掉氛围音
+        if (bedAudio && bedMesid >= 0) {
+          const msg = ctxOf()?.chat?.[bedMesid];
+          const rawMes = String(msg?.mes || '');
+          const stillHasAmb = !!msg && /<ambience\b/i.test(rawMes) && (!bedName || rawMes.includes(bedName));
+          if (!stillHasAmb) stopAmbience(400);
+        }
       }
       queueRender(name === 'CHAT_CHANGED' ? 80 : 40);
       // 隐藏 / 取消隐藏：宿主可能异步重画，稍后再补一次
@@ -1791,18 +1803,18 @@ function syncPlayButton(): void {
 }
 
 /** 放掉"这一句之前"的音效标记 */
-function playItemSounds(item: QueueItem): void {
-  for (const tag of item.sounds) void playSoundTag(tag);
+function playItemSounds(item: QueueItem, mesid = -1): void {
+  for (const tag of item.sounds) void playSoundTag(tag, mesid);
 }
 
 /** 一条音效标记：音效随手放，氛围音当底子循环 / "停"就停 */
-async function playSoundTag(tag: SoundTag): Promise<void> {
+async function playSoundTag(tag: SoundTag, mesid = -1): Promise<void> {
   if (tag.stop) {
     stopAmbience(500);
     return;
   }
   if (!tag.name) return;
-  await playSfx(tag.name, tag.kind, tag.strength);
+  await playSfx(tag.name, tag.kind, tag.strength, mesid);
 }
 
 function playBlobInSession(blob: Blob, gain: number): Promise<boolean> {
@@ -1872,7 +1884,7 @@ async function runSession(token: number): Promise<void> {
   while (session && session.token === token && session.index < session.queue.length) {
     const current = session;
     const item = current.queue[current.index];
-    playItemSounds(item);
+    playItemSounds(item, current.mesid);
 
     if (item.kind === 'narration') {
       await waitIfPaused(token);
@@ -1954,7 +1966,7 @@ async function runSession(token: number): Promise<void> {
   }
   if (session && session.token === token) {
     // 整楼播完最后一句后，顺手放掉最后一句之后的尾声效 / <ambience>停</ambience>
-    for (const tag of session.tailSounds) void playSoundTag(tag);
+    for (const tag of session.tailSounds) void playSoundTag(tag, session.mesid);
     stopPlayback(false);
     report('success', '整楼念完了');
   }
@@ -2338,7 +2350,8 @@ async function runFloorAction(mesid: number, action: string): Promise<void> {
       );
       if (!ok) return;
     }
-    await annotateMessage(mesid, { prefetch: false, mode: 'both', force: anyTagged });
+    const wantTts = autoTtsOn();
+    await annotateMessage(mesid, { prefetch: wantTts, progress: wantTts, mode: 'both', force: anyTagged });
     return;
   }
   if (action === 'annotate-voice') {
@@ -2349,7 +2362,8 @@ async function runFloorAction(mesid: number, action: string): Promise<void> {
       );
       if (!ok) return;
     }
-    await annotateMessage(mesid, { prefetch: false, mode: 'voice', force: voiceTagged });
+    const wantTts = autoTtsOn();
+    await annotateMessage(mesid, { prefetch: wantTts, progress: wantTts, mode: 'voice', force: voiceTagged });
     return;
   }
   if (action === 'annotate-sound') {
@@ -2815,13 +2829,13 @@ async function annotateMessage(
       const parsed = parseWithKnownFormats(raw, activeDialogueFormat());
       const refs: LineRef[] = parsed.map((line) => ({ role: line.role, emotion: line.emotion, text: line.text }));
       const readyCount = refs.filter((line) => voiceStatus(line.role).ready).length;
-      if (options.progress && readyCount && prefetchOn()) {
+      if (options.progress && readyCount) {
         clearGenProgress(mesid);
         setGenProgress(mesid, 0, readyCount);
-        await prefetchLines(refs, (done, total) => setGenProgress(mesid, done, total));
+        await prefetchLines(refs, (done, total) => setGenProgress(mesid, done, total), true);
         setGenProgress(mesid, readyCount, readyCount, true);
       } else if (refs.length) {
-        void prefetchLines(refs);
+        void prefetchLines(refs, undefined, true);
       }
     }
     return true;
@@ -2872,16 +2886,17 @@ async function annotateMessage(
       if (roles.note) report('warning', roles.note);
     }
 
-    if (mode !== 'sound' && options.prefetch !== false && parsed.length && (autoTtsOn() || !options.auto)) {
+    const shouldGenTts = mode !== 'sound' && parsed.length > 0 && (options.prefetch === true || (options.prefetch !== false && autoTtsOn()));
+    if (shouldGenTts) {
       const refs: LineRef[] = parsed.map((line) => ({ role: line.role, emotion: line.emotion, text: line.text }));
-      const ready = refs.filter((line) => voiceStatus(line.role).ready).length;
-      if (options.progress && ready && prefetchOn()) {
+      const readyCount = refs.filter((line) => voiceStatus(line.role).ready).length;
+      if ((options.progress || autoTtsOn()) && readyCount) {
         clearGenProgress(mesid);
-        setGenProgress(mesid, 0, ready);
-        await prefetchLines(refs, (done, total) => setGenProgress(mesid, done, total));
-        setGenProgress(mesid, ready, ready, true);
-      } else {
-        void prefetchLines(refs);
+        setGenProgress(mesid, 0, readyCount);
+        await prefetchLines(refs, (done, total) => setGenProgress(mesid, done, total), true);
+        setGenProgress(mesid, readyCount, readyCount, true);
+      } else if (readyCount) {
+        void prefetchLines(refs, undefined, true);
       }
     }
     return true;
