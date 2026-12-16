@@ -683,6 +683,7 @@ onMounted(async () => {
           :class="{ 'is-batch-on': batch.active.value, 'is-selected': batch.active.value && batch.isSelected(row.id) }"
           style="cursor: default"
           @click="onSoundRowClick(row, $event)"
+          @contextmenu.prevent
           @touchstart.passive="batch.startPress(row.id, $event)"
           @touchmove.passive="batch.movePress($event)"
           @touchend="batch.endPress()"

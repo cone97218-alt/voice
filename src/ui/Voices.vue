@@ -507,6 +507,7 @@ onMounted(() => {
           :data-fav-id="row.id"
           style="cursor: default"
           @click="onFavRowClick(row, $event)"
+          @contextmenu.prevent
           @touchstart.passive="batch.startPress(row.id, $event)"
           @touchmove.passive="batch.movePress($event)"
           @touchend="batch.endPress()"

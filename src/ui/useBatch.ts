@@ -17,9 +17,10 @@ export function useBatch(getIds: () => string[]) {
   let suppressUntil = 0;
 
   const ids = computed(() => getIds());
+  const idSet = computed(() => new Set(ids.value));
   const total = computed(() => ids.value.length);
   const count = computed(() => {
-    const valid = new Set(ids.value);
+    const valid = idSet.value;
     let n = 0;
     for (const id of selected.value) if (valid.has(id)) n += 1;
     return n;
@@ -27,7 +28,7 @@ export function useBatch(getIds: () => string[]) {
   const allSelected = computed(() => total.value > 0 && count.value === total.value);
 
   function selectedList(): string[] {
-    const valid = new Set(ids.value);
+    const valid = idSet.value;
     return [...selected.value].filter((id) => valid.has(id));
   }
 

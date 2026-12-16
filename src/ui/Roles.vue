@@ -103,14 +103,41 @@ const SCOPE_TEXT: Record<RoleScope, string> = { chat: '聊天', role: '角色', 
 const missingCount = computed(() => list.value.filter((role) => !voiceStatus(role.name).ready).length);
 const readyCountText = computed(() => list.value.length - missingCount.value);
 
+/** 预计算每个角色的状态与音色显示名，避免勾选批量项时反复触发 voiceStatus/resolveRole 卡顿 */
+const statusMap = computed<Record<string, string>>(() => {
+  const out: Record<string, string> = {};
+  for (const role of list.value) {
+    const status = voiceStatus(role.name);
+    out[role.id] = status.ready ? '' : status.missing;
+  }
+  return out;
+});
+
+const voiceLabelMap = computed<Record<string, string>>(() => {
+  const out: Record<string, string> = {};
+  for (const role of list.value) out[role.id] = voiceLabel(role);
+  return out;
+});
+
+const layerHintText = computed(() => {
+  const items: string[] = [];
+  for (const role of list.value) {
+    const hint = layerHint(role.name);
+    if (hint) items.push(`${role.name}：${hint}`);
+  }
+  return items.join('；');
+});
+
 const filtered = computed(() => {
   const key = query.value.trim().toLowerCase();
+  const sm = statusMap.value;
+  const vm = voiceLabelMap.value;
   return list.value.filter((role) => {
-    const status = voiceStatus(role.name);
-    if (filter.value === 'ready' && !status.ready) return false;
-    if (filter.value === 'missing' && status.ready) return false;
+    const missing = !!sm[role.id];
+    if (filter.value === 'ready' && missing) return false;
+    if (filter.value === 'missing' && !missing) return false;
     if (!key) return true;
-    const haystack = `${role.name} ${role.alias} ${role.voice} ${voiceLabel(role)} ${role.language}`.toLowerCase();
+    const haystack = `${role.name} ${role.alias} ${role.voice} ${vm[role.id] || ''} ${role.language}`.toLowerCase();
     return haystack.includes(key);
   });
 });
@@ -365,11 +392,6 @@ function menuDelete(): void {
 function initialOf(name: string): string {
   return String(name || '?').trim().slice(0, 1).toUpperCase();
 }
-
-function statusOf(name: string): string {
-  const status = voiceStatus(name);
-  return status.ready ? '' : status.missing;
-}
 </script>
 
 <template>
@@ -442,6 +464,7 @@ function statusOf(name: string): string {
       tabindex="0"
       @click="onRowClick(role, $event)"
       @keydown.enter="onRowClick(role, $event)"
+      @contextmenu.prevent
       @touchstart.passive="batch.startPress(role.id, $event)"
       @touchmove.passive="batch.movePress($event)"
       @touchend="batch.endPress()"
@@ -460,15 +483,16 @@ function statusOf(name: string): string {
           {{ role.name }}
           <em v-if="role.alias" class="vv-role-alias">@{{ role.alias }}</em>
         </span>
-        <!-- 不能出声的原因直接写出来，别只挂个"缺东西" -->
-        <span class="vv-hint vv-ellipsis" :style="statusOf(role.name) ? 'color: var(--vv-warn)' : ''">
-          {{ statusOf(role.name) || `${voiceLabel(role)} · ${role.language}` }}
+        <span class="vv-hint vv-ellipsis" :style="statusMap[role.id] ? 'color: var(--vv-warn)' : ''">
+          {{ statusMap[role.id] || `${voiceLabelMap[role.id]} · ${role.language}` }}
+        </span>
+        <span class="vv-role-tags">
+          <span class="vv-scope" :class="`is-${role.scope}`">{{ SCOPE_TEXT[role.scope] }}</span>
+          <span v-if="role.needsVoice" class="vv-badge is-warn" title="标注时自动建的角色，去给它选一个音色">待配</span>
+          <span v-else-if="role.autoVoice" class="vv-badge" title="音色是 AI 自动挑的，不满意可以换">自动挑的</span>
+          <span v-if="!statusMap[role.id]" class="vv-badge is-ok"><Icon name="check" :size="10" />可以出声</span>
         </span>
       </span>
-      <span class="vv-scope" :class="`is-${role.scope}`">{{ SCOPE_TEXT[role.scope] }}</span>
-      <span v-if="role.needsVoice" class="vv-badge is-warn" title="标注时自动建的角色，去给它选一个音色">待配</span>
-      <span v-else-if="role.autoVoice" class="vv-badge" title="音色是 AI 自动挑的，不满意可以换">自动挑的</span>
-      <span v-if="!statusOf(role.name)" class="vv-badge is-ok"><Icon name="check" :size="10" />可以出声</span>
       <button
         class="vv-btn is-tiny is-icon"
         :disabled="busy[role.id] === 'preview'"
@@ -496,7 +520,7 @@ function statusOf(name: string): string {
             <Icon name="close" :size="14" />
           </button>
         </div>
-        <p class="vv-hint">{{ statusOf(menu.role.name) || `${voiceLabel(menu.role)} · ${menu.role.language}` }}</p>
+        <p class="vv-hint">{{ statusMap[menu.role.id] || `${voiceLabelMap[menu.role.id]} · ${menu.role.language}` }}</p>
         <button class="vv-btn" @click="menuPreview">
           <Icon name="play" :size="12" />
           试听这一句
@@ -514,9 +538,9 @@ function statusOf(name: string): string {
     </div>
   </Teleport>
 
-  <p v-if="list.some((role) => layerHint(role.name))" class="vv-hint" style="padding: 4px 4px 0">
+  <p v-if="layerHintText" class="vv-hint" style="padding: 4px 4px 0">
     <Icon name="info" :size="11" />
-    {{ list.filter((role) => layerHint(role.name)).map((role) => `${role.name}：${layerHint(role.name)}`).join('；') }}
+    {{ layerHintText }}
   </p>
 
   <!-- 批量操作悬浮底栏 -->

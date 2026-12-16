@@ -363,6 +363,7 @@ onBeforeUnmount(() => {
       class="vv-list-row"
       :class="{ 'is-batch-on': batch.active.value, 'is-selected': batch.active.value && batch.isSelected(row.key) }"
       @click="onRowClick(row, $event)"
+      @contextmenu.prevent
       @touchstart.passive="onRowTouchStart(row, $event)"
       @touchmove.passive="batch.movePress($event)"
       @touchend="onRowTouchEnd"
