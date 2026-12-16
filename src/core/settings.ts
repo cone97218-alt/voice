@@ -97,6 +97,9 @@ export function parseAliases(text: string | undefined): string[] {
 /** 旧名字，内部还有地方这么叫它 */
 export type RoleRoute = RoleBinding;
 
+/** 调文字模型走哪条通道：柏宝绘副 API / 酒馆主 API / ST-API 自定义勾选 */
+export type StoryChannel = 'sub' | 'main' | 'stapi';
+
 export interface GeneralSettings {
   /** 自动 / 亮 / 暗 */
   theme: 'system' | 'light' | 'dark';
@@ -159,8 +162,12 @@ export interface GeneralSettings {
   };
   /** 声波按钮的律动动画（省电/看不惯可以关掉） */
   waveMotion: boolean;
-  /** 调模型走哪条通道：柏宝绘副 API / 酒馆主 API */
-  storyChannel: 'sub' | 'main';
+  /** 调模型走哪条通道：柏宝绘副 API / 酒馆主 API / ST-API（API 管理）自定义勾选 */
+  storyChannel: StoryChannel;
+  /** 走 ST-API 时勾选的渠道 ID */
+  storyApiProfileId: string;
+  /** 走 ST-API 时使用的模型名（留空则用该渠道的默认模型） */
+  storyApiModel: string;
   /**
    * 发给模型时去掉旧楼层里的配音标签（照小手机的 `stripVoice`，**默认开**）。
    * 酒馆里的正文照样保留标签（声波靠它画），只是交给模型的那份只留译文。
@@ -297,6 +304,8 @@ export function defaultSettings(): Settings {
         stopAmbience: true,
       },
       storyChannel: 'sub',
+      storyApiProfileId: '',
+      storyApiModel: '',
       stripVoice: true,
       voiceExample: false,
       stripExtra: '<details>\n<thinking>',
@@ -405,7 +414,9 @@ export function normalize(value: Partial<Settings> | null | undefined): Settings
   general.sfxVolume = Math.min(1, Math.max(0, Number(general.sfxVolume) || 0));
   general.ambienceVolume = Math.min(1, Math.max(0, Number(general.ambienceVolume) || 0));
   general.waveMotion = general.waveMotion !== false;
-  general.storyChannel = general.storyChannel === 'main' ? 'main' : 'sub';
+  general.storyChannel = general.storyChannel === 'main' ? 'main' : general.storyChannel === 'stapi' ? 'stapi' : 'sub';
+  general.storyApiProfileId = String(general.storyApiProfileId || '').trim();
+  general.storyApiModel = String(general.storyApiModel || '').trim();
   general.stripVoice = general.stripVoice !== false;
   general.voiceExample = general.voiceExample === true;
   general.autoUpdate = general.autoUpdate === true;

@@ -1,6 +1,7 @@
-import { hostWindow } from './env';
+import { getSTContext, hostWindow } from './env';
+import { request } from './http';
 import { maskExtraBlocks, stripExtraText } from './outgoing';
-import { activeDialogueFormat } from './settings';
+import { activeDialogueFormat, getSettings, type StoryChannel } from './settings';
 import { applyPlan } from './protocol';
 
 /**
@@ -60,7 +61,178 @@ function api(): BaiBaiImage | null {
   return found && typeof found.generateText === 'function' ? (found as BaiBaiImage) : null;
 }
 
+export interface StApiProfile {
+  id: string;
+  name: string;
+  url: string;
+  key: string;
+  model: string;
+  models: string[];
+  favModels: string[];
+}
+
+interface ChatMessage {
+  role: 'system' | 'user' | 'assistant';
+  content: string;
+}
+
+/** 从 ST-API（API 管理，存放在 extensionSettings.apiVault.profiles）读取渠道列表 */
+export function listStApiProfiles(): StApiProfile[] {
+  const ctx = getSTContext();
+  const raw = ctx?.extensionSettings?.apiVault?.profiles;
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((item: any) => item && typeof item === 'object' && typeof item.id === 'string' && item.id.trim())
+    .map((item: any) => ({
+      id: String(item.id).trim(),
+      name: String(item.name || item.url || item.id).trim(),
+      url: String(item.url || '').trim(),
+      key: String(item.key || '').trim(),
+      model: String(item.model || '').trim(),
+      models: Array.isArray(item.models) ? item.models.map(String).filter(Boolean) : [],
+      favModels: Array.isArray(item.favModels) ? item.favModels.map(String).filter(Boolean) : [],
+    }));
+}
+
+function normalizeOpenAIEndpoint(rawUrl: string): string {
+  const clean = rawUrl.trim().replace(/\/+$/, '');
+  if (/\/chat\/completions$/i.test(clean)) return clean;
+  if (/\/v\d+(?:alpha\d*|beta\d*)?$/i.test(clean)) return `${clean}/chat/completions`;
+  return `${clean}/v1/chat/completions`;
+}
+
+function isAnthropicUrl(url: string): boolean {
+  try {
+    return /(^|\.)anthropic\.com$/i.test(new URL(url).hostname);
+  } catch {
+    return false;
+  }
+}
+
+function isGoogleGeminiUrl(url: string): boolean {
+  try {
+    return /generativelanguage\.googleapis\.com$/i.test(new URL(url).hostname);
+  } catch {
+    return false;
+  }
+}
+
+/** 直接使用 ST-API（API 管理）中勾选的渠道与模型发起文字请求（不依赖柏宝绘） */
+async function callStApiChat(messages: ChatMessage[]): Promise<{ text: string; channel: string; model: string }> {
+  const general = getSettings().general;
+  const profiles = listStApiProfiles();
+  if (!profiles.length) {
+    throw new Error('未检测到 ST-API（API 管理）里的渠道：请先在 API 管理中添加渠道，或在设置里改回柏宝绘通道');
+  }
+  const profile = profiles.find((p) => p.id === general.storyApiProfileId);
+  if (!profile) {
+    throw new Error('还没勾选 API 管理里的渠道：请去「设置 → 正文配音 → API 渠道」勾选一个渠道');
+  }
+  if (!profile.url) {
+    throw new Error(`渠道「${profile.name}」没有配置接口地址（URL）`);
+  }
+  if (!profile.key) {
+    throw new Error(`渠道「${profile.name}」没有明文密钥（仅托管在酒馆加密槽的渠道暂无法直连，请选带密钥的渠道或在 API 管理中补填密钥）`);
+  }
+  const model = (general.storyApiModel || profile.model || profile.favModels[0] || profile.models[0] || '').trim();
+  if (!model) {
+    throw new Error(`渠道「${profile.name}」未指定模型：请去「设置 → 正文配音 → 使用模型」选择或填写模型名`);
+  }
+
+  const base = profile.url.trim().replace(/\/+$/, '');
+
+  // 1) Anthropic 官方接口
+  if (isAnthropicUrl(base)) {
+    const endpoint = /\/v1\/messages$/i.test(base) ? base : /\/v1$/i.test(base) ? `${base}/messages` : `${base}/v1/messages`;
+    const systemText = messages.filter((m) => m.role === 'system').map((m) => m.content).join('\n\n');
+    const chatMsgs = messages.filter((m) => m.role !== 'system').map((m) => ({ role: m.role, content: m.content }));
+    const res = await request(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-api-key': profile.key,
+        'anthropic-version': '2023-06-01',
+        'anthropic-dangerous-direct-browser-access': 'true',
+      },
+      body: JSON.stringify({
+        model,
+        max_tokens: 4096,
+        ...(systemText ? { system: systemText } : {}),
+        messages: chatMsgs.length ? chatMsgs : [{ role: 'user', content: '' }],
+      }),
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) {
+      const msg = data?.error?.message || data?.message || `HTTP ${res.status}`;
+      throw new Error(`API 请求失败（${profile.name}）：${msg}`);
+    }
+    const text = Array.isArray(data?.content)
+      ? data.content.filter((b: any) => b?.type === 'text').map((b: any) => String(b.text || '')).join('')
+      : '';
+    return { text, channel: `stapi:${profile.name}`, model };
+  }
+
+  // 2) Google Gemini 官方接口
+  if (isGoogleGeminiUrl(base)) {
+    const root = base.replace(/\/v1(?:beta|alpha)?$/i, '');
+    const modelName = model.replace(/^models\//, '');
+    const endpoint = `${root}/v1beta/models/${encodeURIComponent(modelName)}:generateContent?key=${encodeURIComponent(profile.key)}`;
+    const systemText = messages.filter((m) => m.role === 'system').map((m) => m.content).join('\n\n');
+    const contents = messages
+      .filter((m) => m.role !== 'system')
+      .map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] }));
+    const res = await request(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ...(systemText ? { systemInstruction: { parts: [{ text: systemText }] } } : {}),
+        contents: contents.length ? contents : [{ role: 'user', parts: [{ text: '' }] }],
+      }),
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) {
+      const msg = data?.error?.message || data?.message || `HTTP ${res.status}`;
+      throw new Error(`API 请求失败（${profile.name}）：${msg}`);
+    }
+    const parts = data?.candidates?.[0]?.content?.parts;
+    const text = Array.isArray(parts) ? parts.map((p: any) => String(p?.text || '')).join('') : '';
+    return { text, channel: `stapi:${profile.name}`, model };
+  }
+
+  // 3) OpenAI 兼容接口（绝大多数中转/反代/DeepSeek/OpenRouter 等）
+  const endpoint = normalizeOpenAIEndpoint(base);
+  const res = await request(endpoint, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${profile.key}`,
+    },
+    body: JSON.stringify({
+      model,
+      messages,
+      temperature: 0.3,
+    }),
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    const msg = data?.error?.message || data?.message || `HTTP ${res.status}`;
+    throw new Error(`API 请求失败（${profile.name}）：${msg}`);
+  }
+  const choice = data?.choices?.[0]?.message?.content;
+  const text = typeof choice === 'string'
+    ? choice
+    : Array.isArray(choice)
+      ? choice.map((item: any) => (typeof item === 'string' ? item : String(item?.text || ''))).join('')
+      : '';
+  return { text, channel: `stapi:${profile.name}`, model: String(data?.model || model) };
+}
+
 export function modelReady(): boolean {
+  const general = getSettings().general;
+  if (general.storyChannel === 'stapi') {
+    const p = listStApiProfiles().find((item) => item.id === general.storyApiProfileId);
+    return !!(p && p.url && p.key);
+  }
   return !!api();
 }
 
@@ -178,10 +350,12 @@ export interface AnnotateResult {
  */
 export async function annotateReply(
   story: string,
-  options: { format?: string; channel?: 'sub' | 'main'; soundNames?: string[]; mode?: 'voice' | 'sound' | 'both' } = {},
+  options: { format?: string; channel?: StoryChannel; soundNames?: string[]; mode?: 'voice' | 'sound' | 'both' } = {},
 ): Promise<AnnotateResult> {
-  const bridge = api();
-  if (!bridge?.generateText) throw new Error('没找到柏宝绘（百宝汇）的接口：请先启用柏宝绘扩展');
+  const targetChannel: StoryChannel = options.channel || getSettings().general.storyChannel || 'sub';
+  const useStApi = targetChannel === 'stapi';
+  const bridge = useStApi ? null : api();
+  if (!useStApi && !bridge?.generateText) throw new Error('没找到柏宝绘（百宝汇）的接口：请先启用柏宝绘扩展，或在设置里切换到「API 管理自定义」');
   const text = String(story || '').trim();
   if (!text) throw new Error('这一楼没有正文可标');
   if (text.length > MAX_BRIEF * 2) throw new Error('这一楼太长了（超过 24000 字），建议拆楼再标');
@@ -193,22 +367,37 @@ export async function annotateReply(
   const parts = await annotationRules(forModel, mode);
   if (!parts.system.trim()) throw new Error('提示词页里一块启用的都没有：先去把「任务」那块打开');
   const system = parts.system;
-  const presetId = ensurePreset(PRESET_NAME, LEGACY_PRESET_NAME, annotationEntries(system, parts.afterStory));
-  if (!presetId) throw new Error('柏宝绘的文字预设接口不可用（版本太旧？需要 0.6.0+）');
+  let presetId: string | null = null;
+  if (!useStApi) {
+    presetId = ensurePreset(PRESET_NAME, LEGACY_PRESET_NAME, annotationEntries(system, parts.afterStory));
+    if (!presetId) throw new Error('柏宝绘的文字预设接口不可用（版本太旧？需要 0.6.0+）');
+  }
 
   const chunks = chunkStory(forModel);
   const replies: string[] = [];
-  let channel = options.channel === 'main' ? 'main' : 'sub';
+  let channel: string = targetChannel;
   let model = '';
   for (const chunk of chunks) {
-    const result = await bridge.generateText({
-      presetId,
-      brief: chunk,
-      channel: options.channel === 'main' ? 'main' : 'sub',
-    });
-    replies.push(clean(result?.text || ''));
-    channel = String(result?.channel || channel);
-    model = String(result?.model || model);
+    if (useStApi) {
+      const msgs: ChatMessage[] = [
+        { role: 'system', content: system },
+        { role: 'user', content: chunk },
+      ];
+      if (parts.afterStory.trim()) msgs.push({ role: 'user', content: parts.afterStory });
+      const result = await callStApiChat(msgs);
+      replies.push(clean(result.text || ''));
+      channel = result.channel;
+      model = result.model;
+    } else {
+      const result = await bridge!.generateText!({
+        presetId: presetId!,
+        brief: chunk,
+        channel: targetChannel === 'main' ? 'main' : 'sub',
+      });
+      replies.push(clean(result?.text || ''));
+      channel = String(result?.channel || channel);
+      model = String(result?.model || model);
+    }
   }
   const reply = replies.join('\n').trim();
   if (!reply) throw new Error('模型没有返回内容');
@@ -269,22 +458,35 @@ export function formatPickBrief(roles: VoicePickRole[], candidates: VoicePickCan
 export async function pickVoicesBatchWithAI(
   roles: VoicePickRole[],
   candidates: VoicePickCandidate[],
-  options: { channel?: 'sub' | 'main' } = {},
+  options: { channel?: StoryChannel } = {},
 ): Promise<Map<string, { index: number; reason: string }>> {
   const out = new Map<string, { index: number; reason: string }>();
-  const bridge = api();
-  if (!bridge?.generateText) throw new Error('没找到柏宝绘的接口：请先启用柏宝绘扩展');
+  const targetChannel: StoryChannel = options.channel || getSettings().general.storyChannel || 'sub';
+  const useStApi = targetChannel === 'stapi';
+  const bridge = useStApi ? null : api();
+  if (!useStApi && !bridge?.generateText) throw new Error('没找到柏宝绘的接口：请先启用柏宝绘扩展，或在设置里切换到「API 管理自定义」');
   if (!roles.length || !candidates.length) return out;
   const { loadPickPrompt } = await import('./prompts');
-  const entries: PresetEntry[] = [
-    { id: 'voice_pick_rule', name: '挑音色规则', enabled: true, role: 'system', kind: 'text', content: loadPickPrompt(), builtin: false },
-    { id: 'voice_pick_ask', name: '角色与候选', enabled: true, role: 'user', kind: 'text', content: '{{request}}', builtin: false },
-  ];
-  const presetId = ensurePreset(PICK_PRESET_NAME, PICK_PRESET_NAME, entries);
-  if (!presetId) throw new Error('柏宝绘的文字预设接口不可用（版本太旧？需要 0.6.0+）');
+  const systemPrompt = loadPickPrompt();
   const brief = formatPickBrief(roles, candidates);
-  const result = await bridge.generateText({ presetId, brief, channel: options.channel === 'main' ? 'main' : 'sub' });
-  const body = clean(result?.text || '').replace(/<think(?:ing)?>[\s\S]*?<\/think(?:ing)?>/gi, '').trim();
+  let rawText = '';
+  if (useStApi) {
+    const result = await callStApiChat([
+      { role: 'system', content: systemPrompt },
+      { role: 'user', content: brief },
+    ]);
+    rawText = result.text || '';
+  } else {
+    const entries: PresetEntry[] = [
+      { id: 'voice_pick_rule', name: '挑音色规则', enabled: true, role: 'system', kind: 'text', content: systemPrompt, builtin: false },
+      { id: 'voice_pick_ask', name: '角色与候选', enabled: true, role: 'user', kind: 'text', content: '{{request}}', builtin: false },
+    ];
+    const presetId = ensurePreset(PICK_PRESET_NAME, PICK_PRESET_NAME, entries);
+    if (!presetId) throw new Error('柏宝绘的文字预设接口不可用（版本太旧？需要 0.6.0+）');
+    const result = await bridge!.generateText!({ presetId, brief, channel: targetChannel === 'main' ? 'main' : 'sub' });
+    rawText = result?.text || '';
+  }
+  const body = clean(rawText).replace(/<think(?:ing)?>[\s\S]*?<\/think(?:ing)?>/gi, '').trim();
   const roleNames = roles.map((r) => r.name);
 
   for (const raw of body.split(/\r?\n/)) {
@@ -320,7 +522,7 @@ export async function pickVoiceWithAI(
   name: string,
   profile: string,
   candidates: VoicePickCandidate[],
-  options: { channel?: 'sub' | 'main' } = {},
+  options: { channel?: StoryChannel } = {},
 ): Promise<{ index: number; reason: string } | null> {
   const map = await pickVoicesBatchWithAI([{ name, profile }], candidates, options);
   return map.get(name) || null;

@@ -12,6 +12,7 @@ import { bootstrapEngines } from '@/engines';
 import { compileFormat, parseDialogue, renderDialogue, dialogueProblems, builtinVoiceFormat, DEFAULT_FORMAT } from '@/core/protocol';
 import { DEFAULT_RULES, RULE_TITLES, loadRules, rulesFor, saveRules, type RuleId } from '@/core/promptRules';
 import { annotateRecent, cancelBatch, type BatchProgress } from '@/core/story';
+import { listStApiProfiles, type StApiProfile } from '@/core/model';
 import { downloadBackup, importAll, importIPhonie } from '@/core/backup';
 import { downloadBlob } from '@/core/zip';
 import { applyUpdate, checkUpdate, rememberCheck } from '@/core/update';
@@ -197,6 +198,71 @@ function isOpen(id: string): boolean {
 
 function toggle(id: string): void {
   open[id] = !isOpen(id);
+  if (id === 'story' && open[id]) refreshStApiProfiles();
+}
+
+/* ── ST-API（API 管理）自定义渠道勾选 ─────────────────────────────────── */
+
+const stApiProfiles = ref<StApiProfile[]>(listStApiProfiles());
+
+function refreshStApiProfiles(silent = true): void {
+  stApiProfiles.value = listStApiProfiles();
+  if (!silent) {
+    toast('info', stApiProfiles.value.length ? `已刷新：读到 ${stApiProfiles.value.length} 个 API 渠道` : '未读到 ST-API 渠道，请先在 API 管理中添加');
+  }
+}
+
+const selectedStApiProfile = computed<StApiProfile | null>(
+  () => stApiProfiles.value.find((p) => p.id === settings.value.general.storyApiProfileId) || null,
+);
+
+const stApiProfileOptions = computed(() =>
+  stApiProfiles.value.map((p) => {
+    let host = p.url;
+    try {
+      host = new URL(p.url).host;
+    } catch {
+      /* ignore */
+    }
+    const hintParts = [host || '未填地址'];
+    if (p.model) hintParts.push(p.model);
+    if (!p.key) hintParts.push('无明文密钥');
+    return { value: p.id, label: p.name, hint: hintParts.join(' · ') };
+  }),
+);
+
+const stApiModelOptions = computed(() => {
+  const p = selectedStApiProfile.value;
+  if (!p) return [];
+  const seen = new Set<string>();
+  const out: Array<{ value: string; label: string; hint?: string }> = [];
+  const add = (m: string, hint?: string) => {
+    const id = String(m || '').trim();
+    if (!id || seen.has(id)) return;
+    seen.add(id);
+    out.push(hint ? { value: id, label: id, hint } : { value: id, label: id });
+  };
+  if (p.model) add(p.model, '渠道默认');
+  for (const m of p.favModels) add(m, '星标');
+  for (const m of p.models) add(m);
+  return out;
+});
+
+function onStoryChannelChange(value: string): void {
+  patch('storyChannel', value);
+  if (value === 'stapi') refreshStApiProfiles(true);
+}
+
+function onSelectStApiProfile(id: string): void {
+  const picked = stApiProfiles.value.find((p) => p.id === id);
+  const nextModel = picked ? (picked.model || picked.favModels[0] || picked.models[0] || '') : '';
+  updateSettings({
+    general: {
+      ...settings.value.general,
+      storyApiProfileId: id,
+      storyApiModel: nextModel,
+    },
+  });
 }
 
 type Section = {
@@ -788,17 +854,70 @@ function resetAll(): void {
       
 
       <div class="vv-set-row is-inline">
-        <div class="vv-set-text"><span>走哪条 API</span><small>副 API 便宜；主 API 借酒馆的模型</small></div>
+        <div class="vv-set-text"><span>走哪条 API</span><small>可选柏宝绘通道，或直接从 API 管理（ST-API）自定义勾选</small></div>
         <SheetSelect
           title="API 通道"
           :model-value="settings.general.storyChannel"
           :options="[
             { value: 'sub', label: '柏宝绘副 API', hint: '默认；没配会报错，不会偷偷用主 API' },
-            { value: 'main', label: '酒馆主 API', hint: '借酒馆模型，不套预设状态栏' },
+            { value: 'main', label: '酒馆主 API', hint: '走柏宝绘调酒馆主模型，不套预设状态栏' },
+            { value: 'stapi', label: 'API 管理自定义', hint: '从 ST-API（API 管理）自选渠道与模型，不依赖柏宝绘' },
           ]"
-          @update="(value) => patch('storyChannel', value)"
+          @update="onStoryChannelChange"
         />
       </div>
+
+      <template v-if="settings.general.storyChannel === 'stapi'">
+        <div class="vv-set-row is-inline is-child">
+          <div class="vv-set-text">
+            <span>API 渠道</span>
+            <small v-if="stApiProfiles.length">从 ST-API（API 管理）已保存的渠道里勾选</small>
+            <small v-else style="color: var(--vv-danger)">未读到渠道：请确认已启用 ST-API 并添加渠道，再点右侧刷新</small>
+          </div>
+          <div style="display: flex; align-items: center; gap: 6px; min-width: 0">
+            <SheetSelect
+              v-if="stApiProfiles.length"
+              title="勾选 API 渠道"
+              placeholder="点击选择渠道…"
+              :model-value="settings.general.storyApiProfileId"
+              :options="stApiProfileOptions"
+              @update="onSelectStApiProfile"
+            />
+            <button
+              type="button"
+              class="vv-btn is-tiny is-icon"
+              title="重新读取 ST-API 渠道列表"
+              @click="refreshStApiProfiles(false)"
+            >
+              <Icon name="refresh" :size="12" />
+            </button>
+          </div>
+        </div>
+
+        <div v-if="selectedStApiProfile" class="vv-set-row is-column is-child">
+          <div class="vv-set-text">
+            <span>使用模型</span>
+            <small>可从该渠道模型列表勾选，或直接手动输入模型名（留空则用渠道默认模型）</small>
+          </div>
+          <div style="display: flex; align-items: center; gap: 6px; width: 100%; flex-wrap: wrap">
+            <SheetSelect
+              v-if="stApiModelOptions.length"
+              title="选择模型"
+              placeholder="从列表勾选…"
+              :model-value="settings.general.storyApiModel"
+              :options="stApiModelOptions"
+              @update="(value) => patch('storyApiModel', value)"
+            />
+            <input
+              class="vv-input"
+              style="flex: 1 1 160px; min-width: 0"
+              :value="settings.general.storyApiModel"
+              :placeholder="selectedStApiProfile.model || '例如 gpt-4o-mini / gemini-2.5-flash'"
+              @change="patch('storyApiModel', ($event.target as HTMLInputElement).value.trim())"
+            />
+          </div>
+        </div>
+      </template>
 
 
       <div class="vv-set-row is-column">

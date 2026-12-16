@@ -1,5 +1,5 @@
 import { currentCardId, getSTContext, hostDocument, hostWindow } from './env';
-import { activeDialogueFormat, getSettings, updateSettings, type RoleBinding } from './settings';
+import { activeDialogueFormat, getSettings, updateSettings, type RoleBinding, type StoryChannel } from './settings';
 import { escapeHTML, knownFormats, dialogueProblems, parseDialogue, plainDialogue, tagRangeOf, translationShownBefore, type DialogueLine } from './protocol';
 import { ensureBuiltinSounds, findSounds, listSounds, parseSounds, pickSound, resolveSoundBlob, variation, type SoundTag } from './sounds';
 import { voiceEffect } from './voiceFx';
@@ -374,15 +374,20 @@ function decorateAll(): void {
   nodes.forEach((node) => {
     const host = node as HTMLElement;
     if (!isStoryTextNode(host)) return;
-    decorateNode(host);
-    decorateSounds(host);
-    if (host.dataset.vvWarmed !== '1' && host.querySelector('[data-vv-play="1"]')) {
-      host.dataset.vvWarmed = '1';
-      void warmStates(host);
+    try {
+      decorateNode(host);
+      decorateSounds(host);
+      if (host.dataset.vvWarmed !== '1' && host.querySelector('[data-vv-play="1"]')) {
+        host.dataset.vvWarmed = '1';
+        void warmStates(host);
+      }
+    } catch (error) {
+      console.warn('[voice] 楼层正文装饰失败', error);
     }
   });
   syncWaveBindings();
   ensureMessageButtons();
+  healAndLintFloors();
   syncPlayButton();
 }
 
@@ -1051,6 +1056,41 @@ function hookEvents(): void {
   }
 }
 
+let floorButtonObserver: MutationObserver | null = null;
+let floorButtonRetry: ReturnType<typeof setInterval> | null = null;
+
+/** 独立监听 #chat DOM 变化，同步补齐/清理楼层 CC 按钮，不被正文解析节流或异常拖累 */
+function bindFloorButtons(): void {
+  if (floorButtonObserver || floorButtonRetry) return;
+  const attach = (): boolean => {
+    const chat = hostDocument.getElementById('chat');
+    if (!chat) return false;
+    const MO = hostWindow.MutationObserver || MutationObserver;
+    floorButtonObserver = new MO(() => ensureMessageButtons());
+    floorButtonObserver.observe(chat, { childList: true, subtree: true });
+    ensureMessageButtons();
+    return true;
+  };
+  if (!attach()) {
+    let tries = 0;
+    floorButtonRetry = setInterval(() => {
+      if (attach() || ++tries > 40) {
+        if (floorButtonRetry) clearInterval(floorButtonRetry);
+        floorButtonRetry = null;
+      }
+    }, 500);
+  }
+}
+
+function unbindFloorButtons(): void {
+  floorButtonObserver?.disconnect();
+  floorButtonObserver = null;
+  if (floorButtonRetry) {
+    clearInterval(floorButtonRetry);
+    floorButtonRetry = null;
+  }
+}
+
 export function attachStory(): void {
   if (observer) return;
   lastEnabled = enabled();
@@ -1060,8 +1100,10 @@ export function attachStory(): void {
   hookEvents();
   hostDocument.addEventListener('click', onClick, true);
   // 宿主每改一点 DOM 都会回调：攒 40ms 再统一处理，别一条消息打几十次
-  observer = new MutationObserver(() => queueRender(40));
+  const MO = hostWindow.MutationObserver || MutationObserver;
+  observer = new MO(() => queueRender(40));
   observer.observe(hostDocument.body, { childList: true, subtree: true });
+  bindFloorButtons();
   decorateAll();
   // 后台静默补齐一次默认音效目录（不阻塞启动，已初始化过直接跳过）
   void ensureBuiltinSounds();
@@ -1074,6 +1116,7 @@ export function detachStory(): void {
   stopAudio();
   clearSfx();
   stopAmbience(0);
+  unbindFloorButtons();
   observer?.disconnect();
   observer = null;
   if (decorateTimer) {
@@ -1713,9 +1756,6 @@ function messageButton(mesid: number): HTMLElement | null {
 
 const FLOOR_MENU_ID = 'vv-floor-menu';
 
-/** 「更多」里的那颗按钮：用酒馆自带的 Font Awesome（跟宿主的字号 / 颜色一起变，不会突兀） */
-const FLOOR_BTN_SVG = '<i class="fa-solid fa-closed-captioning" aria-hidden="true"></i>';
-
 const FLOOR_ICONS: Record<string, string> = {
   annotate: '<i class="fa-solid fa-closed-captioning" aria-hidden="true"></i>',
   'annotate-both': '<i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i>',
@@ -1996,49 +2036,59 @@ function healFloor(mesid: number, raw: string): void {
   }
 }
 
+/** 遍历所有不重复的楼层 DOM 节点（跳过缺省 mesid 的占位节点） */
+function forEachFloor(visitor: (element: HTMLElement, mesid: number, chat: any[]) => void): void {
+  const chat: any[] = Array.isArray(ctxOf()?.chat) ? ctxOf().chat : [];
+  const seen = new Set<number>();
+  // 隐藏楼（/hide）可能不在 #chat 里面，或没有 .extraMesButtons；两种都兜一下
+  const list = hostDocument.querySelectorAll<HTMLElement>('#chat .mes, .mes[is_system="true"], .mes.is_system');
+  list.forEach((element) => {
+    const mesidAttr = element.getAttribute('mesid');
+    if (mesidAttr === null || mesidAttr.trim() === '') return;
+    const mesid = Number(mesidAttr);
+    if (!Number.isInteger(mesid) || mesid < 0 || seen.has(mesid)) return;
+    seen.add(mesid);
+    visitor(element, mesid, chat);
+  });
+}
+
 /**
  * 每条 AI 楼尾部只挂**一个 CC 按钮**（v0.4.0，用户要求）。
- * 标注台词 / 标注音效 / 标注台词并生成配音 / 整楼播放全部收进它点开的悬浮卡；
- * 「配音」「整楼」那些小按钮全部去掉，只留解析失败时的文字提示（不是按钮）。
+ * 独立于正文装饰同步执行：只负责校验与补齐/清理楼层按钮，不触发整楼重绘。
  */
 function ensureMessageButtons(): void {
   if (!enabled()) return;
   removeLegacyFloorButtons();
-  const chat: any[] = Array.isArray(ctxOf()?.chat) ? ctxOf().chat : [];
-  const seen = new Set<number>();
-  // 隐藏楼（/hide）可能不在 #chat 里面，或没有 .extraMesButtons；两种都兜一下
-  const list = hostDocument.querySelectorAll('#chat .mes, .mes[is_system="true"], .mes.is_system');
-  list.forEach((element) => {
-    const mesid = Number((element as HTMLElement).getAttribute('mesid'));
-    if (!Number.isInteger(mesid) || mesid < 0 || seen.has(mesid)) return;
-    seen.add(mesid);
-    if (!isAiMessage(mesid)) return;
-    const host = element.querySelector<HTMLElement>('.mes_text');
-    if (!host) return;
-    const raw = String(chat[mesid]?.mes || '');
-    const tagged = hasTags(raw);
-
-    // 普通楼放进 .extraMesButtons；隐藏楼默认把 CC 按钮挂进外层 .mes_buttons（否则隐藏楼的 .extraMesButtons 默认被酒馆隐藏）
+  forEachFloor((element, mesid, chat) => {
+    const wanted = isAiMessage(mesid);
     const isHiddenFloor =
-      (element as HTMLElement).getAttribute('is_system') === 'true' ||
+      element.getAttribute('is_system') === 'true' ||
       element.classList.contains('is_system') ||
       chat[mesid]?.is_system === true;
     const extra = element.querySelector('.extraMesButtons');
     const visibleBar = element.querySelector('.mes_buttons');
-    const desiredHolder = isHiddenFloor ? visibleBar || extra || host.parentElement : extra || visibleBar || host.parentElement;
+    // 普通楼固定只挂 .extraMesButtons（与相册/柏宝绘一致）；隐藏楼优先挂 .mes_buttons（否则 .extraMesButtons 默认被酒馆隐藏）
+    const desiredHolder = isHiddenFloor ? visibleBar || extra : extra;
     let floorBtn = element.querySelector('.vv-floor-btn') as HTMLElement | null;
-    if (floorBtn && desiredHolder && floorBtn.parentElement !== desiredHolder) {
+
+    if (!wanted) {
+      if (floorBtn && floorBtn.dataset.vvBusy !== '1') floorBtn.remove();
+      return;
+    }
+    if (!desiredHolder) return;
+
+    if (floorBtn && floorBtn.parentElement !== desiredHolder) {
       desiredHolder.appendChild(floorBtn);
     }
-    if (!floorBtn && desiredHolder) {
+    if (!floorBtn) {
       floorBtn = hostDocument.createElement('div');
-      floorBtn.className = 'mes_button vv-floor-btn';
+      // 与 ST 原生按钮及相册脚本一致：直接在 .mes_button 上挂 fa-solid fa-closed-captioning，避免子元素 <i> 样式被主题吞掉
+      floorBtn.className = 'mes_button fa-solid fa-closed-captioning vv-floor-btn';
       floorBtn.dataset.vvFloor = String(mesid);
       floorBtn.title = FLOOR_TITLE;
       floorBtn.setAttribute('role', 'button');
       floorBtn.setAttribute('tabindex', '0');
-      floorBtn.innerHTML = FLOOR_BTN_SVG;
-      floorBtn.addEventListener('click', (event) => {
+      const activate = (event: Event) => {
         event.preventDefault();
         event.stopPropagation();
         if (floorBusy.has(mesid)) {
@@ -2046,26 +2096,43 @@ function ensureMessageButtons(): void {
           return;
         }
         openFloorMenu(mesid, floorBtn!);
+      };
+      floorBtn.addEventListener('click', activate);
+      floorBtn.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter' || event.key === ' ') activate(event);
       });
       desiredHolder.appendChild(floorBtn);
     }
-    if (floorBtn) {
-      const busy = floorBusy.has(mesid);
-      floorBtn.dataset.vvTagged = tagged ? '1' : '';
-      floorBtn.dataset.vvBusy = busy ? '1' : '';
-      if (busy) {
-        floorBtn.setAttribute('aria-disabled', 'true');
-        floorBtn.style.opacity = '0.45';
-        floorBtn.style.cursor = 'not-allowed';
-      } else {
-        floorBtn.removeAttribute('aria-disabled');
-        floorBtn.style.opacity = '';
-        floorBtn.style.cursor = '';
-        floorBtn.title = tagged
-          ? '这一楼已经标注过：点开可以重标 / 整楼播放'
-          : FLOOR_TITLE;
-      }
+
+    const raw = String(chat[mesid]?.mes || '');
+    const tagged = hasTags(raw);
+    const busy = floorBusy.has(mesid);
+    floorBtn.dataset.vvTagged = tagged ? '1' : '';
+    floorBtn.dataset.vvBusy = busy ? '1' : '';
+    if (busy) {
+      floorBtn.setAttribute('aria-disabled', 'true');
+      floorBtn.style.opacity = '0.45';
+      floorBtn.style.cursor = 'not-allowed';
+    } else {
+      floorBtn.removeAttribute('aria-disabled');
+      floorBtn.style.opacity = '';
+      floorBtn.style.cursor = '';
+      floorBtn.title = tagged
+        ? '这一楼已经标注过：点开可以重标 / 整楼播放'
+        : FLOOR_TITLE;
     }
+  });
+}
+
+/** 正文自愈重画与标签语法错误提示（与按钮注入解耦，避免重绘冲掉刚挂上的按钮） */
+function healAndLintFloors(): void {
+  if (!enabled()) return;
+  forEachFloor((element, mesid, chat) => {
+    if (!isAiMessage(mesid)) return;
+    const host = element.querySelector<HTMLElement>('.mes_text');
+    if (!host) return;
+    const raw = String(chat[mesid]?.mes || '');
+    const tagged = hasTags(raw);
 
     // 自愈：正文里确实有合法台词/音效标签，但当前 DOM 里一颗声波/音效按钮都没画出来（常见于加载/热更新晚于聊天渲染、或隐藏楼、或标签被 Markdown 拆开）
     const hasSoundRaw = /<(?:sfx|ambience)\b/i.test(raw);
@@ -2177,7 +2244,7 @@ async function autoPickRoles(
   names: string[],
   lines: DialogueLine[],
   story: string,
-  channel: 'sub' | 'main',
+  channel: StoryChannel,
 ): Promise<{ picked: string[]; note: string }> {
   if (!names.length) return { picked: [], note: '' };
   let favorites: FavoriteVoice[] = [];
@@ -2256,7 +2323,7 @@ async function ensureSpeakerRoles(
   speakers: string[],
   lines: DialogueLine[],
   story: string,
-  channel: 'sub' | 'main',
+  channel: StoryChannel,
 ): Promise<{ created: number; missing: string[]; picked: string[]; note: string }> {
   const names = [...new Set(speakers.map((name) => String(name || '').trim()).filter((name) => name && !name.includes('{{')))];
   if (!names.length) return { created: 0, missing: [], picked: [], note: '' };
@@ -2384,7 +2451,7 @@ async function annotateMessage(
     return false;
   }
 
-  const channel = getSettings().general.storyChannel === 'main' ? 'main' : 'sub';
+  const channel: StoryChannel = getSettings().general.storyChannel;
   const modeText = mode === 'voice' ? '台词' : mode === 'sound' ? '音效' : '台词 / 音效';
   clearGenProgress(mesid);
   const button = messageButton(mesid);

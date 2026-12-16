@@ -2356,9 +2356,16 @@
   line-height: 1.5;
 }
 
-/* ── 正文声波按钮（完全照小手机 ST-iPhonie/style.css 复刻） ────────────────
+/* ── 正文声波按钮（合并小手机 ST-iPhonie 原版五态 + 小手机-声波补丁精华） ──
    酒馆渲染消息时会把 class 改名成 custom-xxx，所以正文声波必须全部用属性选择器
-   [data-vv-play="1"] / [data-vv-bars] / [data-vv-bar]，绝不依赖 .vv-wave 类名！ */
+   [data-vv-play="1"] / [data-vv-bars] / [data-vv-bar]，绝不依赖 .vv-wave 类名！
+   状态区分：
+   - unbound（无音色）：斜体色 + 55% 透明 + 5 个小圆点
+   - ungenerated（有音色未生成）：正文色 + 48% 透明 + 5 根声波柱
+   - generating（生成中）：引号高亮色 + 交替呼吸缩放
+   - ready（已生成未播放）：引号高亮色 + 波正下方小圆点（::after 紧贴波底）
+   - playing（正在播放）：引号高亮色 + 错峰平滑波纹律动（仅 playing 开启 will-change）
+   - played（已播放）：下划线色 + 波正下方短横线（::after 紧贴波底） */
 [data-vv-play='1'],
 .mes_text [data-vv-play='1'],
 #chat .mes_text [data-vv-play='1'] {
@@ -2367,11 +2374,13 @@
   align-items: center !important;
   justify-content: center !important;
   vertical-align: middle !important;
-  width: calc(34px * var(--vv-ws)) !important;
-  height: calc(28px * var(--vv-ws)) !important;
-  min-height: calc(24px * var(--vv-ws)) !important;
+  /* 保留舒适的触控点击热区：只缩内层声波图形，不把按钮缩到手指点不中 */
+  width: auto !important;
+  min-width: max(28px, calc(34px * var(--vv-ws))) !important;
+  height: max(26px, calc(28px * var(--vv-ws))) !important;
+  min-height: 26px !important;
   margin: 0 2px !important;
-  padding: calc(3px * var(--vv-ws)) calc(4px * var(--vv-ws)) !important;
+  padding: 3px 4px !important;
   font: inherit;
   border: 0 !important;
   border-radius: 999px !important;
@@ -2380,7 +2389,7 @@
   cursor: pointer;
   touch-action: manipulation;
   color: var(--vv-wave-body, var(--SmartThemeBodyColor, currentColor)) !important;
-  transition: color 160ms, background 160ms;
+  transition: color 160ms, opacity 160ms;
 }
 
 html[data-vv-wave-color='custom'] [data-vv-play='1'],
@@ -2405,11 +2414,12 @@ html[data-vv-wave-color='custom'] #chat .mes_text [data-vv-play='1'][data-vv-sta
 
 [data-vv-bars],
 .mes_text [data-vv-bars] {
+  position: relative !important;
   display: inline-flex !important;
   align-items: center !important;
   justify-content: center !important;
   gap: calc(3px * var(--vv-ws)) !important;
-  width: calc(22px * var(--vv-ws)) !important;
+  width: calc(24.5px * var(--vv-ws)) !important;
   height: calc(20px * var(--vv-ws)) !important;
   flex: none !important;
   background: none !important;
@@ -2417,7 +2427,7 @@ html[data-vv-wave-color='custom'] #chat .mes_text [data-vv-play='1'][data-vv-sta
   border: 0 !important;
   padding: 0 !important;
   margin: 0 !important;
-  transition: transform 0.22s cubic-bezier(0.3, 1.6, 0.5, 1);
+  transition: transform 0.22s cubic-bezier(0.3, 1.6, 0.5, 1), opacity 160ms;
 }
 
 [data-vv-bar],
@@ -2435,53 +2445,76 @@ html[data-vv-wave-color='custom'] #chat .mes_text [data-vv-play='1'][data-vv-sta
   margin: 0 !important;
   padding: 0 !important;
   transform-origin: center;
+  transition: transform 120ms cubic-bezier(0.33, 0, 0.15, 1), opacity 160ms;
+  transition-delay: 0ms;
 }
 
 [data-vv-bar]:nth-child(2),
 .mes_text [data-vv-bar]:nth-child(2) {
   height: calc(15px * var(--vv-ws)) !important;
+  transition-delay: 8ms;
 }
 
 [data-vv-bar]:nth-child(3),
 .mes_text [data-vv-bar]:nth-child(3) {
   height: calc(20px * var(--vv-ws)) !important;
+  transition-delay: 16ms;
 }
 
 [data-vv-bar]:nth-child(4),
 .mes_text [data-vv-bar]:nth-child(4) {
   height: calc(13px * var(--vv-ws)) !important;
+  transition-delay: 24ms;
 }
 
 [data-vv-bar]:nth-child(5),
 .mes_text [data-vv-bar]:nth-child(5) {
   height: calc(7px * var(--vv-ws)) !important;
+  transition-delay: 32ms;
 }
 
+/* 无音色（未绑定）：斜体色 + 柔和透明 + 五个小圆点 */
 [data-vv-play='1'][data-vv-state='unbound'],
 .mes_text [data-vv-play='1'][data-vv-state='unbound'],
 #chat .mes_text [data-vv-play='1'][data-vv-state='unbound'] {
   color: var(--vv-wave-em, var(--SmartThemeEmColor, currentColor)) !important;
-  opacity: 0.6;
+  opacity: 0.55;
 }
 
 [data-vv-play='1'][data-vv-state='unbound'] [data-vv-bar],
 .mes_text [data-vv-play='1'][data-vv-state='unbound'] [data-vv-bar] {
-  height: calc(3px * var(--vv-ws)) !important;
-  flex-basis: calc(3px * var(--vv-ws)) !important;
-  width: calc(3px * var(--vv-ws)) !important;
+  height: max(2.2px, calc(3px * var(--vv-ws))) !important;
+  flex-basis: max(2.2px, calc(3px * var(--vv-ws))) !important;
+  width: max(2.2px, calc(3px * var(--vv-ws))) !important;
   border-radius: 50% !important;
 }
 
+/* 有音色但未生成：半透明正文色声波柱 */
 [data-vv-play='1'][data-vv-state='ungenerated'] [data-vv-bar],
 .mes_text [data-vv-play='1'][data-vv-state='ungenerated'] [data-vv-bar] {
-  opacity: 0.55;
+  opacity: 0.48;
 }
 
+/* 已生成完毕（未播放）：引号高亮色 + 波正下方小圆点（用 ::after 紧贴波底，不随缩放飘离） */
 [data-vv-play='1'][data-vv-state='ready'],
 .mes_text [data-vv-play='1'][data-vv-state='ready'],
 #chat .mes_text [data-vv-play='1'][data-vv-state='ready'] {
   color: var(--vv-wave-quote, var(--SmartThemeQuoteColor, currentColor)) !important;
-  background: radial-gradient(circle, currentColor 0 calc(1.6px * var(--vv-ws)), transparent calc(2px * var(--vv-ws))) center bottom 1px / calc(4px * var(--vv-ws)) calc(4px * var(--vv-ws)) no-repeat !important;
+  background: transparent !important;
+}
+
+[data-vv-play='1'][data-vv-state='ready'] [data-vv-bars]::after,
+.mes_text [data-vv-play='1'][data-vv-state='ready'] [data-vv-bars]::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: calc(100% + max(0.8px, calc(1.2px * var(--vv-ws))));
+  width: max(2.6px, calc(4px * var(--vv-ws)));
+  height: max(2.6px, calc(4px * var(--vv-ws)));
+  transform: translateX(-50%);
+  border-radius: 50%;
+  background: currentColor;
+  pointer-events: none;
 }
 
 [data-vv-play='1'][data-vv-state='playing'],
@@ -2506,8 +2539,10 @@ html[data-vv-wave-color='custom'] #chat .mes_text [data-vv-play='1'][data-vv-sta
   animation-delay: -0.5s;
 }
 
+/* 只有正在播放的几根柱子提前上图层，避免长聊天几百个波吃内存 */
 [data-vv-play='1'][data-vv-state='playing'] [data-vv-bar],
 .mes_text [data-vv-play='1'][data-vv-state='playing'] [data-vv-bar] {
+  will-change: transform;
   animation: vv-wave-play 0.72s ease-in-out infinite;
 }
 
@@ -2531,11 +2566,32 @@ html[data-vv-wave-color='custom'] #chat .mes_text [data-vv-play='1'][data-vv-sta
   animation-delay: -0.44s;
 }
 
+/* 已播放：下划线色 + 波正下方短横线（::after 紧贴波底） */
 [data-vv-play='1'][data-vv-state='played'],
 .mes_text [data-vv-play='1'][data-vv-state='played'],
 #chat .mes_text [data-vv-play='1'][data-vv-state='played'] {
   color: var(--vv-wave-under, var(--SmartThemeUnderlineColor, currentColor)) !important;
-  background: linear-gradient(currentColor, currentColor) center bottom 2px / calc(16px * var(--vv-ws)) max(1px, calc(2px * var(--vv-ws))) no-repeat !important;
+  background: transparent !important;
+}
+
+[data-vv-play='1'][data-vv-state='played'] [data-vv-bars]::after,
+.mes_text [data-vv-play='1'][data-vv-state='played'] [data-vv-bars]::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: calc(100% + max(0.8px, calc(1.2px * var(--vv-ws))));
+  width: calc(16px * var(--vv-ws));
+  height: max(1px, calc(2px * var(--vv-ws)));
+  transform: translateX(-50%);
+  border-radius: 1px;
+  background: currentColor;
+  pointer-events: none;
+}
+
+/* 自定义单色模式下，已播放态微降不透明度，与已生成未播（100%+圆点）区分更明显 */
+html[data-vv-wave-color='custom'] [data-vv-play='1'][data-vv-state='played'] [data-vv-bars],
+html[data-vv-wave-color='custom'] .mes_text [data-vv-play='1'][data-vv-state='played'] [data-vv-bars] {
+  opacity: 0.78;
 }
 
 /* 隐藏楼层默认显示 CC 按钮 */
@@ -2709,11 +2765,19 @@ html[data-vv-wave-color='custom'] #chat .mes_text [data-vv-play='1'][data-vv-sta
   }
 }
 
-/* 关掉律动动画：柱子不动（省电 / 看不惯） */
+/* 关掉律动动画或系统开启减少动态效果：柱子不动（省电 / 看不惯） */
 [data-vv-play='1'][data-vv-still='1'] [data-vv-bar],
 .mes_text [data-vv-play='1'][data-vv-still='1'] [data-vv-bar] {
   animation: none !important;
-  transition: none;
+  transition: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-vv-play='1'] [data-vv-bar],
+  .mes_text [data-vv-play='1'] [data-vv-bar] {
+    animation: none !important;
+    transition: none !important;
+  }
 }
 
 /* 长列表虚拟化：屏幕外的行不参与布局和绘制（横向窗口/分页是另一层保险）。
