@@ -29,10 +29,10 @@ const ENTRY_NAME = '台词标注规则';
 const STORY_ENTRY_NAME = '这一楼的正文';
 const AFTER_ENTRY_NAME = '正文后的要求';
 const PICK_PRESET_NAME = 'voice 挑音色';
-const MAX_BRIEF = 12000;
-/** 柏宝绘 brief 上限 4000 字，因此走柏宝绘时按 3500 字切块；走 ST-API 直连时无需切碎，单次可发整楼 */
+/** 柏宝绘 brief 上限 4000 字，因此仅在走柏宝绘时按 3500 字切块；走 ST-API 直连时不设字数上限、整楼直发 */
 const CHUNK_BAIBAI = 3500;
-const CHUNK_STAPI = 24000;
+/** 长文本文字标注请求（如数万字长楼）的最低超时保护：至少 3 分钟 */
+const MIN_LLM_TIMEOUT_MS = 180000;
 
 interface BaiBaiImage {
   apiVersion?: number;
@@ -142,6 +142,7 @@ async function callStApiChat(messages: ChatMessage[]): Promise<{ text: string; c
   }
 
   const base = profile.url.trim().replace(/\/+$/, '');
+  const llmTimeoutMs = Math.max(Number(general.timeoutMs) || 60000, MIN_LLM_TIMEOUT_MS);
 
   // 1) Anthropic 官方接口
   if (isAnthropicUrl(base)) {
@@ -150,6 +151,7 @@ async function callStApiChat(messages: ChatMessage[]): Promise<{ text: string; c
     const chatMsgs = messages.filter((m) => m.role !== 'system').map((m) => ({ role: m.role, content: m.content }));
     const res = await request(endpoint, {
       method: 'POST',
+      timeoutMs: llmTimeoutMs,
       headers: {
         'Content-Type': 'application/json',
         'x-api-key': profile.key,
@@ -158,7 +160,7 @@ async function callStApiChat(messages: ChatMessage[]): Promise<{ text: string; c
       },
       body: JSON.stringify({
         model,
-        max_tokens: 4096,
+        max_tokens: 16384,
         ...(systemText ? { system: systemText } : {}),
         messages: chatMsgs.length ? chatMsgs : [{ role: 'user', content: '' }],
       }),
@@ -185,6 +187,7 @@ async function callStApiChat(messages: ChatMessage[]): Promise<{ text: string; c
       .map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] }));
     const res = await request(endpoint, {
       method: 'POST',
+      timeoutMs: llmTimeoutMs,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         ...(systemText ? { systemInstruction: { parts: [{ text: systemText }] } } : {}),
@@ -205,6 +208,7 @@ async function callStApiChat(messages: ChatMessage[]): Promise<{ text: string; c
   const endpoint = normalizeOpenAIEndpoint(base);
   const res = await request(endpoint, {
     method: 'POST',
+    timeoutMs: llmTimeoutMs,
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${profile.key}`,
@@ -360,7 +364,6 @@ export async function annotateReply(
   if (!useStApi && !bridge?.generateText) throw new Error('没找到柏宝绘（百宝汇）的接口：请先启用柏宝绘扩展，或在设置里切换到「API 管理自定义」');
   const text = String(story || '').trim();
   if (!text) throw new Error('这一楼没有正文可标');
-  if (text.length > MAX_BRIEF * 2) throw new Error('这一楼太长了（超过 24000 字），建议拆楼再标');
 
   const mode = options.mode || 'both';
   const format = options.format || activeDialogueFormat();
@@ -375,7 +378,8 @@ export async function annotateReply(
     if (!presetId) throw new Error('柏宝绘的文字预设接口不可用（版本太旧？需要 0.6.0+）');
   }
 
-  const chunks = chunkStory(forModel, useStApi ? CHUNK_STAPI : CHUNK_BAIBAI);
+  // 走 ST-API 直连时不设字数上限、不切块（直接整楼发给模型）；仅柏宝绘受 brief 4000 字限制才切块
+  const chunks = useStApi ? [forModel] : chunkStory(forModel, CHUNK_BAIBAI);
   const replies: string[] = [];
   let channel: string = targetChannel;
   let model = '';
