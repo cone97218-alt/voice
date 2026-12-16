@@ -251,11 +251,6 @@ const stApiModelOptions = computed(() => {
   return out;
 });
 
-function onStoryChannelChange(value: string): void {
-  patch('storyChannel', value);
-  if (value === 'stapi') refreshStApiProfiles(true);
-}
-
 function onSelectStApiProfile(id: string): void {
   const picked = stApiProfiles.value.find((p) => p.id === id);
   const nextModel = picked ? (picked.model || picked.favModels[0] || picked.models[0] || '') : '';

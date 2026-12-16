@@ -1,4 +1,5 @@
-import { currentCardId, getSTContext, hostDocument, hostWindow } from './env';
+import { currentCardId, currentChatId, getSTContext, hostDocument, hostWindow } from './env';
+import { applyAudioGain } from './audio';
 import { activeDialogueFormat, getSettings, updateSettings, type RoleBinding, type StoryChannel } from './settings';
 import { escapeHTML, knownFormats, dialogueProblems, parseDialogue, plainDialogue, tagRangeOf, translationShownBefore, type DialogueLine } from './protocol';
 import { ensureBuiltinSounds, findSounds, listSounds, parseSounds, pickSound, resolveSoundBlob, variation, type SoundTag } from './sounds';
@@ -39,6 +40,7 @@ const generating = new Set<string>();
 let playingKey = '';
 let audio: HTMLAudioElement | null = null;
 let audioUrl = '';
+let audioGainCleanup: (() => void) | null = null;
 /** 每次"要播"就 +1：await 回来的人先比对，过期的就不建音轨了 */
 let playToken = 0;
 
@@ -459,6 +461,14 @@ function cssEscape(value: string): string {
 
 function stopAudio(): void {
   playToken++;
+  if (audioGainCleanup) {
+    try {
+      audioGainCleanup();
+    } catch {
+      /* ignore */
+    }
+    audioGainCleanup = null;
+  }
   if (audio) {
     try {
       audio.pause();
@@ -536,9 +546,9 @@ async function playLine(button: HTMLElement): Promise<void> {
     }
     audioUrl = URL.createObjectURL(blob);
     audio = new Audio(audioUrl);
-    // 角色音量是**播放增益**（和小手机一致），不进引擎参数、不影响缓存
+    // 角色音量是**播放增益**（0.2–2.0，走 Web Audio GainNode 真正支持放大与手机端生效）
     const gain = Number(findRole(line.role)?.volume ?? 1);
-    audio.volume = Number.isFinite(gain) && gain > 0 ? Math.min(1, gain) : 1;
+    audioGainCleanup = applyAudioGain(audio, Number.isFinite(gain) && gain > 0 ? gain : 1);
     playingKey = key;
     setState(key, 'playing');
     // 播这一句的时候，同步触发上一句到本句之间的音效/氛围音（照小手机 host-sounds.js，60 秒内同标签不重复）
@@ -1288,6 +1298,7 @@ let session: Session | null = null;
 let sessionToken = 0;
 let sessionAudio: HTMLAudioElement | null = null;
 let sessionUrl = '';
+let sessionGainCleanup: (() => void) | null = null;
 let sessionResolve: ((ok: boolean) => void) | null = null;
 
 function sessionAlive(token: number): boolean {
@@ -1297,6 +1308,14 @@ function sessionAlive(token: number): boolean {
 function clearSessionAudio(finished = false): void {
   const resolve = sessionResolve;
   sessionResolve = null;
+  if (sessionGainCleanup) {
+    try {
+      sessionGainCleanup();
+    } catch {
+      /* ignore */
+    }
+    sessionGainCleanup = null;
+  }
   if (sessionAudio) {
     try {
       sessionAudio.onended = null;
@@ -1445,7 +1464,7 @@ function playBlobInSession(blob: Blob, gain: number): Promise<boolean> {
     sessionUrl = URL.createObjectURL(blob);
     const track = new Audio(sessionUrl);
     sessionAudio = track;
-    track.volume = Math.min(1, Math.max(0, gain));
+    sessionGainCleanup = applyAudioGain(track, gain);
     track.onended = () => {
       if (!audio) setAmbienceDuck(false);
       clearSessionAudio(true);
@@ -2330,8 +2349,9 @@ async function ensureSpeakerRoles(
   const settings = getSettings();
   const rows = [...settings.roles];
   const engine = mostUsedEngine();
+  const chatId = currentChatId();
   const cardId = currentCardId();
-  const scope: RoleBinding['scope'] = cardId ? 'role' : 'global';
+  const scope: RoleBinding['scope'] = chatId ? 'chat' : cardId ? 'role' : 'global';
   let created = 0;
   const missing: string[] = [];
   for (const name of names) {
@@ -2343,7 +2363,7 @@ async function ensureSpeakerRoles(
         alias: '',
         scope,
         cardId: scope === 'role' ? cardId : '',
-        chatId: '',
+        chatId: scope === 'chat' ? chatId : '',
         engine,
         model: '',
         voice: '',

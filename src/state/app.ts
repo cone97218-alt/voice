@@ -1,4 +1,5 @@
 import { reactive } from 'vue';
+import { applyAudioGain } from '@/core/audio';
 import type { CacheStats } from '@/core/cache';
 import type { LedgerDay } from '@/core/ledger';
 import type { QueueStats } from '@/core/queue';
@@ -105,8 +106,17 @@ export function toast(kind: 'info' | 'success' | 'warning' | 'error', message: s
 
 let current: HTMLAudioElement | null = null;
 let currentUrl = '';
+let currentGainCleanup: (() => void) | null = null;
 
 export function stopAudio(): void {
+  if (currentGainCleanup) {
+    try {
+      currentGainCleanup();
+    } catch {
+      /* ignore */
+    }
+    currentGainCleanup = null;
+  }
   if (current) {
     try {
       current.pause();
@@ -126,12 +136,13 @@ export function stopAudio(): void {
   app.playing = '';
 }
 
-export async function playBlob(blob: Blob, id = 'preview'): Promise<void> {
+export async function playBlob(blob: Blob, id = 'preview', volume = 1): Promise<void> {
   stopAudio();
   const url = URL.createObjectURL(blob);
   currentUrl = url;
   const audio = new Audio(url);
   current = audio;
+  currentGainCleanup = applyAudioGain(audio, volume);
   app.playing = id;
   audio.onended = () => {
     if (app.playing === id) stopAudio();

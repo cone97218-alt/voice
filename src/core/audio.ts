@@ -159,3 +159,68 @@ export async function durationOf(blob: Blob): Promise<number> {
     }
   }
 }
+
+/* ── 真实增益播放（Web Audio GainNode，支持 0.2–2.0 放大与移动端生效） ── */
+
+let sharedGainCtx: AudioContext | null = null;
+
+function getGainContext(): AudioContext | null {
+  try {
+    if (sharedGainCtx && sharedGainCtx.state !== 'closed') return sharedGainCtx;
+    const Ctor = window.AudioContext || (window as any).webkitAudioContext;
+    if (typeof Ctor !== 'function') return null;
+    sharedGainCtx = new Ctor() as AudioContext;
+    return sharedGainCtx;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 给 HTMLAudioElement 挂载真实增益（支持 >1.0 的放大，也绕开 iOS/移动端 audio.volume 只读限制）。
+ * 返回清理函数，在停止/结束播放时调用以断开节点防内存泄漏。
+ */
+export function applyAudioGain(el: HTMLAudioElement, rawGain: number): () => void {
+  const gain = Number.isFinite(rawGain) && rawGain >= 0 ? Math.min(2.5, Math.max(0, rawGain)) : 1;
+  // 默认 100% 音量直接原样播，不额外建 AudioNode
+  if (Math.abs(gain - 1) < 0.01) {
+    try {
+      el.volume = 1;
+    } catch {
+      /* ignore */
+    }
+    return () => undefined;
+  }
+  const ctx = getGainContext();
+  if (ctx) {
+    try {
+      if (ctx.state === 'suspended') void ctx.resume().catch(() => undefined);
+      const source = ctx.createMediaElementSource(el);
+      const node = ctx.createGain();
+      node.gain.value = gain;
+      source.connect(node);
+      node.connect(ctx.destination);
+      try {
+        el.volume = 1;
+      } catch {
+        /* ignore */
+      }
+      return () => {
+        try {
+          source.disconnect();
+          node.disconnect();
+        } catch {
+          /* ignore */
+        }
+      };
+    } catch {
+      /* 回退到原生 volume */
+    }
+  }
+  try {
+    el.volume = Math.min(1, Math.max(0, gain));
+  } catch {
+    /* ignore */
+  }
+  return () => undefined;
+}

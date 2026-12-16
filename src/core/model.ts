@@ -1,4 +1,4 @@
-import { getSTContext, hostWindow } from './env';
+import { getSTContext } from './env';
 import { request } from './http';
 import { maskExtraBlocks, stripExtraText } from './outgoing';
 import { activeDialogueFormat, getSettings, type StoryChannel } from './settings';
@@ -22,46 +22,8 @@ import { applyPlan } from './protocol';
  * 模型只回「原句 ⇒ 标签」的行，`applyPlan()` 拿原句精确匹配插回正文。
  */
 
-const PRESET_NAME = 'voice 台词标注';
-/** v0.3.8 之前叫这个名字：老用户库里已经有一份，改个名继续用，不另建一份 */
-const LEGACY_PRESET_NAME = 'voice 配音标注';
-const ENTRY_NAME = '台词标注规则';
-const STORY_ENTRY_NAME = '这一楼的正文';
-const AFTER_ENTRY_NAME = '正文后的要求';
-const PICK_PRESET_NAME = 'voice 挑音色';
-/** 柏宝绘 brief 上限 4000 字，因此仅在走柏宝绘时按 3500 字切块；走 ST-API 直连时不设字数上限、整楼直发 */
-const CHUNK_BAIBAI = 3500;
 /** 长文本文字标注请求（如数万字长楼）的最低超时保护：至少 3 分钟 */
 const MIN_LLM_TIMEOUT_MS = 180000;
-
-interface BaiBaiImage {
-  apiVersion?: number;
-  listTextPresets?: () => Array<{ id: string; name: string; builtin?: boolean; output?: string }>;
-  createTextPreset?: (name?: string, baseId?: string) => any;
-  saveTextPreset?: (preset: any, options?: { activate?: boolean }) => any;
-  getTextPreset?: (id: string) => any;
-  generateText?: (request: { presetId: string; brief: string; seed?: number; channel?: 'sub' | 'main' }) => Promise<{
-    text: string;
-    channel?: string;
-    model?: string;
-  }>;
-}
-
-interface PresetEntry {
-  id: string;
-  name: string;
-  enabled: boolean;
-  role: 'system' | 'user';
-  kind: 'text';
-  content: string;
-  builtin: boolean;
-}
-
-function api(): BaiBaiImage | null {
-  const host = hostWindow as any;
-  const found = host.STBaiBaiImage || (host.parent && host.parent.STBaiBaiImage);
-  return found && typeof found.generateText === 'function' ? (found as BaiBaiImage) : null;
-}
 
 export interface StApiProfile {
   id: string;
@@ -241,62 +203,6 @@ export function modelReady(): boolean {
   return !!(p && p.url && p.key);
 }
 
-/** 标注预设的条目：规则（system）+ 正文（user，`{{request}}` 会被 brief 填上）+ 正文后的要求 */
-function annotationEntries(system: string, afterStory: string): PresetEntry[] {
-  const entries: PresetEntry[] = [
-    { id: 'voice_annotate', name: ENTRY_NAME, enabled: true, role: 'system', kind: 'text', content: system, builtin: false },
-    { id: 'voice_story', name: STORY_ENTRY_NAME, enabled: true, role: 'user', kind: 'text', content: '{{request}}', builtin: false },
-  ];
-  if (afterStory.trim()) {
-    entries.push({ id: 'voice_after', name: AFTER_ENTRY_NAME, enabled: true, role: 'user', kind: 'text', content: afterStory, builtin: false });
-  }
-  return entries;
-}
-
-function sameEntries(current: any, wanted: PresetEntry[]): boolean {
-  if (!Array.isArray(current) || current.length !== wanted.length) return false;
-  return JSON.stringify(current.map((entry: any) => [entry?.id, entry?.name, entry?.role, entry?.content, entry?.enabled])) ===
-    JSON.stringify(wanted.map((entry) => [entry.id, entry.name, entry.role, entry.content, entry.enabled]));
-}
-
-/**
- * 找到（或建一个）只有我们这几条 entry 的文字预设。
- * 老版本没有 `getTextPreset` 时，拿列表里那条记录整份写回。
- */
-function ensurePreset(name: string, legacyName: string, entries: PresetEntry[]): string | null {
-  const bridge = api();
-  if (!bridge?.listTextPresets || !bridge.createTextPreset || !bridge.saveTextPreset) return null;
-  try {
-    const list = bridge.listTextPresets() || [];
-    const found = list.find((preset) => preset.name === name) || list.find((preset) => preset.name === legacyName);
-    if (found) {
-      const detail = bridge.getTextPreset?.(found.id);
-      if (sameEntries(detail?.entries, entries)) return found.id;
-      if (detail) {
-        detail.name = name;
-        detail.entries = entries;
-        bridge.saveTextPreset(detail, { activate: false });
-        return found.id;
-      }
-      try {
-        bridge.saveTextPreset({ ...found, name, entries }, { activate: false });
-      } catch (error) {
-        console.warn('[voice] 更新文字预设失败（音效白名单可能是旧的）', error);
-      }
-      return found.id;
-    }
-    const base = list.find((preset) => preset.builtin)?.id;
-    const created = bridge.createTextPreset(name, base);
-    if (!created?.id) return null;
-    created.entries = entries;
-    bridge.saveTextPreset(created, { activate: false });
-    return String(created.id);
-  } catch (error) {
-    console.warn('[voice] 建文字预设失败', error);
-    return null;
-  }
-}
-
 /** 去掉模型爱加的代码围栏和前言（带箭头的标注行不能误删） */
 function clean(raw: string): string {
   let text = String(raw || '').trim();
@@ -307,35 +213,6 @@ function clean(raw: string): string {
     text = text.replace(/^[^\n]*\n+/, '');
   }
   return text.trim();
-}
-
-/** 正文太长时按段落 / 句子切块 */
-function chunkStory(text: string, limit = CHUNK_BAIBAI): string[] {
-  const source = String(text || '').trim();
-  if (source.length <= limit) return source ? [source] : [];
-  const pieces: string[] = [];
-  let buffer = '';
-  const push = () => {
-    if (buffer.trim()) pieces.push(buffer);
-    buffer = '';
-  };
-  for (const paragraph of source.split(/\n{2,}/)) {
-    if (paragraph.length > limit) {
-      for (const sentence of paragraph.split(/(?<=[。！？!?…\n])/)) {
-        if (buffer.length + sentence.length > limit) push();
-        if (sentence.length > limit) {
-          for (let at = 0; at < sentence.length; at += limit) pieces.push(sentence.slice(at, at + limit));
-        } else {
-          buffer += sentence;
-        }
-      }
-      continue;
-    }
-    if (buffer.length + paragraph.length + 2 > limit) push();
-    buffer += `${buffer ? '\n\n' : ''}${paragraph}`;
-  }
-  push();
-  return pieces.length ? pieces : [source.slice(0, limit)];
 }
 
 export interface AnnotateResult {

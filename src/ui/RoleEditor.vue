@@ -96,7 +96,7 @@ async function preview(): Promise<void> {
       text: previewText.value,
       emotion: draft.useTestLine ? draft.testEmotion : '',
     });
-    await playBlob(blob, draft.id || 'preview');
+    await playBlob(blob, draft.id || 'preview', draft.volume);
   } catch (error) {
     toast('error', error instanceof Error ? error.message : String(error));
   } finally {

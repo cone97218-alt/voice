@@ -123,15 +123,16 @@ const filtered = computed(() => {
 });
 
 function blank(): RoleBinding {
+  const chatId = currentChatId();
   const cardId = currentCardId();
-  const scope: RoleScope = cardId ? 'role' : 'global';
+  const scope: RoleScope = chatId ? 'chat' : cardId ? 'role' : 'global';
   return {
     id: `role_${Date.now().toString(36)}`,
     name: currentCharacterName() || '',
     alias: '',
     scope,
     cardId: scope === 'role' ? cardId : '',
-    chatId: '',
+    chatId: scope === 'chat' ? chatId : '',
     engine: 'fish',
     model: '',
     voice: '',
@@ -248,7 +249,7 @@ async function previewRow(role: RoleBinding): Promise<void> {
       volume: role.volume,
       text: (role.useTestLine && role.testLine.trim()) || testLineFor(role.language, settings.value.general.testLines),
     });
-    await playBlob(blob, role.id);
+    await playBlob(blob, role.id, role.volume);
   } catch (error) {
     toast('error', error instanceof Error ? error.message : String(error));
   } finally {
