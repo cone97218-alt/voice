@@ -119,22 +119,21 @@ function isGoogleGeminiUrl(url: string): boolean {
   }
 }
 
-/** 直接使用 ST-API（API 管理）中勾选的渠道与模型发起文字请求（不依赖柏宝绘） */
+/** 直接使用 ST-API（API 管理）中勾选的渠道与模型发起文字请求（未选时回落第一条可用渠道） */
 async function callStApiChat(messages: ChatMessage[]): Promise<{ text: string; channel: string; model: string }> {
   const general = getSettings().general;
   const profiles = listStApiProfiles();
   if (!profiles.length) {
-    throw new Error('未检测到 ST-API（API 管理）里的渠道：请先在 API 管理中添加渠道，或在设置里改回柏宝绘通道');
+    throw new Error('未检测到 ST-API（API 管理）里的渠道：请先在 ST-API 中添加渠道');
   }
-  const profile = profiles.find((p) => p.id === general.storyApiProfileId);
-  if (!profile) {
-    throw new Error('还没勾选 API 管理里的渠道：请去「设置 → 正文配音 → API 渠道」勾选一个渠道');
-  }
+  const profile =
+    (general.storyApiProfileId ? profiles.find((p) => p.id === general.storyApiProfileId) : null) ||
+    profiles[0];
   if (!profile.url) {
     throw new Error(`渠道「${profile.name}」没有配置接口地址（URL）`);
   }
   if (!profile.key) {
-    throw new Error(`渠道「${profile.name}」没有明文密钥（仅托管在酒馆加密槽的渠道暂无法直连，请选带密钥的渠道或在 API 管理中补填密钥）`);
+    throw new Error(`渠道「${profile.name}」没有明文密钥（仅托管在酒馆加密槽的渠道暂无法直连，请选带密钥的渠道或在 ST-API 中补填密钥）`);
   }
   const model = (general.storyApiModel || profile.model || profile.favModels[0] || profile.models[0] || '').trim();
   if (!model) {
@@ -235,11 +234,11 @@ async function callStApiChat(messages: ChatMessage[]): Promise<{ text: string; c
 
 export function modelReady(): boolean {
   const general = getSettings().general;
-  if (general.storyChannel === 'stapi') {
-    const p = listStApiProfiles().find((item) => item.id === general.storyApiProfileId);
-    return !!(p && p.url && p.key);
-  }
-  return !!api();
+  const profiles = listStApiProfiles();
+  const p =
+    (general.storyApiProfileId ? profiles.find((item) => item.id === general.storyApiProfileId) : null) ||
+    profiles[0];
+  return !!(p && p.url && p.key);
 }
 
 /** 标注预设的条目：规则（system）+ 正文（user，`{{request}}` 会被 brief 填上）+ 正文后的要求 */
@@ -358,10 +357,6 @@ export async function annotateReply(
   story: string,
   options: { format?: string; channel?: StoryChannel; soundNames?: string[]; mode?: 'voice' | 'sound' | 'both' } = {},
 ): Promise<AnnotateResult> {
-  const targetChannel: StoryChannel = options.channel || getSettings().general.storyChannel || 'sub';
-  const useStApi = targetChannel === 'stapi';
-  const bridge = useStApi ? null : api();
-  if (!useStApi && !bridge?.generateText) throw new Error('没找到柏宝绘（百宝汇）的接口：请先启用柏宝绘扩展，或在设置里切换到「API 管理自定义」');
   const text = String(story || '').trim();
   if (!text) throw new Error('这一楼没有正文可标');
 
@@ -372,45 +367,18 @@ export async function annotateReply(
   const parts = await annotationRules(forModel, mode);
   if (!parts.system.trim()) throw new Error('提示词页里一块启用的都没有：先去把「任务」那块打开');
   const system = parts.system;
-  let presetId: string | null = null;
-  if (!useStApi) {
-    presetId = ensurePreset(PRESET_NAME, LEGACY_PRESET_NAME, annotationEntries(system, parts.afterStory));
-    if (!presetId) throw new Error('柏宝绘的文字预设接口不可用（版本太旧？需要 0.6.0+）');
-  }
 
-  // 走 ST-API 直连时不设字数上限、不切块（直接整楼发给模型）；仅柏宝绘受 brief 4000 字限制才切块
-  const chunks = useStApi ? [forModel] : chunkStory(forModel, CHUNK_BAIBAI);
-  const replies: string[] = [];
-  let channel: string = targetChannel;
-  let model = '';
-  for (let i = 0; i < chunks.length; i += 1) {
-    const chunk = chunks[i];
-    const isContinuation = chunks.length > 1 && i > 0;
-    const chunkNote = isContinuation
-      ? '\n\n（注意：这是长楼层的后续分段，不要再输出无锚点的开头 <ambience>，仅在正文确实切换场景时用「正文原句 ⇒ <ambience>名字</ambience>」标注。）'
-      : '';
-    if (useStApi) {
-      const msgs: ChatMessage[] = [
-        { role: 'system', content: system },
-        { role: 'user', content: chunk },
-      ];
-      const after = (parts.afterStory.trim() + chunkNote).trim();
-      if (after) msgs.push({ role: 'user', content: after });
-      const result = await callStApiChat(msgs);
-      replies.push(clean(result.text || ''));
-      channel = result.channel;
-      model = result.model;
-    } else {
-      const result = await bridge!.generateText!({
-        presetId: presetId!,
-        brief: isContinuation ? `${chunk}${chunkNote}` : chunk,
-        channel: targetChannel === 'main' ? 'main' : 'sub',
-      });
-      replies.push(clean(result?.text || ''));
-      channel = String(result?.channel || channel);
-      model = String(result?.model || model);
-    }
-  }
+  // 统一走 ST-API，不设字数上限、整楼直发
+  const msgs: ChatMessage[] = [
+    { role: 'system', content: system },
+    { role: 'user', content: forModel },
+  ];
+  const after = parts.afterStory.trim();
+  if (after) msgs.push({ role: 'user', content: after });
+  const result = await callStApiChat(msgs);
+  const replies: string[] = [clean(result.text || '')];
+  const channel: string = result.channel;
+  const model: string = result.model;
   const reply = replies.join('\n').trim();
   if (!reply) throw new Error('模型没有返回内容');
   // 模型按要求对纯旁白/无音效楼层返回「无」：视为正常 0 条，不报错
@@ -470,34 +438,18 @@ export function formatPickBrief(roles: VoicePickRole[], candidates: VoicePickCan
 export async function pickVoicesBatchWithAI(
   roles: VoicePickRole[],
   candidates: VoicePickCandidate[],
-  options: { channel?: StoryChannel } = {},
+  _options: { channel?: StoryChannel } = {},
 ): Promise<Map<string, { index: number; reason: string }>> {
   const out = new Map<string, { index: number; reason: string }>();
-  const targetChannel: StoryChannel = options.channel || getSettings().general.storyChannel || 'sub';
-  const useStApi = targetChannel === 'stapi';
-  const bridge = useStApi ? null : api();
-  if (!useStApi && !bridge?.generateText) throw new Error('没找到柏宝绘的接口：请先启用柏宝绘扩展，或在设置里切换到「API 管理自定义」');
   if (!roles.length || !candidates.length) return out;
   const { loadPickPrompt } = await import('./prompts');
   const systemPrompt = loadPickPrompt();
   const brief = formatPickBrief(roles, candidates);
-  let rawText = '';
-  if (useStApi) {
-    const result = await callStApiChat([
-      { role: 'system', content: systemPrompt },
-      { role: 'user', content: brief },
-    ]);
-    rawText = result.text || '';
-  } else {
-    const entries: PresetEntry[] = [
-      { id: 'voice_pick_rule', name: '挑音色规则', enabled: true, role: 'system', kind: 'text', content: systemPrompt, builtin: false },
-      { id: 'voice_pick_ask', name: '角色与候选', enabled: true, role: 'user', kind: 'text', content: '{{request}}', builtin: false },
-    ];
-    const presetId = ensurePreset(PICK_PRESET_NAME, PICK_PRESET_NAME, entries);
-    if (!presetId) throw new Error('柏宝绘的文字预设接口不可用（版本太旧？需要 0.6.0+）');
-    const result = await bridge!.generateText!({ presetId, brief, channel: targetChannel === 'main' ? 'main' : 'sub' });
-    rawText = result?.text || '';
-  }
+  const result = await callStApiChat([
+    { role: 'system', content: systemPrompt },
+    { role: 'user', content: brief },
+  ]);
+  const rawText = result.text || '';
   const body = clean(rawText).replace(/<think(?:ing)?>[\s\S]*?<\/think(?:ing)?>/gi, '').trim();
   const roleNames = roles.map((r) => r.name);
 

@@ -303,7 +303,7 @@ export function defaultSettings(): Settings {
         play: true,
         stopAmbience: true,
       },
-      storyChannel: 'sub',
+      storyChannel: 'stapi',
       storyApiProfileId: '',
       storyApiModel: '',
       stripVoice: true,
@@ -414,7 +414,7 @@ export function normalize(value: Partial<Settings> | null | undefined): Settings
   general.sfxVolume = Math.min(1, Math.max(0, Number(general.sfxVolume) || 0));
   general.ambienceVolume = Math.min(1, Math.max(0, Number(general.ambienceVolume) || 0));
   general.waveMotion = general.waveMotion !== false;
-  general.storyChannel = general.storyChannel === 'main' ? 'main' : general.storyChannel === 'stapi' ? 'stapi' : 'sub';
+  general.storyChannel = 'stapi';
   general.storyApiProfileId = String(general.storyApiProfileId || '').trim();
   general.storyApiModel = String(general.storyApiModel || '').trim();
   general.stripVoice = general.stripVoice !== false;

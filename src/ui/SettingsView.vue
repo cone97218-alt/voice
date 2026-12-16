@@ -213,7 +213,10 @@ function refreshStApiProfiles(silent = true): void {
 }
 
 const selectedStApiProfile = computed<StApiProfile | null>(
-  () => stApiProfiles.value.find((p) => p.id === settings.value.general.storyApiProfileId) || null,
+  () =>
+    stApiProfiles.value.find((p) => p.id === settings.value.general.storyApiProfileId) ||
+    stApiProfiles.value[0] ||
+    null,
 );
 
 const stApiProfileOptions = computed(() =>
@@ -854,70 +857,54 @@ function resetAll(): void {
       
 
       <div class="vv-set-row is-inline">
-        <div class="vv-set-text"><span>走哪条 API</span><small>可选柏宝绘通道，或直接从 API 管理（ST-API）自定义勾选</small></div>
-        <SheetSelect
-          title="API 通道"
-          :model-value="settings.general.storyChannel"
-          :options="[
-            { value: 'sub', label: '柏宝绘副 API', hint: '默认；没配会报错，不会偷偷用主 API' },
-            { value: 'main', label: '酒馆主 API', hint: '走柏宝绘调酒馆主模型，不套预设状态栏' },
-            { value: 'stapi', label: 'API 管理自定义', hint: '从 ST-API（API 管理）自选渠道与模型，不依赖柏宝绘' },
-          ]"
-          @update="onStoryChannelChange"
-        />
+        <div class="vv-set-text">
+          <span>ST-API 渠道</span>
+          <small v-if="stApiProfiles.length">仅读取 ST-API（API 管理）已保存的渠道</small>
+          <small v-else style="color: var(--vv-danger)">未读到渠道：请确认已启用 ST-API 并添加渠道，再点右侧刷新</small>
+        </div>
+        <div style="display: flex; align-items: center; gap: 6px; min-width: 0">
+          <SheetSelect
+            v-if="stApiProfiles.length"
+            title="勾选 ST-API 渠道"
+            placeholder="点击选择渠道…"
+            :model-value="selectedStApiProfile?.id || ''"
+            :options="stApiProfileOptions"
+            @update="onSelectStApiProfile"
+          />
+          <button
+            type="button"
+            class="vv-btn is-tiny is-icon"
+            title="重新读取 ST-API 渠道列表"
+            @click="refreshStApiProfiles(false)"
+          >
+            <Icon name="refresh" :size="12" />
+          </button>
+        </div>
       </div>
 
-      <template v-if="settings.general.storyChannel === 'stapi'">
-        <div class="vv-set-row is-inline is-child">
-          <div class="vv-set-text">
-            <span>API 渠道</span>
-            <small v-if="stApiProfiles.length">从 ST-API（API 管理）已保存的渠道里勾选</small>
-            <small v-else style="color: var(--vv-danger)">未读到渠道：请确认已启用 ST-API 并添加渠道，再点右侧刷新</small>
-          </div>
-          <div style="display: flex; align-items: center; gap: 6px; min-width: 0">
-            <SheetSelect
-              v-if="stApiProfiles.length"
-              title="勾选 API 渠道"
-              placeholder="点击选择渠道…"
-              :model-value="settings.general.storyApiProfileId"
-              :options="stApiProfileOptions"
-              @update="onSelectStApiProfile"
-            />
-            <button
-              type="button"
-              class="vv-btn is-tiny is-icon"
-              title="重新读取 ST-API 渠道列表"
-              @click="refreshStApiProfiles(false)"
-            >
-              <Icon name="refresh" :size="12" />
-            </button>
-          </div>
+      <div v-if="selectedStApiProfile" class="vv-set-row is-column is-child">
+        <div class="vv-set-text">
+          <span>使用模型</span>
+          <small>可从该渠道模型列表勾选，或直接手动输入模型名（留空则用渠道默认模型）</small>
         </div>
-
-        <div v-if="selectedStApiProfile" class="vv-set-row is-column is-child">
-          <div class="vv-set-text">
-            <span>使用模型</span>
-            <small>可从该渠道模型列表勾选，或直接手动输入模型名（留空则用渠道默认模型）</small>
-          </div>
-          <div style="display: flex; align-items: center; gap: 6px; width: 100%; flex-wrap: wrap">
-            <SheetSelect
-              v-if="stApiModelOptions.length"
-              title="选择模型"
-              placeholder="从列表勾选…"
-              :model-value="settings.general.storyApiModel"
-              :options="stApiModelOptions"
-              @update="(value) => patch('storyApiModel', value)"
-            />
-            <input
-              class="vv-input"
-              style="flex: 1 1 160px; min-width: 0"
-              :value="settings.general.storyApiModel"
-              :placeholder="selectedStApiProfile.model || '例如 gpt-4o-mini / gemini-2.5-flash'"
-              @change="patch('storyApiModel', ($event.target as HTMLInputElement).value.trim())"
-            />
-          </div>
+        <div style="display: flex; align-items: center; gap: 6px; width: 100%; flex-wrap: wrap">
+          <SheetSelect
+            v-if="stApiModelOptions.length"
+            title="选择模型"
+            placeholder="从列表勾选…"
+            :model-value="settings.general.storyApiModel"
+            :options="stApiModelOptions"
+            @update="(value) => patch('storyApiModel', value)"
+          />
+          <input
+            class="vv-input"
+            style="flex: 1 1 160px; min-width: 0"
+            :value="settings.general.storyApiModel"
+            :placeholder="selectedStApiProfile.model || '例如 gpt-4o-mini / gemini-2.5-flash'"
+            @change="patch('storyApiModel', ($event.target as HTMLInputElement).value.trim())"
+          />
         </div>
-      </template>
+      </div>
 
 
       <div class="vv-set-row is-column">
