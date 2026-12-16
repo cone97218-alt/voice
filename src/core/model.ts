@@ -88,8 +88,12 @@ async function callStApiChat(messages: ChatMessage[]): Promise<{ text: string; c
   if (!profiles.length) {
     throw new Error('未检测到 ST-API（API 管理）里的渠道：请先在 ST-API 中添加渠道');
   }
+  const route = getSTContext()?.extensionSettings?.apiVault?.extensionRoutes?.voice;
+  const routePid = typeof route?.profileId === 'string' ? route.profileId.trim() : '';
+  const routeModel = typeof route?.model === 'string' ? route.model.trim() : '';
+  const pickedId = routePid || general.storyApiProfileId;
   const profile =
-    (general.storyApiProfileId ? profiles.find((p) => p.id === general.storyApiProfileId) : null) ||
+    (pickedId ? profiles.find((p) => p.id === pickedId) : null) ||
     profiles[0];
   if (!profile.url) {
     throw new Error(`渠道「${profile.name}」没有配置接口地址（URL）`);
@@ -97,7 +101,7 @@ async function callStApiChat(messages: ChatMessage[]): Promise<{ text: string; c
   if (!profile.key) {
     throw new Error(`渠道「${profile.name}」没有明文密钥（仅托管在酒馆加密槽的渠道暂无法直连，请选带密钥的渠道或在 ST-API 中补填密钥）`);
   }
-  const model = (general.storyApiModel || profile.model || profile.favModels[0] || profile.models[0] || '').trim();
+  const model = (routeModel || general.storyApiModel || profile.model || profile.favModels[0] || profile.models[0] || '').trim();
   if (!model) {
     throw new Error(`渠道「${profile.name}」未指定模型：请去「设置 → 正文配音 → 使用模型」选择或填写模型名`);
   }
@@ -197,8 +201,10 @@ async function callStApiChat(messages: ChatMessage[]): Promise<{ text: string; c
 export function modelReady(): boolean {
   const general = getSettings().general;
   const profiles = listStApiProfiles();
+  const route = getSTContext()?.extensionSettings?.apiVault?.extensionRoutes?.voice;
+  const pickedId = (typeof route?.profileId === 'string' ? route.profileId.trim() : '') || general.storyApiProfileId;
   const p =
-    (general.storyApiProfileId ? profiles.find((item) => item.id === general.storyApiProfileId) : null) ||
+    (pickedId ? profiles.find((item) => item.id === pickedId) : null) ||
     profiles[0];
   return !!(p && p.url && p.key);
 }
