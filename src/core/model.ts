@@ -30,7 +30,9 @@ const STORY_ENTRY_NAME = '这一楼的正文';
 const AFTER_ENTRY_NAME = '正文后的要求';
 const PICK_PRESET_NAME = 'voice 挑音色';
 const MAX_BRIEF = 12000;
-const CHUNK = 3500;
+/** 柏宝绘 brief 上限 4000 字，因此走柏宝绘时按 3500 字切块；走 ST-API 直连时无需切碎，单次可发整楼 */
+const CHUNK_BAIBAI = 3500;
+const CHUNK_STAPI = 24000;
 
 interface BaiBaiImage {
   apiVersion?: number;
@@ -304,8 +306,8 @@ function clean(raw: string): string {
   return text.trim();
 }
 
-/** 正文太长时按段落 / 句子切成 ≤3500 字的小块；柏宝绘的 brief 最多 4000 字 */
-function chunkStory(text: string, limit = CHUNK): string[] {
+/** 正文太长时按段落 / 句子切块 */
+function chunkStory(text: string, limit = CHUNK_BAIBAI): string[] {
   const source = String(text || '').trim();
   if (source.length <= limit) return source ? [source] : [];
   const pieces: string[] = [];
@@ -373,17 +375,23 @@ export async function annotateReply(
     if (!presetId) throw new Error('柏宝绘的文字预设接口不可用（版本太旧？需要 0.6.0+）');
   }
 
-  const chunks = chunkStory(forModel);
+  const chunks = chunkStory(forModel, useStApi ? CHUNK_STAPI : CHUNK_BAIBAI);
   const replies: string[] = [];
   let channel: string = targetChannel;
   let model = '';
-  for (const chunk of chunks) {
+  for (let i = 0; i < chunks.length; i += 1) {
+    const chunk = chunks[i];
+    const isContinuation = chunks.length > 1 && i > 0;
+    const chunkNote = isContinuation
+      ? '\n\n（注意：这是长楼层的后续分段，不要再输出无锚点的开头 <ambience>，仅在正文确实切换场景时用「正文原句 ⇒ <ambience>名字</ambience>」标注。）'
+      : '';
     if (useStApi) {
       const msgs: ChatMessage[] = [
         { role: 'system', content: system },
         { role: 'user', content: chunk },
       ];
-      if (parts.afterStory.trim()) msgs.push({ role: 'user', content: parts.afterStory });
+      const after = (parts.afterStory.trim() + chunkNote).trim();
+      if (after) msgs.push({ role: 'user', content: after });
       const result = await callStApiChat(msgs);
       replies.push(clean(result.text || ''));
       channel = result.channel;
@@ -391,7 +399,7 @@ export async function annotateReply(
     } else {
       const result = await bridge!.generateText!({
         presetId: presetId!,
-        brief: chunk,
+        brief: isContinuation ? `${chunk}${chunkNote}` : chunk,
         channel: targetChannel === 'main' ? 'main' : 'sub',
       });
       replies.push(clean(result?.text || ''));

@@ -798,27 +798,38 @@ export function applyPlan(
         }
       }
     }
+    const isExplicitHead = !row.said || /^(?:开头|开始|句首)$/.test(row.said);
     if (pos < 0) {
-      // 没有锚点的氛围音放最前面（同一氛围音不重复叠插）；没有锚点的 sfx 丢掉（乱放比不放更糟）
-      const headAmb = tags.filter((tag) => /^<ambience/i.test(tag));
-      if (headAmb.length) {
-        const head = text.match(/^\s*/)?.[0].length || 0;
-        inserts.push([head, headAmb.join('') + '\n']);
+      // 只有真正无锚点（明确用于开头）的氛围音才放到最前面；
+      // 原本带了锚点但正文里匹配不到的，计入 unmatched 丢弃，绝不错误堆到文章开头！
+      if (isExplicitHead) {
+        const headAmb = tags.filter((tag) => /^<ambience/i.test(tag));
+        if (headAmb.length) {
+          const head = text.match(/^\s*/)?.[0].length || 0;
+          inserts.push([head, headAmb[0] + '\n']);
+        }
+      } else {
+        unmatched += 1;
       }
       continue;
     }
     inserts.push([pos, tags.join('')]);
   }
 
-  // 按位置排序后过滤连续重复的同名 <ambience>（防止开头或分块标注时连出两条相同氛围音）
+  // 按位置排序后过滤：
+  // 1) 同一位置（尤其是开头）最多只保留 1 个 <ambience>，防止分块或模型多写导致开头连插多个氛围音；
+  // 2) 连续重复的同名 <ambience> 自动去重。
   const sortedInserts = inserts.sort((a, b) => a[0] - b[0]);
   let lastAmbience = '';
+  const ambienceAtPos = new Set<number>();
   const dedupedInserts: Array<[number, string]> = [];
   for (const [pos, rawTag] of sortedInserts) {
     const cleaned = rawTag.replace(/<ambience\b[^>]*>([^<>]{0,300}?)<\/ambience\s*>\n?/gi, (full, inner: string) => {
       const name = String(inner || '').split(/[|｜]/)[0].trim().toLowerCase();
       if (!name) return '';
+      if (ambienceAtPos.has(pos)) return '';
       if (name === lastAmbience) return '';
+      ambienceAtPos.add(pos);
       lastAmbience = name;
       return full;
     });
