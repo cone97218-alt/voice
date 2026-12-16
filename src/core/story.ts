@@ -1,6 +1,6 @@
 import { currentCardId, currentChatId, getSTContext, hostDocument, hostWindow } from './env';
 import { attachAudioGain, createHostAudio } from './audio';
-import { activeDialogueFormat, getSettings, updateSettings, type RoleBinding, type StoryChannel } from './settings';
+import { activeDialogueFormat, DEFAULT_SUBTITLE_WRAPPERS, getSettings, updateSettings, type RoleBinding, type StoryChannel } from './settings';
 import { escapeHTML, knownFormats, dialogueProblems, parseDialogue, plainDialogue, tagRangeOf, translationShownBefore, type DialogueLine } from './protocol';
 import { ensureBuiltinSounds, findSounds, listSounds, parseSounds, pickSound, resolveSoundBlob, variation, type SoundTag } from './sounds';
 import { voiceEffect } from './voiceFx';
@@ -103,72 +103,106 @@ function looksChineseOnly(text: string): boolean {
   return /[\u4e00-\u9fff]/.test(s) && !/[\u3040-\u30ff\uac00-\ud7af]/.test(s);
 }
 
-/** 去掉外层成对引号 / 星号 / 括号 */
-function unwrapQuote(text: string): string {
+/** 解析用户自定义的包裹符号对（如 `（…） 『…』 *…* 〔…〕`）→ `[open, close][]` */
+function parseWrapperPairs(raw?: string): Array<[string, string]> {
+  const source = String(raw ?? getSettings().general.subtitleWrappers ?? DEFAULT_SUBTITLE_WRAPPERS).trim() || DEFAULT_SUBTITLE_WRAPPERS;
+  const out: Array<[string, string]> = [];
+  const seen = new Set<string>();
+  const add = (open: string, close: string) => {
+    const o = open.trim();
+    const c = close.trim();
+    if (!o || !c || o.length > 6 || c.length > 6) return;
+    const key = `${o}\0${c}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push([o, c]);
+  };
+  for (const token of source.split(/[\s,，、;\n]+/).filter(Boolean)) {
+    if (token.includes('…')) {
+      const [o, c] = token.split('…');
+      add(o || '', c || '');
+    } else if (token.includes('...')) {
+      const [o, c] = token.split('...');
+      add(o || '', c || '');
+    } else if (token.length === 2) {
+      add(token[0], token[1]);
+    }
+  }
+  return out.length ? out : [['（', '）'], ['(', ')'], ['『', '』'], ['「', '」'], ['“', '”'], ['*', '*']];
+}
+
+/** 递归剥掉外层成对符号（支持 `*『中文』*`、`（*中文*）` 等任意多层组合符号） */
+function unwrapQuote(text: string, pairs = parseWrapperPairs()): string {
   let s = String(text || '').trim();
   let prev = '';
   while (s && s !== prev) {
     prev = s;
-    s = s
-      .replace(/^(\*{1,3}|_{1,2})([\s\S]*?)\1$/, '$2')
-      .replace(/^[“"「『【（(]([\s\S]*?)[”"」』】）)]$/, '$1')
-      .trim();
+    // 先处理 Markdown 多重星号/下划线（**…** / ***…*** / __…__）
+    s = s.replace(/^(\*{1,3}|_{1,2})([\s\S]*?)\1$/, '$2').trim();
+    for (const [open, close] of pairs) {
+      if (s.length > open.length + close.length && s.startsWith(open) && s.endsWith(close)) {
+        s = s.slice(open.length, s.length - close.length).trim();
+      }
+    }
   }
   return s;
 }
 
-/**
- * 从紧贴 `<tts>` / `<i-tts>` 之前的正文片段里提取最适合小窗展示的中文台词：
- * 兼容：
- * - `「日语」（中文）` / `“English”（中文）` / `*日语*（中文）`（外语 + 括号中文）
- * - `“中文”（日语）` / `*中文*（日语）`（中文 + 括号外语）
- * - `“中文”` / `*中文*` / `【中文】`（纯中文正文 + 外语标签）
- * 兜底回落去掉引擎标签后的朗读原文。
- */
-function extractSubtitleText(beforeRaw: string, spokenText: string): string {
-  const before = String(beforeRaw || '').trimEnd();
-  if (before) {
-    // 1) 末尾紧跟着括号块：`...（内容）` 或 `...(内容)`
-    const parenMatch = /[（(]([^()（）\n]{1,1200})[）)]\s*$/.exec(before);
-    if (parenMatch) {
-      const parenInner = unwrapQuote(parenMatch[1]);
-      if (looksChineseOnly(parenInner)) return parenInner;
-      // 如果括号里是外语（如 `“中文”（日语）`），继续往前找括号前面的那段中文
-      const head = before.slice(0, parenMatch.index).trimEnd();
-      const headQuoted = extractTrailingQuote(head);
-      if (headQuoted && looksChineseOnly(headQuoted)) return headQuoted;
-    }
-    // 2) 末尾紧跟着引号 / 星号 / 方括号块（兼容心声、电话等不同包裹符号）
-    const trailing = extractTrailingQuote(before);
-    if (trailing) {
-      if (looksChineseOnly(trailing)) return trailing;
-      // 既非中文括号也非中文引号，但本身就是干净文本（比如纯外语正文无中文）时先留作备选
-      if (!looksChineseOnly(cleanSpokenText(spokenText))) return trailing;
-    }
+/** 从字符串末尾匹配一对自定义符号块，返回 `{ inner, start }`（支持组合符号外层先剥壳） */
+function matchTrailingWrapper(text: string, pairs: Array<[string, string]>): { inner: string; start: number } | null {
+  const s = String(text || '').trimEnd();
+  if (!s) return null;
+  // 按 close 长度降序，优先匹配较长闭合符（例如 `**` 优先于 `*`）
+  const ordered = [...pairs].sort((a, b) => b[1].length - a[1].length);
+  for (const [open, close] of ordered) {
+    if (!s.endsWith(close)) continue;
+    const beforeClose = s.slice(0, s.length - close.length);
+    const openIdx = beforeClose.lastIndexOf(open);
+    if (openIdx < 0) continue;
+    const rawInner = beforeClose.slice(openIdx + open.length);
+    if (!rawInner || rawInner.length > 1200 || /\n\s*\n/.test(rawInner)) continue;
+    return { inner: rawInner, start: openIdx };
   }
-  return cleanSpokenText(spokenText) || String(spokenText || '').trim();
+  return null;
 }
 
-function extractTrailingQuote(text: string): string {
-  const s = String(text || '').trimEnd();
-  if (!s) return '';
-  const patterns = [
-    /“([^“”\n]{1,1200})”\s*$/,
-    /"([^"\n]{1,1200})"\s*$/,
-    /「([^「」\n]{1,1200})」\s*$/,
-    /『([^『』\n]{1,1200})』\s*$/,
-    /【([^【】\n]{1,1200})】\s*$/,
-    /(\*{1,3}|_{1,2})([^*_\n]{1,1200}?)\1\s*$/,
-  ];
-  for (const re of patterns) {
-    const m = re.exec(s);
-    if (m) {
-      const raw = m[2] !== undefined ? m[2] : m[1];
-      const cleaned = unwrapQuote(raw);
-      if (cleaned) return cleaned;
+/**
+ * 从紧贴 `<tts>` / `<i-tts>` 之前的正文片段里提取最适合小窗展示的中文台词：
+ * - 自动兼容用户自定义的所有包裹符号对（`subtitleWrappers`）
+ * - 支持组合符号嵌套，例如 `*『日语』（中文）*`、`*『中文』*`、`（*中文*）`、`「日语」（中文）`、`“中文”（日语）`
+ * - 兜底回落去掉 `[压低声音]` 等引擎标签后的朗读原文
+ */
+function extractSubtitleText(beforeRaw: string, spokenText: string): string {
+  const pairs = parseWrapperPairs();
+  let cursor = String(beforeRaw || '').trimEnd();
+
+  // 如果整段末尾被组合符号外层（如 `*『日语』（中文）*` 或 `**「日语」（中文）**`）包住，先展开最外层斜体/粗体
+  const outerEmphasis = /(\*{1,3}|_{1,2})([^*\n_]{1,1400}?)\1\s*$/.exec(cursor);
+  if (outerEmphasis) {
+    const inside = outerEmphasis[2].trim();
+    // 只有当里面本身还含其他符号对时才展开继续拆；否则当作普通心声块处理
+    if (matchTrailingWrapper(inside, pairs)) {
+      cursor = inside;
     }
   }
-  return '';
+
+  let fallbackCandidate = '';
+  // 最多连续往前拆 3 个紧邻包裹块（例如 `「日语」（中文）`、`“中文”（日语）`、`*『日语』*（中文）`）
+  for (let step = 0; step < 3 && cursor; step += 1) {
+    const hit = matchTrailingWrapper(cursor, pairs);
+    if (!hit) break;
+    const cleaned = unwrapQuote(hit.inner, pairs);
+    if (cleaned) {
+      if (looksChineseOnly(cleaned)) return cleaned;
+      if (!fallbackCandidate) fallbackCandidate = cleaned;
+    }
+    cursor = cursor.slice(0, hit.start).trimEnd();
+  }
+
+  if (fallbackCandidate && !looksChineseOnly(cleanSpokenText(spokenText))) {
+    return fallbackCandidate;
+  }
+  return cleanSpokenText(spokenText) || String(spokenText || '').trim();
 }
 
 /** 从 DOM 节点往前收集紧贴的同段前置文本（解决酒馆把引号包成 <q> / <em> 后分节点拿不到前文的问题） */

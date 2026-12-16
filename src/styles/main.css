@@ -1817,6 +1817,12 @@
   white-space: nowrap;
 }
 
+.vv-pick:not(.is-compact) .vv-pick-label {
+  white-space: normal;
+  word-break: break-word;
+  line-height: 1.35;
+}
+
 .vv-pick-arrow {
   flex: none;
   color: rgba(var(--vv-ink-rgb), 0.45);
@@ -1876,7 +1882,8 @@
   position: absolute;
   top: calc(100% + 6px);
   left: 0;
-  right: 0;
+  min-width: max(100%, 172px);
+  max-width: min(86vw, 320px);
   z-index: 25;
   display: flex;
   flex-direction: column;
@@ -1951,6 +1958,9 @@
 .vv-pick-text small {
   font-size: 11px;
   color: var(--vv-dim);
+  white-space: normal;
+  word-break: break-word;
+  line-height: 1.35;
 }
 /* 分段控件：引擎页的参数分组不是折叠条，是一排分段（iOS 那种胶囊） */
 .vv-seg {
@@ -2119,7 +2129,15 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
+}
+
+.vv-role-line1 {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  min-width: 0;
 }
 
 .vv-role-name {
@@ -2131,12 +2149,19 @@
   word-break: break-word;
 }
 
+.vv-role-sub {
+  font-size: 11.5px;
+  color: var(--vv-dim);
+  line-height: 1.35;
+  white-space: normal;
+  word-break: break-word;
+}
+
 .vv-role-tags {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 4px;
-  margin-top: 1px;
 }
 
 .vv-role-alias {

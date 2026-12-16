@@ -5,7 +5,7 @@ import Icon from './Icon.vue';
 import LangChips from './LangChips.vue';
 import SheetSelect from './SheetSelect.vue';
 import { VERSION } from '@/core/build';
-import { defaultConnections, defaultSettings, getSettings, updateSettings, type GeneralSettings } from '@/core/settings';
+import { DEFAULT_SUBTITLE_WRAPPERS, defaultConnections, defaultSettings, getSettings, updateSettings, type GeneralSettings } from '@/core/settings';
 import { useSettings } from '@/state/useSettings';
 import { toast } from '@/state/app';
 import { bootstrapEngines } from '@/engines';
@@ -732,6 +732,29 @@ function resetAll(): void {
           ]"
           @update="(value) => patch('subtitlePos', value)"
         />
+      </div>
+
+      <div v-if="settings.general.subtitleBar" class="vv-set-row is-column is-child">
+        <div class="vv-set-text">
+          <span>台词 / 译文包裹符号</span>
+          <small>小窗提取中文译文时识别的符号对（空格或逗号分隔，写「左…右」；自动支持 *『…』* 等组合嵌套）</small>
+        </div>
+        <input
+          class="vv-input vv-mono"
+          :value="settings.general.subtitleWrappers"
+          :placeholder="DEFAULT_SUBTITLE_WRAPPERS"
+          @change="patch('subtitleWrappers', ($event.target as HTMLInputElement).value.trim() || DEFAULT_SUBTITLE_WRAPPERS)"
+        />
+        <div class="vv-chips is-right">
+          <button
+            v-if="settings.general.subtitleWrappers !== DEFAULT_SUBTITLE_WRAPPERS"
+            type="button"
+            class="vv-btn is-tiny is-ghost"
+            @click="patch('subtitleWrappers', DEFAULT_SUBTITLE_WRAPPERS)"
+          >
+            恢复默认符号
+          </button>
+        </div>
       </div>
 
       <div class="vv-set-row is-stack">

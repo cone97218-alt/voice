@@ -479,12 +479,12 @@ function initialOf(name: string): string {
       </span>
       <span class="vv-avatar">{{ initialOf(role.name) }}</span>
       <span class="vv-role-main">
-        <span class="vv-role-name">
-          {{ role.name }}
+        <span class="vv-role-line1">
+          <span class="vv-role-name">{{ role.name }}</span>
           <em v-if="role.alias" class="vv-role-alias">@{{ role.alias }}</em>
-        </span>
-        <span class="vv-hint vv-ellipsis" :style="statusMap[role.id] ? 'color: var(--vv-warn)' : ''">
-          {{ statusMap[role.id] || `${voiceLabelMap[role.id]} · ${role.language}` }}
+          <span class="vv-role-sub" :style="statusMap[role.id] ? 'color: var(--vv-warn)' : ''">
+            {{ statusMap[role.id] || `${voiceLabelMap[role.id]} · ${role.language}` }}
+          </span>
         </span>
         <span class="vv-role-tags">
           <span class="vv-scope" :class="`is-${role.scope}`">{{ SCOPE_TEXT[role.scope] }}</span>

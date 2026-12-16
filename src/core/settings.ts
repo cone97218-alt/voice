@@ -103,6 +103,9 @@ export type StoryChannel = 'sub' | 'main' | 'stapi';
 /** 台词小窗停靠位置：顶部居中 / 左上方 / 底部输入框上方 */
 export type SubtitlePos = 'top' | 'top-left' | 'bottom';
 
+/** 默认台词 / 译文包裹符号对（用户可在设置里自行增删） */
+export const DEFAULT_SUBTITLE_WRAPPERS = '（…） (…) 『…』 「…」 “…” "…" 【…】 *…* _…_ 〔…〕 〈…〉 《…》';
+
 export interface GeneralSettings {
   /** 自动 / 亮 / 暗 */
   theme: 'system' | 'light' | 'dark';
@@ -169,6 +172,8 @@ export interface GeneralSettings {
   subtitleBar: boolean;
   /** 台词小窗停靠位置：top（顶部居中） / top-left（左上方） / bottom（底部） */
   subtitlePos: SubtitlePos;
+  /** 台词小窗提取中文译文时识别的包裹符号对（空格/逗号分隔，每对按 左…右 写） */
+  subtitleWrappers: string;
   /** 调模型走哪条通道：柏宝绘副 API / 酒馆主 API / ST-API（API 管理）自定义勾选 */
   storyChannel: StoryChannel;
   /** 走 ST-API 时勾选的渠道 ID */
@@ -300,6 +305,7 @@ export function defaultSettings(): Settings {
       waveMotion: true,
       subtitleBar: true,
       subtitlePos: 'top',
+      subtitleWrappers: DEFAULT_SUBTITLE_WRAPPERS,
       waveScale: 0.65,
       waveAmplitude: 0.8,
       waveThemeColor: true,
@@ -425,6 +431,7 @@ export function normalize(value: Partial<Settings> | null | undefined): Settings
   general.waveMotion = general.waveMotion !== false;
   general.subtitleBar = general.subtitleBar !== false;
   general.subtitlePos = general.subtitlePos === 'top-left' ? 'top-left' : general.subtitlePos === 'bottom' ? 'bottom' : 'top';
+  general.subtitleWrappers = String(general.subtitleWrappers ?? DEFAULT_SUBTITLE_WRAPPERS).trim() || DEFAULT_SUBTITLE_WRAPPERS;
   general.storyChannel = 'stapi';
   general.storyApiProfileId = String(general.storyApiProfileId || '').trim();
   general.storyApiModel = String(general.storyApiModel || '').trim();
