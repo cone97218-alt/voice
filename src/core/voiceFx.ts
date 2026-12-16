@@ -45,10 +45,11 @@ export function voiceEffect(emotion: string): { effect: VoiceEffect; emotion: st
   return { effect, emotion: rest || 'calm' };
 }
 
-/** 缓存 key 里用的「情绪 + 音效」标识：effects 不同 = 两段不同的音频 */
+/** 缓存 key 里用的「情绪 + 音效」标识：effects 不同 = 两段不同的音频（inner2 区分新版立体声混响心声） */
 export function emotionKey(emotion: string): string {
   const { effect, emotion: clean } = voiceEffect(emotion);
-  return effect ? `${effect}|${clean}` : clean;
+  if (!effect) return clean;
+  return `${effect === 'inner' ? 'inner2' : effect}|${clean}`;
 }
 
 function filter(ctx: OfflineAudioContext, type: BiquadFilterType, frequency: number, Q = 0.7, gain = 0): BiquadFilterNode {
@@ -135,6 +136,19 @@ async function decode(blob: Blob): Promise<AudioBuffer | null> {
   }
 }
 
+/** 构造双声道立体声衰减脉冲响应（完全复刻小手机 ST-iPhonie/core/voice-fx.js 的 room()） */
+function makeRoomImpulse(ctx: OfflineAudioContext, seconds = 2.4): AudioBuffer {
+  const length = Math.max(1, Math.round(ctx.sampleRate * seconds));
+  const buffer = ctx.createBuffer(2, length, ctx.sampleRate);
+  for (let c = 0; c < 2; c += 1) {
+    const data = buffer.getChannelData(c);
+    for (let i = 0; i < length; i += 1) {
+      data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / length, 3.2);
+    }
+  }
+  return buffer;
+}
+
 /**
  * 心声 / 电话的实际处理。`effect` 为空或环境不支持时返回原 Blob。
  * 注意：返回的是 **WAV**（重采样过），缓存里存的也是它。
@@ -144,28 +158,25 @@ export async function applyVoiceEffect(blob: Blob, effect: VoiceEffect): Promise
   try {
     const source = await decode(blob);
     if (!source) return blob;
-    const rate = effect === 'inner' ? 0.93 : 1;
-    const pad = effect === 'inner' ? 0.05 : 0;
-    const tail = effect === 'inner' ? 0.22 : 0.02;
-    const seconds = source.duration / rate + pad + tail;
+    // 复刻小手机原版：心声保持原速 1.0（不降调变闷），留足 2.4s 立体声混响尾音自然消散
+    const tail = effect === 'inner' ? 2.4 : 0.04;
+    const seconds = source.duration + tail;
     const length = Math.max(1, Math.ceil(seconds * source.sampleRate));
-    // 电话就是单声道听筒；心声保留原声道（贴耳的空间感还在）
-    const channels = effect === 'phone' ? 1 : Math.min(2, source.numberOfChannels);
+    // 电话是单声道听筒；心声固定 2 声道立体声（即使源音频是单声道也能在双耳自然铺开）
+    const channels = effect === 'phone' ? 1 : 2;
     const ctx = offlineContext(channels, length, source.sampleRate);
     if (!ctx) return blob;
 
     const input = ctx.createBufferSource();
     input.buffer = source;
-    input.playbackRate.value = rate;
-    const output = ctx.createGain();
-    output.gain.value = effect === 'inner' ? 0.8 : 0.85;
-    output.connect(ctx.destination);
 
     if (effect === 'phone') {
       // 听筒：没有低频也没有高频，中频顶出来，再带一点轻微的破音
       const shape = ctx.createWaveShaper();
       shape.curve = crunch(4);
       shape.oversample = '2x';
+      const out = ctx.createGain();
+      out.gain.value = 0.8;
       input
         .connect(filter(ctx, 'highpass', 380, 0.9))
         .connect(filter(ctx, 'highpass', 380, 0.9))
@@ -173,20 +184,30 @@ export async function applyVoiceEffect(blob: Blob, effect: VoiceEffect): Promise
         .connect(shape)
         .connect(filter(ctx, 'lowpass', 3300, 1))
         .connect(filter(ctx, 'lowpass', 3300, 1))
-        .connect(output);
+        .connect(out)
+        .connect(ctx.destination);
     } else {
-      // 贴着耳边：压低、放慢，再补一点很近的尾音（不是真实房间，只是"在脑子里"）
-      const lowpass = filter(ctx, 'lowpass', 6500, 0.6);
-      input.connect(lowpass).connect(output);
+      // 心声（完全复刻小手机原版）：原速清澈干声 + 35ms 预延迟 + 2.4s 双声道立体声空灵混响
+      const dry = ctx.createGain();
+      dry.gain.value = 0.72;
+      input.connect(filter(ctx, 'lowpass', 7000, 0.6)).connect(dry).connect(ctx.destination);
+
       const delay = ctx.createDelay(0.2);
       delay.delayTime.value = 0.035;
+      const verb = ctx.createConvolver();
+      verb.buffer = makeRoomImpulse(ctx, 2.4);
       const wet = ctx.createGain();
-      wet.gain.value = 0.16;
-      const wetFilter = filter(ctx, 'lowpass', 4200, 0.7);
-      input.connect(delay).connect(wetFilter).connect(wet).connect(output);
+      wet.gain.value = 0.55;
+      input
+        .connect(delay)
+        .connect(verb)
+        .connect(filter(ctx, 'highpass', 250, 0.7))
+        .connect(filter(ctx, 'lowpass', 4200, 0.7))
+        .connect(wet)
+        .connect(ctx.destination);
     }
 
-    input.start(pad);
+    input.start(0);
     const rendered = await ctx.startRendering();
     return waveOf(rendered);
   } catch (error) {

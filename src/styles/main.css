@@ -2618,6 +2618,224 @@ html[data-vv-wave-color='custom'] #chat .mes_text [data-vv-play='1'][data-vv-sta
   opacity: 0.88;
 }
 
+/* ── 极窄悬浮台词小窗（灵动岛胶囊条：双语读原文、显中文，不挡正文） ───── */
+#vv-subtitle-bar {
+  position: fixed !important;
+  z-index: 2147482400;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 34px;
+  max-width: min(calc(100vw - 24px), 520px);
+  padding: 0 8px 0 11px;
+  border-radius: 999px;
+  box-sizing: border-box;
+  font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+  font-size: 12.5px;
+  line-height: 1.3;
+  color: rgba(244, 245, 250, 0.96);
+  background: rgba(20, 22, 29, 0.86);
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  -webkit-backdrop-filter: blur(14px) saturate(1.4);
+  backdrop-filter: blur(14px) saturate(1.4);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 220ms cubic-bezier(0.22, 1, 0.36, 1), transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+  user-select: none;
+}
+
+#vv-subtitle-bar[data-vv-theme='light'] {
+  color: rgba(24, 28, 38, 0.94);
+  background: rgba(255, 255, 255, 0.9);
+  border-color: rgba(15, 23, 42, 0.1);
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.85);
+}
+
+/* 三种停靠位置：顶部居中 / 左上方 / 底部输入框上方 */
+#vv-subtitle-bar[data-vv-pos='top'] {
+  top: calc(env(safe-area-inset-top, 0px) + 10px);
+  left: 50%;
+  transform: translate3d(-50%, -10px, 0) scale(0.96);
+}
+#vv-subtitle-bar[data-vv-pos='top'].is-open {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translate3d(-50%, 0, 0) scale(1);
+}
+
+#vv-subtitle-bar[data-vv-pos='top-left'] {
+  top: calc(env(safe-area-inset-top, 0px) + 10px);
+  left: 12px;
+  transform: translate3d(0, -10px, 0) scale(0.96);
+}
+#vv-subtitle-bar[data-vv-pos='top-left'].is-open {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translate3d(0, 0, 0) scale(1);
+}
+
+#vv-subtitle-bar[data-vv-pos='bottom'] {
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 68px);
+  left: 50%;
+  transform: translate3d(-50%, 10px, 0) scale(0.96);
+}
+#vv-subtitle-bar[data-vv-pos='bottom'].is-open {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translate3d(-50%, 0, 0) scale(1);
+}
+
+/* 点击文字区域临时展开多行看完整长句，再点收回极窄单行 */
+#vv-subtitle-bar.is-expanded {
+  height: auto;
+  min-height: 34px;
+  padding: 7px 10px 7px 12px;
+  border-radius: 16px;
+  align-items: flex-start;
+}
+
+#vv-subtitle-bar .vv-sub-eq {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  width: 11px;
+  height: 12px;
+  flex: none;
+  margin-top: 1px;
+  color: var(--vv-wave-quote, #ff9d7a);
+}
+
+#vv-subtitle-bar .vv-sub-eq i {
+  display: block;
+  width: 2px;
+  height: 6px;
+  border-radius: 99px;
+  background: currentColor;
+  transform-origin: center;
+  animation: vv-sub-eq 0.72s ease-in-out infinite;
+}
+#vv-subtitle-bar .vv-sub-eq i:nth-child(2) {
+  height: 11px;
+  animation-delay: -0.22s;
+}
+#vv-subtitle-bar .vv-sub-eq i:nth-child(3) {
+  height: 7px;
+  animation-delay: -0.44s;
+}
+
+#vv-subtitle-bar[data-vv-phase='paused'] .vv-sub-eq i,
+#vv-subtitle-bar.is-still .vv-sub-eq i {
+  animation: none !important;
+  transform: scaleY(0.55);
+  opacity: 0.65;
+}
+
+@keyframes vv-sub-eq {
+  0%,
+  100% {
+    transform: scaleY(0.45);
+  }
+  50% {
+    transform: scaleY(1.15);
+  }
+}
+
+#vv-subtitle-bar .vv-sub-role {
+  flex: none;
+  max-width: 84px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  font-size: 11.5px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  color: var(--vv-wave-quote, #ff9d7a);
+  background: rgba(255, 157, 122, 0.14);
+}
+#vv-subtitle-bar[data-vv-theme='light'] .vv-sub-role {
+  background: rgba(234, 118, 82, 0.12);
+}
+
+#vv-subtitle-bar .vv-sub-fx {
+  flex: none;
+  font-size: 10.5px;
+  padding: 1px 5px;
+  border-radius: 999px;
+  opacity: 0.78;
+  border: 1px solid currentColor;
+}
+
+#vv-subtitle-bar .vv-sub-track {
+  flex: 1 1 auto;
+  min-width: 40px;
+  overflow: hidden;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+#vv-subtitle-bar.is-expanded .vv-sub-track {
+  white-space: normal;
+  word-break: break-word;
+  line-height: 1.48;
+  max-height: 36dvh;
+  overflow-y: auto;
+}
+
+#vv-subtitle-bar .vv-sub-text {
+  display: inline-block;
+  vertical-align: middle;
+}
+
+#vv-subtitle-bar:not(.is-expanded) .vv-sub-text.is-marquee {
+  animation: vv-sub-marquee var(--vv-sub-dur, 8s) linear 1s infinite alternate;
+}
+
+@keyframes vv-sub-marquee {
+  0%,
+  12% {
+    transform: translate3d(0, 0, 0);
+  }
+  88%,
+  100% {
+    transform: translate3d(var(--vv-sub-shift, 0px), 0, 0);
+  }
+}
+
+#vv-subtitle-bar .vv-sub-btn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: inherit;
+  opacity: 0.65;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  transition: opacity 150ms, background 150ms;
+}
+
+#vv-subtitle-bar .vv-sub-btn:hover {
+  opacity: 1;
+  background: rgba(128, 128, 128, 0.18);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #vv-subtitle-bar .vv-sub-eq i,
+  #vv-subtitle-bar .vv-sub-text.is-marquee {
+    animation: none !important;
+  }
+}
+
 /* 脚本自带顶层左上角轻提示与确认弹框（不走宿主 toastr / 原生 confirm） */
 #vv-float-toasts {
   position: fixed;

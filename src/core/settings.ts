@@ -100,6 +100,9 @@ export type RoleRoute = RoleBinding;
 /** 调文字模型走哪条通道：柏宝绘副 API / 酒馆主 API / ST-API 自定义勾选 */
 export type StoryChannel = 'sub' | 'main' | 'stapi';
 
+/** 台词小窗停靠位置：顶部居中 / 左上方 / 底部输入框上方 */
+export type SubtitlePos = 'top' | 'top-left' | 'bottom';
+
 export interface GeneralSettings {
   /** 自动 / 亮 / 暗 */
   theme: 'system' | 'light' | 'dark';
@@ -162,6 +165,10 @@ export interface GeneralSettings {
   };
   /** 声波按钮的律动动画（省电/看不惯可以关掉） */
   waveMotion: boolean;
+  /** 播放台词时显示极窄悬浮台词小窗（双语时播原文、显示中文译文） */
+  subtitleBar: boolean;
+  /** 台词小窗停靠位置：top（顶部居中） / top-left（左上方） / bottom（底部） */
+  subtitlePos: SubtitlePos;
   /** 调模型走哪条通道：柏宝绘副 API / 酒馆主 API / ST-API（API 管理）自定义勾选 */
   storyChannel: StoryChannel;
   /** 走 ST-API 时勾选的渠道 ID */
@@ -291,6 +298,8 @@ export function defaultSettings(): Settings {
       sfxVolume: 0.8,
       ambienceVolume: 0.5,
       waveMotion: true,
+      subtitleBar: true,
+      subtitlePos: 'top',
       waveScale: 0.65,
       waveAmplitude: 0.8,
       waveThemeColor: true,
@@ -414,6 +423,8 @@ export function normalize(value: Partial<Settings> | null | undefined): Settings
   general.sfxVolume = Math.min(1, Math.max(0, Number(general.sfxVolume) || 0));
   general.ambienceVolume = Math.min(1, Math.max(0, Number(general.ambienceVolume) || 0));
   general.waveMotion = general.waveMotion !== false;
+  general.subtitleBar = general.subtitleBar !== false;
+  general.subtitlePos = general.subtitlePos === 'top-left' ? 'top-left' : general.subtitlePos === 'bottom' ? 'bottom' : 'top';
   general.storyChannel = 'stapi';
   general.storyApiProfileId = String(general.storyApiProfileId || '').trim();
   general.storyApiModel = String(general.storyApiModel || '').trim();

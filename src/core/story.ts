@@ -28,7 +28,7 @@ import { theme } from '../state/theme';
  * 支持一楼 / 最近 N 楼 / 整篇（`annotateRecent`），以及整篇重标。
  */
 
-type LineRef = { role: string; emotion: string; text: string };
+type LineRef = { role: string; emotion: string; text: string; translation?: string };
 
 /** 一眼就能看出这段文字里有配音标签（`<tts>` 和小手机的 `<i-tts>` 都算） */
 const HAS_TAG = /<(?:i-)?tts[\s>/]/i;
@@ -64,6 +64,181 @@ function autoTtsOn(): boolean {
 }
 
 const FLOAT_TOAST_ID = 'vv-float-toasts';
+const SUBTITLE_BAR_ID = 'vv-subtitle-bar';
+
+/* ── 极窄悬浮台词小窗（双语播原文、显中文，不挡正文） ─────────────────── */
+
+let subHideTimer: ReturnType<typeof setTimeout> | null = null;
+let subExpanded = false;
+
+function subtitleBarOn(): boolean {
+  return getSettings().general.subtitleBar !== false;
+}
+
+function subtitlePos(): 'top' | 'top-left' | 'bottom' {
+  const pos = getSettings().general.subtitlePos;
+  return pos === 'top-left' || pos === 'bottom' ? pos : 'top';
+}
+
+function removeSubtitleBar(): void {
+  if (subHideTimer) {
+    clearTimeout(subHideTimer);
+    subHideTimer = null;
+  }
+  subExpanded = false;
+  hostDocument.getElementById(SUBTITLE_BAR_ID)?.remove();
+}
+
+function ensureSubtitleBar(): HTMLElement {
+  let el = hostDocument.getElementById(SUBTITLE_BAR_ID);
+  if (el) return el;
+  el = hostDocument.createElement('div');
+  el.id = SUBTITLE_BAR_ID;
+  el.setAttribute('role', 'status');
+  el.setAttribute('aria-live', 'polite');
+  el.innerHTML =
+    `<span class="vv-sub-eq" aria-hidden="true"><i></i><i></i><i></i></span>` +
+    `<span class="vv-sub-role"></span>` +
+    `<span class="vv-sub-fx"></span>` +
+    `<div class="vv-sub-track" title="点击展开/收起完整台词"><span class="vv-sub-text"></span></div>` +
+    `<button type="button" class="vv-sub-btn" data-vv-sub-act="toggle" title="暂停 / 继续" aria-label="暂停或继续"></button>` +
+    `<button type="button" class="vv-sub-btn" data-vv-sub-act="stop" title="停止播放" aria-label="停止播放">×</button>`;
+  for (const ev of ['pointerdown', 'mousedown', 'touchstart'] as const) {
+    el.addEventListener(ev, (e) => e.stopPropagation());
+  }
+  el.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const target = e.target as HTMLElement | null;
+    const btn = target?.closest<HTMLElement>('[data-vv-sub-act]');
+    if (btn) {
+      const act = btn.dataset.vvSubAct;
+      if (act === 'stop') {
+        if (session) stopPlayback(true);
+        stopAudio();
+        hideSubtitleBar(true);
+      } else if (act === 'toggle' && session) {
+        togglePlayback(session.mesid);
+      }
+      return;
+    }
+    if (target?.closest('.vv-sub-track')) {
+      subExpanded = !subExpanded;
+      el!.classList.toggle('is-expanded', subExpanded);
+    }
+  });
+  hostDocument.body.appendChild(el);
+  return el;
+}
+
+function showSubtitleBar(opts: {
+  role: string;
+  text: string;
+  emotion?: string;
+  phase?: 'playing' | 'paused';
+  hasSession?: boolean;
+}): void {
+  if (!subtitleBarOn()) {
+    removeSubtitleBar();
+    return;
+  }
+  const display = String(opts.text || '').trim();
+  if (!display) return;
+  if (subHideTimer) {
+    clearTimeout(subHideTimer);
+    subHideTimer = null;
+  }
+  const el = ensureSubtitleBar();
+  const phase = opts.phase || 'playing';
+  el.dataset.vvPos = subtitlePos();
+  el.dataset.vvTheme = theme.mode;
+  el.dataset.vvPhase = phase;
+  el.classList.toggle('is-still', getSettings().general.waveMotion === false);
+  el.classList.toggle('is-expanded', subExpanded);
+
+  const roleEl = el.querySelector<HTMLElement>('.vv-sub-role');
+  const fxEl = el.querySelector<HTMLElement>('.vv-sub-fx');
+  const trackEl = el.querySelector<HTMLElement>('.vv-sub-track');
+  const textEl = el.querySelector<HTMLElement>('.vv-sub-text');
+  const toggleBtn = el.querySelector<HTMLElement>('[data-vv-sub-act="toggle"]');
+
+  const { effect } = voiceEffect(opts.emotion || '');
+  const fxLabel = effect === 'inner' ? '心声' : effect === 'phone' ? '电话' : '';
+
+  if (roleEl) {
+    roleEl.textContent = opts.role || '';
+    roleEl.style.display = opts.role ? '' : 'none';
+  }
+  if (fxEl) {
+    fxEl.textContent = fxLabel;
+    fxEl.style.display = fxLabel ? '' : 'none';
+  }
+  if (toggleBtn) {
+    toggleBtn.style.display = opts.hasSession ? '' : 'none';
+    toggleBtn.textContent = phase === 'paused' ? '▶' : '❚❚';
+  }
+  if (textEl && trackEl) {
+    textEl.textContent = display;
+    textEl.classList.remove('is-marquee');
+    textEl.style.removeProperty('--vv-sub-shift');
+    textEl.style.removeProperty('--vv-sub-dur');
+    setTimeout(() => {
+      if (!el.isConnected || el.classList.contains('is-expanded')) return;
+      const overflow = textEl.scrollWidth - trackEl.clientWidth;
+      if (overflow > 10) {
+        const dur = Math.max(4, Math.min(26, overflow / 28 + 2.4));
+        textEl.style.setProperty('--vv-sub-shift', `-${Math.ceil(overflow + 12)}px`);
+        textEl.style.setProperty('--vv-sub-dur', `${dur.toFixed(1)}s`);
+        textEl.classList.add('is-marquee');
+      }
+    }, 30);
+  }
+  void el.offsetWidth;
+  el.classList.add('is-open');
+}
+
+function updateSubtitlePhase(phase: 'playing' | 'paused'): void {
+  const el = hostDocument.getElementById(SUBTITLE_BAR_ID);
+  if (!el) return;
+  el.dataset.vvPhase = phase;
+  const toggleBtn = el.querySelector<HTMLElement>('[data-vv-sub-act="toggle"]');
+  if (toggleBtn) toggleBtn.textContent = phase === 'paused' ? '▶' : '❚❚';
+}
+
+function hideSubtitleBar(immediate = false): void {
+  const el = hostDocument.getElementById(SUBTITLE_BAR_ID);
+  if (!el) return;
+  if (subHideTimer) {
+    clearTimeout(subHideTimer);
+    subHideTimer = null;
+  }
+  if (immediate) {
+    el.classList.remove('is-open');
+    subExpanded = false;
+    el.classList.remove('is-expanded');
+    return;
+  }
+  el.dataset.vvPhase = 'paused';
+  subHideTimer = setTimeout(() => {
+    subHideTimer = null;
+    const node = hostDocument.getElementById(SUBTITLE_BAR_ID);
+    if (!node) return;
+    node.classList.remove('is-open');
+    subExpanded = false;
+    node.classList.remove('is-expanded');
+  }, 1500);
+}
+
+function syncSubtitleBarSettings(): void {
+  if (!subtitleBarOn()) {
+    removeSubtitleBar();
+    return;
+  }
+  const el = hostDocument.getElementById(SUBTITLE_BAR_ID);
+  if (!el) return;
+  el.dataset.vvPos = subtitlePos();
+  el.dataset.vvTheme = theme.mode;
+  el.classList.toggle('is-still', getSettings().general.waveMotion === false);
+}
 
 function floatToastBox(): HTMLElement {
   let box = hostDocument.getElementById(FLOAT_TOAST_ID);
@@ -160,6 +335,7 @@ function waveMarkup(line: LineRef): string {
   return (
     `<button type="button" class="vv-wave${still ? ' is-still' : ''}" data-vv-play="1"${still ? ' data-vv-still="1"' : ''} data-vv-role="${escapeAttr(line.role)}"` +
     ` data-vv-emotion="${escapeAttr(line.emotion)}" data-vv-text="${escapeAttr(line.text)}"` +
+    ` data-vv-trans="${escapeAttr(line.translation || '')}"` +
     ` data-vv-fx="${effect}"` +
     ` data-vv-key="${escapeAttr(key)}" data-vv-state="${state}" title="${escapeAttr(label)}" aria-label="${escapeAttr(label)}"` +
     ` aria-busy="${state === 'generating' ? 'true' : 'false'}">` +
@@ -193,7 +369,7 @@ function decorateNode(root: HTMLElement): void {
     if (line.translationFromTag && !translationShownBefore(prevText, line.translation)) {
       html += `“${escapeHtml(line.translation)}” `;
     }
-    html += waveMarkup({ role: line.role, emotion: line.emotion, text: line.text });
+    html += waveMarkup({ role: line.role, emotion: line.emotion, text: line.text, translation: line.translation });
     const holder = hostDocument.createElement('span');
     holder.innerHTML = html;
     el.parentNode?.replaceChild(holder, el);
@@ -225,7 +401,7 @@ function decorateNode(root: HTMLElement): void {
       if (line.translationFromTag && !translationShownBefore(prefix, line.translation)) {
         out += `“${escapeHtml(line.translation)}” `;
       }
-      out += waveMarkup({ role: line.role, emotion: line.emotion, text: line.text });
+      out += waveMarkup({ role: line.role, emotion: line.emotion, text: line.text, translation: line.translation });
       cursor = range.end;
       changed = true;
     }
@@ -485,7 +661,10 @@ function stopAudio(): void {
     setState(playingKey, played.has(playingKey) ? 'played' : 'ready');
     playingKey = '';
   }
-  if (!sessionAudio) setAmbienceDuck(false);
+  if (!sessionAudio) {
+    setAmbienceDuck(false);
+    hideSubtitleBar(false);
+  }
 }
 
 /** 跨音色缓存复用记忆（本次会话内同一组「旧音色 -> 当前音色」问一次即可，免得每句都弹） */
@@ -516,6 +695,7 @@ async function playLine(button: HTMLElement): Promise<void> {
     role: button.dataset.vvRole || '',
     emotion: button.dataset.vvEmotion || '',
     text: button.dataset.vvText || '',
+    translation: button.dataset.vvTrans || '',
   };
   const key = keyOf(line);
   if (playingKey === key) {
@@ -551,6 +731,14 @@ async function playLine(button: HTMLElement): Promise<void> {
     audioGainCleanup = applyAudioGain(audio, Number.isFinite(gain) && gain > 0 ? gain : 1);
     playingKey = key;
     setState(key, 'playing');
+    // 台词小窗：双语优先展示中文译文，纯中文回落朗读原文
+    showSubtitleBar({
+      role: line.role,
+      text: line.translation || line.text,
+      emotion: line.emotion,
+      phase: 'playing',
+      hasSession: false,
+    });
     // 播这一句的时候，同步触发上一句到本句之间的音效/氛围音（照小手机 host-sounds.js，60 秒内同标签不重复）
     cueSoundsForButton(button);
     // 播这一句的时候，把下一句先做出来（§7-F6）
@@ -964,7 +1152,7 @@ function renderMarksAfterMarkdown(html: string, key: string): string {
     if (cutIntoHtml(inner)) return inner;
     const line = data.lines[ch.charCodeAt(0) - MARK_BASE];
     if (!line) return inner;
-    return `${inner}${waveMarkup({ role: line.role, emotion: line.emotion, text: line.text })}`;
+    return `${inner}${waveMarkup({ role: line.role, emotion: line.emotion, text: line.text, translation: line.translation })}`;
   });
   out = out.replace(SFX_MARK_RE, (_m, ch: string) => {
     const tag = data.sounds[ch.charCodeAt(0) - MARK_BASE];
@@ -1122,6 +1310,7 @@ export function attachStory(): void {
 export function detachStory(): void {
   hostDocument.removeEventListener('click', onClick, true);
   hostDocument.getElementById(FLOAT_TOAST_ID)?.remove();
+  removeSubtitleBar();
   stopPlayback(true);
   stopAudio();
   clearSfx();
@@ -1221,6 +1410,7 @@ export function refreshStory(): void {
     return;
   }
   decorateAll();
+  syncSubtitleBarSettings();
   // 只有开关/格式真的变了才需要补一遍（宿主那边是异步重画的）
   if (flipped || formatChanged) {
     setTimeout(() => {
@@ -1277,6 +1467,7 @@ interface QueueItem {
   role: string;
   emotion: string;
   text: string;
+  translation?: string;
   kind: 'line' | 'narration';
   /** 这一句开始之前要放的音效（上一句结束到本句开始之间的标记） */
   sounds: SoundTag[];
@@ -1371,7 +1562,7 @@ function narrationOn(): boolean {
 
 function roleGain(role: string): number {
   const gain = Number(findRole(role)?.volume ?? 1);
-  return Number.isFinite(gain) && gain > 0 ? Math.min(1, gain) : 1;
+  return Number.isFinite(gain) && gain > 0 ? Math.min(2.5, gain) : 1;
 }
 
 /** 这一楼要念的队列：台词 + 旁白（旁白默认关） */
@@ -1391,7 +1582,7 @@ function queueFor(mesid: number): QueueItem[] {
     if (narrationOn()) {
       for (const piece of narrationPieces(gap)) items.push({ role: NARRATOR, emotion: '', text: piece, kind: 'narration', sounds: [] });
     }
-    items.push({ role: line.role, emotion: line.emotion, text: line.text, kind: 'line', sounds });
+    items.push({ role: line.role, emotion: line.emotion, text: line.text, translation: line.translation, kind: 'line', sounds });
     cursor = line.end;
   }
   if (narrationOn()) {
@@ -1582,6 +1773,13 @@ async function runSession(token: number): Promise<void> {
     updateSessionPhase('playing');
     playingKey = key;
     setState(key, 'playing');
+    showSubtitleBar({
+      role: item.role,
+      text: item.translation || item.text,
+      emotion: item.emotion,
+      phase: 'playing',
+      hasSession: true,
+    });
     const finished = await playBlobInSession(blob, roleGain(item.role));
     if (playingKey === key) playingKey = '';
     if (!sessionAlive(token)) {
@@ -1610,11 +1808,13 @@ export function togglePlayback(mesid: number): void {
       else if (synth?.speaking) synth.pause?.();
       if (!audio) setAmbienceDuck(false);
       updateSessionPhase('paused');
+      updateSubtitlePhase('paused');
       return;
     }
     if (session.phase === 'paused') {
       const resumedSystem = !sessionAudio && synth?.paused;
       updateSessionPhase(sessionAudio || resumedSystem ? 'playing' : 'generating');
+      updateSubtitlePhase('playing');
       const waiters = session.waiters.splice(0);
       for (const wake of waiters) wake();
       if (sessionAudio) {

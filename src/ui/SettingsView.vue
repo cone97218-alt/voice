@@ -701,6 +701,39 @@ function resetAll(): void {
         </div>
       </div>
 
+      <div class="vv-set-row is-switch is-child">
+        <div class="vv-set-text">
+          <span>台词播放小窗</span>
+          <small>播台词时浮现极窄灵动胶囊条，双语台词自动读原文、显示中文译文，播完自动收起</small>
+        </div>
+        <button
+          type="button"
+          class="vv-switch"
+          :class="{ 'is-on': settings.general.subtitleBar }"
+          :aria-pressed="settings.general.subtitleBar"
+          @click="patch('subtitleBar', !settings.general.subtitleBar)"
+        >
+          <span />
+        </button>
+      </div>
+
+      <div v-if="settings.general.subtitleBar" class="vv-set-row is-inline is-child">
+        <div class="vv-set-text">
+          <span>小窗停靠位置</span>
+          <small>极窄单行不挡正文，可按习惯停在顶部或左上方</small>
+        </div>
+        <SheetSelect
+          title="台词小窗位置"
+          :model-value="settings.general.subtitlePos"
+          :options="[
+            { value: 'top', label: '顶部居中', hint: '默认；紧贴顶部安全区，像灵动岛一样' },
+            { value: 'top-left', label: '左上方', hint: '靠左上角停靠，避开顶部中间按钮' },
+            { value: 'bottom', label: '底部输入框上方', hint: '贴近视线下方，像电影字幕条' },
+          ]"
+          @update="(value) => patch('subtitlePos', value)"
+        />
+      </div>
+
       <div class="vv-set-row is-stack">
         <div class="vv-set-text">
           <span>楼层按钮（CC 菜单）显示项</span>
