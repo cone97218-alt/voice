@@ -1,3 +1,5 @@
+import { hostWindow } from './env';
+
 /**
  * 音频字节处理：把各家返回的东西统一成浏览器能播的 Blob。
  *
@@ -160,14 +162,15 @@ export async function durationOf(blob: Blob): Promise<number> {
   }
 }
 
-/* ── 真实增益播放（Web Audio GainNode，支持 0.2–2.0 放大与移动端生效） ── */
+/* ── 真实增益播放（统一走宿主 hostWindow 的 Audio + AudioContext，避免跨 iframe 手势失效） ── */
 
 let sharedGainCtx: AudioContext | null = null;
 
-function getGainContext(): AudioContext | null {
+function getHostGainContext(): AudioContext | null {
   try {
     if (sharedGainCtx && sharedGainCtx.state !== 'closed') return sharedGainCtx;
-    const Ctor = window.AudioContext || (window as any).webkitAudioContext;
+    const win = hostWindow as any;
+    const Ctor = win.AudioContext || win.webkitAudioContext || window.AudioContext || (window as any).webkitAudioContext;
     if (typeof Ctor !== 'function') return null;
     sharedGainCtx = new Ctor() as AudioContext;
     return sharedGainCtx;
@@ -176,42 +179,87 @@ function getGainContext(): AudioContext | null {
   }
 }
 
+/** 在宿主窗口创建与 hostWindow.AudioContext 同域的 Audio 元素与 ObjectURL */
+export function createHostAudio(blob: Blob): { audio: HTMLAudioElement; url: string; revoke: () => void } {
+  const win = hostWindow as any;
+  const UrlApi = win.URL || URL;
+  const AudioCtor = win.Audio || Audio;
+  const url = UrlApi.createObjectURL(blob);
+  const audio = new AudioCtor(url) as HTMLAudioElement;
+  audio.crossOrigin = 'anonymous';
+  return {
+    audio,
+    url,
+    revoke: () => {
+      try {
+        UrlApi.revokeObjectURL(url);
+      } catch {
+        /* ignore */
+      }
+    },
+  };
+}
+
 /**
- * 给 HTMLAudioElement 挂载真实增益（支持 >1.0 的放大，也绕开 iOS/移动端 audio.volume 只读限制）。
- * 返回清理函数，在停止/结束播放时调用以断开节点防内存泄漏。
+ * 给宿主 HTMLAudioElement 挂载真实增益（支持 0.2–2.0 衰减与放大，绕开 iOS/移动端 audio.volume 只读限制）。
+ * 超过 100% 时串联柔和压缩器，显著提升响度同时避免削波破音。
+ * 返回异步准备函数（play 前 await 以确保 AudioContext 已 resume）与清理函数。
  */
-export function applyAudioGain(el: HTMLAudioElement, rawGain: number): () => void {
+export function attachAudioGain(el: HTMLAudioElement, rawGain: number): { prepare: () => Promise<void>; cleanup: () => void } {
   const gain = Number.isFinite(rawGain) && rawGain >= 0 ? Math.min(2.5, Math.max(0, rawGain)) : 1;
-  // 默认 100% 音量直接原样播，不额外建 AudioNode
   if (Math.abs(gain - 1) < 0.01) {
     try {
       el.volume = 1;
     } catch {
       /* ignore */
     }
-    return () => undefined;
+    return { prepare: async () => undefined, cleanup: () => undefined };
   }
-  const ctx = getGainContext();
+  const ctx = getHostGainContext();
   if (ctx) {
     try {
-      if (ctx.state === 'suspended') void ctx.resume().catch(() => undefined);
       const source = ctx.createMediaElementSource(el);
-      const node = ctx.createGain();
-      node.gain.value = gain;
-      source.connect(node);
-      node.connect(ctx.destination);
+      const gainNode = ctx.createGain();
+      gainNode.gain.value = gain;
+      let limiter: DynamicsCompressorNode | null = null;
+      if (gain > 1 && typeof ctx.createDynamicsCompressor === 'function') {
+        limiter = ctx.createDynamicsCompressor();
+        limiter.threshold.value = -3;
+        limiter.knee.value = 12;
+        limiter.ratio.value = 8;
+        limiter.attack.value = 0.003;
+        limiter.release.value = 0.12;
+        source.connect(gainNode);
+        gainNode.connect(limiter);
+        limiter.connect(ctx.destination);
+      } else {
+        source.connect(gainNode);
+        gainNode.connect(ctx.destination);
+      }
       try {
         el.volume = 1;
       } catch {
         /* ignore */
       }
-      return () => {
-        try {
-          source.disconnect();
-          node.disconnect();
-        } catch {
-          /* ignore */
-        }
+      return {
+        prepare: async () => {
+          if (ctx.state === 'suspended') {
+            try {
+              await ctx.resume();
+            } catch {
+              /* ignore */
+            }
+          }
+        },
+        cleanup: () => {
+          try {
+            source.disconnect();
+            gainNode.disconnect();
+            limiter?.disconnect();
+          } catch {
+            /* ignore */
+          }
+        },
       };
     } catch {
       /* 回退到原生 volume */
@@ -222,5 +270,5 @@ export function applyAudioGain(el: HTMLAudioElement, rawGain: number): () => voi
   } catch {
     /* ignore */
   }
-  return () => undefined;
+  return { prepare: async () => undefined, cleanup: () => undefined };
 }

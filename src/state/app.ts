@@ -1,5 +1,5 @@
 import { reactive } from 'vue';
-import { applyAudioGain } from '@/core/audio';
+import { attachAudioGain, createHostAudio } from '@/core/audio';
 import type { CacheStats } from '@/core/cache';
 import type { LedgerDay } from '@/core/ledger';
 import type { QueueStats } from '@/core/queue';
@@ -105,7 +105,7 @@ export function toast(kind: 'info' | 'success' | 'warning' | 'error', message: s
 /* ── 播放器：只有一条音轨，新的打断旧的 ───────────────────────────────── */
 
 let current: HTMLAudioElement | null = null;
-let currentUrl = '';
+let currentRevoke: (() => void) | null = null;
 let currentGainCleanup: (() => void) | null = null;
 
 export function stopAudio(): void {
@@ -125,24 +125,21 @@ export function stopAudio(): void {
     }
     current = null;
   }
-  if (currentUrl) {
-    try {
-      URL.revokeObjectURL(currentUrl);
-    } catch {
-      /* ignore */
-    }
-    currentUrl = '';
+  if (currentRevoke) {
+    currentRevoke();
+    currentRevoke = null;
   }
   app.playing = '';
 }
 
 export async function playBlob(blob: Blob, id = 'preview', volume = 1): Promise<void> {
   stopAudio();
-  const url = URL.createObjectURL(blob);
-  currentUrl = url;
-  const audio = new Audio(url);
+  const created = createHostAudio(blob);
+  currentRevoke = created.revoke;
+  const audio = created.audio;
   current = audio;
-  currentGainCleanup = applyAudioGain(audio, volume);
+  const gainPipe = attachAudioGain(audio, volume);
+  currentGainCleanup = gainPipe.cleanup;
   app.playing = id;
   audio.onended = () => {
     if (app.playing === id) stopAudio();
@@ -152,6 +149,7 @@ export async function playBlob(blob: Blob, id = 'preview', volume = 1): Promise<
     toast('error', '这段音频浏览器解不开（格式不支持）');
   };
   try {
+    await gainPipe.prepare();
     await audio.play();
   } catch (error) {
     stopAudio();

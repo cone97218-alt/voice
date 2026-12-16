@@ -1,5 +1,5 @@
 import { currentCardId, currentChatId, getSTContext, hostDocument, hostWindow } from './env';
-import { applyAudioGain } from './audio';
+import { attachAudioGain, createHostAudio } from './audio';
 import { activeDialogueFormat, getSettings, updateSettings, type RoleBinding, type StoryChannel } from './settings';
 import { escapeHTML, knownFormats, dialogueProblems, parseDialogue, plainDialogue, tagRangeOf, translationShownBefore, type DialogueLine } from './protocol';
 import { ensureBuiltinSounds, findSounds, listSounds, parseSounds, pickSound, resolveSoundBlob, variation, type SoundTag } from './sounds';
@@ -39,7 +39,7 @@ const played = new Set<string>();
 const generating = new Set<string>();
 let playingKey = '';
 let audio: HTMLAudioElement | null = null;
-let audioUrl = '';
+let audioRevoke: (() => void) | null = null;
 let audioGainCleanup: (() => void) | null = null;
 /** 每次"要播"就 +1：await 回来的人先比对，过期的就不建音轨了 */
 let playToken = 0;
@@ -762,9 +762,9 @@ function stopAudio(): void {
     }
     audio = null;
   }
-  if (audioUrl) {
-    URL.revokeObjectURL(audioUrl);
-    audioUrl = '';
+  if (audioRevoke) {
+    audioRevoke();
+    audioRevoke = null;
   }
   if (playingKey) {
     setState(playingKey, played.has(playingKey) ? 'played' : 'ready');
@@ -833,11 +833,13 @@ async function playLine(button: HTMLElement): Promise<void> {
       setState(key, played.has(key) ? 'played' : 'ready');
       return;
     }
-    audioUrl = URL.createObjectURL(blob);
-    audio = new Audio(audioUrl);
-    // 角色音量是**播放增益**（0.2–2.0，走 Web Audio GainNode 真正支持放大与手机端生效）
+    const created = createHostAudio(blob);
+    audioRevoke = created.revoke;
+    audio = created.audio;
+    // 角色音量是**播放增益**（0.2–2.0，走宿主 Web Audio GainNode 真正支持放大与手机端生效）
     const gain = Number(findRole(line.role)?.volume ?? 1);
-    audioGainCleanup = applyAudioGain(audio, Number.isFinite(gain) && gain > 0 ? gain : 1);
+    const gainPipe = attachAudioGain(audio, Number.isFinite(gain) && gain > 0 ? gain : 1);
+    audioGainCleanup = gainPipe.cleanup;
     playingKey = key;
     setState(key, 'playing');
     // 台词小窗：优先取中文译文（兼容「日语」（中文）等双语写法；若按钮缺少译文属性则现场从前置节点补取）
@@ -862,6 +864,7 @@ async function playLine(button: HTMLElement): Promise<void> {
     };
     audio.onerror = () => stopAudio();
     setAmbienceDuck(true);
+    await gainPipe.prepare();
     await audio.play();
   } catch (error) {
     generating.delete(key);
@@ -1604,7 +1607,7 @@ const NARRATOR = '旁白';
 let session: Session | null = null;
 let sessionToken = 0;
 let sessionAudio: HTMLAudioElement | null = null;
-let sessionUrl = '';
+let sessionRevoke: (() => void) | null = null;
 let sessionGainCleanup: (() => void) | null = null;
 let sessionResolve: ((ok: boolean) => void) | null = null;
 
@@ -1633,9 +1636,9 @@ function clearSessionAudio(finished = false): void {
     }
     sessionAudio = null;
   }
-  if (sessionUrl) {
-    URL.revokeObjectURL(sessionUrl);
-    sessionUrl = '';
+  if (sessionRevoke) {
+    sessionRevoke();
+    sessionRevoke = null;
   }
   if (resolve) resolve(finished);
 }
@@ -1772,10 +1775,12 @@ function playBlobInSession(blob: Blob, gain: number): Promise<boolean> {
   return new Promise<boolean>((resolve) => {
     clearSessionAudio(false);
     sessionResolve = resolve;
-    sessionUrl = URL.createObjectURL(blob);
-    const track = new Audio(sessionUrl);
+    const created = createHostAudio(blob);
+    sessionRevoke = created.revoke;
+    const track = created.audio;
     sessionAudio = track;
-    sessionGainCleanup = applyAudioGain(track, gain);
+    const gainPipe = attachAudioGain(track, gain);
+    sessionGainCleanup = gainPipe.cleanup;
     track.onended = () => {
       if (!audio) setAmbienceDuck(false);
       clearSessionAudio(true);
@@ -1785,10 +1790,13 @@ function playBlobInSession(blob: Blob, gain: number): Promise<boolean> {
       clearSessionAudio(false);
     };
     setAmbienceDuck(true);
-    void track.play().catch(() => {
-      if (!audio) setAmbienceDuck(false);
-      clearSessionAudio(false);
-    });
+    void gainPipe
+      .prepare()
+      .then(() => track.play())
+      .catch(() => {
+        if (!audio) setAmbienceDuck(false);
+        clearSessionAudio(false);
+      });
   });
 }
 
