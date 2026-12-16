@@ -2686,13 +2686,43 @@ html[data-vv-wave-color='custom'] #chat .mes_text [data-vv-play='1'][data-vv-sta
   transform: translate3d(-50%, 0, 0) scale(1);
 }
 
-/* 点击文字区域临时展开多行看完整长句，再点收回极窄单行 */
+/* 点击文字区域临时展开为上下两行卡片：第一行角色+按钮，第二行台词占满 100% 全宽自然换行 */
+#vv-subtitle-bar .vv-sub-spacer {
+  display: none;
+}
+
 #vv-subtitle-bar.is-expanded {
+  flex-wrap: wrap;
+  align-items: center;
+  row-gap: 6px;
   height: auto;
   min-height: 34px;
-  padding: 7px 10px 7px 12px;
+  width: min(calc(100vw - 24px), 440px);
+  padding: 8px 12px 10px;
   border-radius: 16px;
-  align-items: flex-start;
+}
+
+#vv-subtitle-bar.is-expanded .vv-sub-spacer {
+  display: block;
+  flex: 1 1 auto;
+}
+
+#vv-subtitle-bar.is-expanded .vv-sub-track {
+  order: 10;
+  flex: 0 0 100%;
+  width: 100%;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  white-space: normal;
+  word-break: break-word;
+  font-size: 13.5px;
+  line-height: 1.55;
+  max-height: 36dvh;
+  overflow-y: auto;
+}
+
+#vv-subtitle-bar.is-expanded[data-vv-theme='light'] .vv-sub-track {
+  border-top-color: rgba(15, 23, 42, 0.08);
 }
 
 #vv-subtitle-bar .vv-sub-eq {
@@ -2774,14 +2804,6 @@ html[data-vv-wave-color='custom'] #chat .mes_text [data-vv-play='1'][data-vv-sta
   overflow: hidden;
   cursor: pointer;
   white-space: nowrap;
-}
-
-#vv-subtitle-bar.is-expanded .vv-sub-track {
-  white-space: normal;
-  word-break: break-word;
-  line-height: 1.48;
-  max-height: 36dvh;
-  overflow-y: auto;
 }
 
 #vv-subtitle-bar .vv-sub-text {

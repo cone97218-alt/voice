@@ -89,6 +89,111 @@ function removeSubtitleBar(): void {
   hostDocument.getElementById(SUBTITLE_BAR_ID)?.remove();
 }
 
+/** 剥掉 TTS 引擎控制标签（如 [压低声音] / (laughs) / <break/>），只留干净可读台词 */
+function cleanSpokenText(text: string): string {
+  return String(text || '')
+    .replace(/\[[^\]]*\]|<[^>]*>|\((?:[a-z][a-z\s'-]*)\)/gi, '')
+    .trim();
+}
+
+/** 判断一段文字像不像中文译文（含汉字，且不含日文假名 / 韩文） */
+function looksChineseOnly(text: string): boolean {
+  const s = String(text || '').trim();
+  if (!s) return false;
+  return /[\u4e00-\u9fff]/.test(s) && !/[\u3040-\u30ff\uac00-\ud7af]/.test(s);
+}
+
+/** 去掉外层成对引号 / 星号 / 括号 */
+function unwrapQuote(text: string): string {
+  let s = String(text || '').trim();
+  let prev = '';
+  while (s && s !== prev) {
+    prev = s;
+    s = s
+      .replace(/^(\*{1,3}|_{1,2})([\s\S]*?)\1$/, '$2')
+      .replace(/^[“"「『【（(]([\s\S]*?)[”"」』】）)]$/, '$1')
+      .trim();
+  }
+  return s;
+}
+
+/**
+ * 从紧贴 `<tts>` / `<i-tts>` 之前的正文片段里提取最适合小窗展示的中文台词：
+ * 兼容：
+ * - `「日语」（中文）` / `“English”（中文）` / `*日语*（中文）`（外语 + 括号中文）
+ * - `“中文”（日语）` / `*中文*（日语）`（中文 + 括号外语）
+ * - `“中文”` / `*中文*` / `【中文】`（纯中文正文 + 外语标签）
+ * 兜底回落去掉引擎标签后的朗读原文。
+ */
+function extractSubtitleText(beforeRaw: string, spokenText: string): string {
+  const before = String(beforeRaw || '').trimEnd();
+  if (before) {
+    // 1) 末尾紧跟着括号块：`...（内容）` 或 `...(内容)`
+    const parenMatch = /[（(]([^()（）\n]{1,1200})[）)]\s*$/.exec(before);
+    if (parenMatch) {
+      const parenInner = unwrapQuote(parenMatch[1]);
+      if (looksChineseOnly(parenInner)) return parenInner;
+      // 如果括号里是外语（如 `“中文”（日语）`），继续往前找括号前面的那段中文
+      const head = before.slice(0, parenMatch.index).trimEnd();
+      const headQuoted = extractTrailingQuote(head);
+      if (headQuoted && looksChineseOnly(headQuoted)) return headQuoted;
+    }
+    // 2) 末尾紧跟着引号 / 星号 / 方括号块（兼容心声、电话等不同包裹符号）
+    const trailing = extractTrailingQuote(before);
+    if (trailing) {
+      if (looksChineseOnly(trailing)) return trailing;
+      // 既非中文括号也非中文引号，但本身就是干净文本（比如纯外语正文无中文）时先留作备选
+      if (!looksChineseOnly(cleanSpokenText(spokenText))) return trailing;
+    }
+  }
+  return cleanSpokenText(spokenText) || String(spokenText || '').trim();
+}
+
+function extractTrailingQuote(text: string): string {
+  const s = String(text || '').trimEnd();
+  if (!s) return '';
+  const patterns = [
+    /“([^“”\n]{1,1200})”\s*$/,
+    /"([^"\n]{1,1200})"\s*$/,
+    /「([^「」\n]{1,1200})」\s*$/,
+    /『([^『』\n]{1,1200})』\s*$/,
+    /【([^【】\n]{1,1200})】\s*$/,
+    /(\*{1,3}|_{1,2})([^*_\n]{1,1200}?)\1\s*$/,
+  ];
+  for (const re of patterns) {
+    const m = re.exec(s);
+    if (m) {
+      const raw = m[2] !== undefined ? m[2] : m[1];
+      const cleaned = unwrapQuote(raw);
+      if (cleaned) return cleaned;
+    }
+  }
+  return '';
+}
+
+/** 从 DOM 节点往前收集紧贴的同段前置文本（解决酒馆把引号包成 <q> / <em> 后分节点拿不到前文的问题） */
+function prevInlineText(node: Node | null, maxLen = 400): string {
+  const chunks: string[] = [];
+  let total = 0;
+  let cur: Node | null = node?.previousSibling || null;
+  let steps = 0;
+  while (cur && steps < 12 && total < maxLen) {
+    steps += 1;
+    if (cur.nodeType === Node.ELEMENT_NODE) {
+      const el = cur as HTMLElement;
+      const tag = el.tagName.toUpperCase();
+      if (tag === 'BR' || tag === 'P' || tag === 'DIV' || el.matches?.('[data-vv-play="1"]')) break;
+    }
+    const piece = cur.textContent || '';
+    if (piece) {
+      chunks.unshift(piece);
+      total += piece.length;
+    }
+    cur = cur.previousSibling;
+  }
+  return chunks.join('');
+}
+
 function ensureSubtitleBar(): HTMLElement {
   let el = hostDocument.getElementById(SUBTITLE_BAR_ID);
   if (el) return el;
@@ -100,6 +205,7 @@ function ensureSubtitleBar(): HTMLElement {
     `<span class="vv-sub-eq" aria-hidden="true"><i></i><i></i><i></i></span>` +
     `<span class="vv-sub-role"></span>` +
     `<span class="vv-sub-fx"></span>` +
+    `<span class="vv-sub-spacer" aria-hidden="true"></span>` +
     `<div class="vv-sub-track" title="点击展开/收起完整台词"><span class="vv-sub-text"></span></div>` +
     `<button type="button" class="vv-sub-btn" data-vv-sub-act="toggle" title="暂停 / 继续" aria-label="暂停或继续"></button>` +
     `<button type="button" class="vv-sub-btn" data-vv-sub-act="stop" title="停止播放" aria-label="停止播放">×</button>`;
@@ -364,12 +470,13 @@ function decorateNode(root: HTMLElement): void {
     const lines = parseWithKnownFormats(reconstructed, format);
     if (!lines.length) continue;
     const line = lines[0];
-    const prevText = el.previousSibling?.textContent || '';
+    const prevText = prevInlineText(el);
     let html = '';
     if (line.translationFromTag && !translationShownBefore(prevText, line.translation)) {
       html += `“${escapeHtml(line.translation)}” `;
     }
-    html += waveMarkup({ role: line.role, emotion: line.emotion, text: line.text, translation: line.translation });
+    const subTrans = line.translationFromTag ? line.translation : extractSubtitleText(prevText, line.text);
+    html += waveMarkup({ role: line.role, emotion: line.emotion, text: line.text, translation: subTrans });
     const holder = hostDocument.createElement('span');
     holder.innerHTML = html;
     el.parentNode?.replaceChild(holder, el);
@@ -401,7 +508,9 @@ function decorateNode(root: HTMLElement): void {
       if (line.translationFromTag && !translationShownBefore(prefix, line.translation)) {
         out += `“${escapeHtml(line.translation)}” `;
       }
-      out += waveMarkup({ role: line.role, emotion: line.emotion, text: line.text, translation: line.translation });
+      const beforeChunk = cursor === 0 ? `${prevInlineText(textNode)}${prefix}` : prefix;
+      const subTrans = line.translationFromTag ? line.translation : extractSubtitleText(beforeChunk, line.text);
+      out += waveMarkup({ role: line.role, emotion: line.emotion, text: line.text, translation: subTrans });
       cursor = range.end;
       changed = true;
     }
@@ -731,10 +840,14 @@ async function playLine(button: HTMLElement): Promise<void> {
     audioGainCleanup = applyAudioGain(audio, Number.isFinite(gain) && gain > 0 ? gain : 1);
     playingKey = key;
     setState(key, 'playing');
-    // 台词小窗：双语优先展示中文译文，纯中文回落朗读原文
+    // 台词小窗：优先取中文译文（兼容「日语」（中文）等双语写法；若按钮缺少译文属性则现场从前置节点补取）
+    const rawBefore = line.translation || prevInlineText(button);
+    const subText = looksChineseOnly(line.translation || '')
+      ? unwrapQuote(line.translation || '')
+      : extractSubtitleText(rawBefore, line.text);
     showSubtitleBar({
       role: line.role,
-      text: line.translation || line.text,
+      text: subText,
       emotion: line.emotion,
       phase: 'playing',
       hasSession: false,
@@ -1152,7 +1265,10 @@ function renderMarksAfterMarkdown(html: string, key: string): string {
     if (cutIntoHtml(inner)) return inner;
     const line = data.lines[ch.charCodeAt(0) - MARK_BASE];
     if (!line) return inner;
-    return `${inner}${waveMarkup({ role: line.role, emotion: line.emotion, text: line.text, translation: line.translation })}`;
+    const subTrans = line.translationFromTag
+      ? line.translation
+      : extractSubtitleText(line.translation || '', line.text);
+    return `${inner}${waveMarkup({ role: line.role, emotion: line.emotion, text: line.text, translation: subTrans })}`;
   });
   out = out.replace(SFX_MARK_RE, (_m, ch: string) => {
     const tag = data.sounds[ch.charCodeAt(0) - MARK_BASE];
@@ -1582,7 +1698,11 @@ function queueFor(mesid: number): QueueItem[] {
     if (narrationOn()) {
       for (const piece of narrationPieces(gap)) items.push({ role: NARRATOR, emotion: '', text: piece, kind: 'narration', sounds: [] });
     }
-    items.push({ role: line.role, emotion: line.emotion, text: line.text, translation: line.translation, kind: 'line', sounds });
+    const beforeRaw = raw.slice(cursor, line.start);
+    const subTrans = line.translationFromTag
+      ? line.translation
+      : extractSubtitleText(beforeRaw || line.translation || '', line.text);
+    items.push({ role: line.role, emotion: line.emotion, text: line.text, translation: subTrans, kind: 'line', sounds });
     cursor = line.end;
   }
   if (narrationOn()) {
