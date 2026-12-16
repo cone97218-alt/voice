@@ -9,6 +9,7 @@ import { app, normalizePage, restoreUi } from './state/app';
 import { applyWaveVars, removeCustomCss } from './state/theme';
 import { createApi, emitSettings, notifyOpen, notifyReady, type OpenOptions, type VoiceApi } from './api';
 import { attachStory, detachStory, refreshStory } from './core/story';
+import { registerVoiceStApiConsumer } from './core/model';
 import { attachOutgoing, detachOutgoing, stripChat } from './core/outgoing';
 import { autoCheckOnStart } from './core/update';
 
@@ -81,6 +82,7 @@ function mount(): Runtime {
   (hostWindow as any).__ST_VOICE_OPEN__ = openPanel;
 
   const disposers: Array<() => void> = [];
+  disposers.push(registerVoiceStApiConsumer());
   let disposed = false;
 
   applyWaveVars(getSettings().general);

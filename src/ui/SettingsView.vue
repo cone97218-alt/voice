@@ -12,7 +12,7 @@ import { bootstrapEngines } from '@/engines';
 import { compileFormat, parseDialogue, renderDialogue, dialogueProblems, builtinVoiceFormat, DEFAULT_FORMAT } from '@/core/protocol';
 import { DEFAULT_RULES, RULE_TITLES, loadRules, rulesFor, saveRules, type RuleId } from '@/core/promptRules';
 import { annotateRecent, cancelBatch, type BatchProgress } from '@/core/story';
-import { listStApiProfiles, type StApiProfile } from '@/core/model';
+import { listStApiProfiles, pushVoiceRouteToStApi, type StApiProfile } from '@/core/model';
 import { downloadBackup, importAll, importIPhonie } from '@/core/backup';
 import { downloadBlob } from '@/core/zip';
 import { applyUpdate, checkUpdate, rememberCheck } from '@/core/update';
@@ -261,6 +261,7 @@ function onSelectStApiProfile(id: string): void {
       storyApiModel: nextModel,
     },
   });
+  pushVoiceRouteToStApi(id, nextModel);
 }
 
 type Section = {
@@ -797,7 +798,7 @@ function resetAll(): void {
             placeholder="从列表勾选…"
             :model-value="settings.general.storyApiModel"
             :options="stApiModelOptions"
-            @update="(value) => patch('storyApiModel', value)"
+            @update="(value) => { patch('storyApiModel', value); pushVoiceRouteToStApi(selectedStApiProfile?.id || '', value); }"
           />
           <input
             class="vv-input"
@@ -805,7 +806,7 @@ function resetAll(): void {
             :value="settings.general.storyApiModel"
             :placeholder="selectedStApiProfile.model || '例如 gpt-4o-mini / gemini-2.5-flash'"
             @input="patch('storyApiModel', ($event.target as HTMLInputElement).value.trim())"
-            @change="patch('storyApiModel', ($event.target as HTMLInputElement).value.trim())"
+            @change="(e) => { const v = (e.target as HTMLInputElement).value.trim(); patch('storyApiModel', v); pushVoiceRouteToStApi(selectedStApiProfile?.id || '', v); }"
           />
         </div>
       </div>

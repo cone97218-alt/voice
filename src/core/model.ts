@@ -1,7 +1,7 @@
 import { getSTContext } from './env';
 import { request } from './http';
 import { maskExtraBlocks, stripExtraText } from './outgoing';
-import { activeDialogueFormat, getSettings, type StoryChannel } from './settings';
+import { activeDialogueFormat, getSettings, updateSettings, type StoryChannel } from './settings';
 import { applyPlan } from './protocol';
 
 /**
@@ -196,6 +196,73 @@ async function callStApiChat(messages: ChatMessage[]): Promise<{ text: string; c
       ? choice.map((item: any) => (typeof item === 'string' ? item : String(item?.text || ''))).join('')
       : '';
   return { text, channel: `stapi:${profile.name}`, model: String(data?.model || model) };
+}
+
+export function pushVoiceRouteToStApi(profileId: string, model: string): void {
+  const ctx = getSTContext() as { extensionSettings?: Record<string, any>; saveSettingsDebounced?: () => void } | null;
+  const vault = ctx?.extensionSettings?.apiVault;
+  if (!vault || typeof vault !== 'object') return;
+  if (!vault.extensionRoutes || typeof vault.extensionRoutes !== 'object') vault.extensionRoutes = {};
+  const pid = String(profileId || '').trim();
+  const mod = String(model || '').trim();
+  const prev = vault.extensionRoutes.voice;
+  if (prev?.profileId === pid && prev?.model === mod) return;
+  vault.extensionRoutes.voice = { profileId: pid, model: mod };
+  ctx?.saveSettingsDebounced?.();
+  try {
+    hostWindow.dispatchEvent(new CustomEvent('stapi:route-updated-from-ext', {
+      detail: { extId: 'voice', profileId: pid, model: mod },
+    }));
+  } catch { /* ignore */ }
+}
+
+export function registerVoiceStApiConsumer(): () => void {
+  const ctx = getSTContext() as { extensionSettings?: Record<string, any> } | null;
+  const route = ctx?.extensionSettings?.apiVault?.extensionRoutes?.voice;
+  if (route && typeof route === 'object') {
+    const rPid = typeof route.profileId === 'string' ? route.profileId.trim() : '';
+    const rModel = typeof route.model === 'string' ? route.model.trim() : '';
+    const g = getSettings().general;
+    if ((rPid && g.storyApiProfileId !== rPid) || ((rPid || rModel) && g.storyApiModel !== rModel)) {
+      updateSettings({
+        general: { ...g, storyApiProfileId: rPid || g.storyApiProfileId, storyApiModel: rModel },
+      });
+    }
+  }
+  const win = hostWindow as Record<string, any>;
+  const reg = (win.__STAPI_CONSUMERS__ ||= {});
+  const entry = {
+    id: 'voice',
+    name: '独立语音端',
+    desc: '正文配音标注 · AI 挑音色',
+    icon: 'fa-microphone-lines',
+    order: 60,
+    getRoute: () => {
+      const g = getSettings().general;
+      return {
+        profileId: String(g.storyApiProfileId || '').trim(),
+        model: String(g.storyApiModel || '').trim(),
+      };
+    },
+    onRouteChange: (next: { profileId?: string; model?: string }) => {
+      const g = getSettings().general;
+      updateSettings({
+        general: {
+          ...g,
+          storyApiProfileId: typeof next?.profileId === 'string' ? next.profileId.trim() : '',
+          storyApiModel: typeof next?.model === 'string' ? next.model.trim() : '',
+        },
+      });
+    },
+  };
+  reg.voice = entry;
+  try { hostWindow.dispatchEvent(new CustomEvent('stapi:consumers-changed')); } catch { /* ignore */ }
+  return () => {
+    if (win.__STAPI_CONSUMERS__?.voice === entry) {
+      delete win.__STAPI_CONSUMERS__.voice;
+      try { hostWindow.dispatchEvent(new CustomEvent('stapi:consumers-changed')); } catch { /* ignore */ }
+    }
+  };
 }
 
 export function modelReady(): boolean {
