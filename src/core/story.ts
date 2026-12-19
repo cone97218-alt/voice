@@ -638,9 +638,9 @@ function parseWithKnownFormats(raw: string, format: string): DialogueLine[] {
   return [];
 }
 
-/** 从缓存点亮"可播放"（每层楼一次，别每帧都查 IDB） */
+/** 从缓存点亮"可播放"（不截断前 80 条，长楼层全部声波都会点亮） */
 async function warmStates(host: HTMLElement): Promise<void> {
-  const nodes = [...host.querySelectorAll<HTMLElement>('[data-vv-play="1"]')].slice(0, 80);
+  const nodes = [...host.querySelectorAll<HTMLElement>('[data-vv-play="1"]')];
   for (const node of nodes) {
     const key = node.dataset.vvKey || '';
     const text = node.dataset.vvText || '';
@@ -2882,6 +2882,7 @@ async function annotateMessage(
       if (roles.picked.length) bits.push(`自动挑好了 ${roles.picked.join('、')} 的音色`);
       else if (roles.missing.length && getSettings().general.autoVoice !== true) bits.push(`${roles.missing.join('、')} 还没音色，去配音页配一下`);
       report(roles.missing.length && !roles.picked.length ? 'warning' : 'success', bits.join(' · '));
+      if (result.truncated) report('warning', `#${mesid} 模型输出达到上限被截断，后半段可能有漏标（建议换更大输出的模型或重试）`);
       if (result.unmatched) report('warning', `有 ${result.unmatched} 句没能在正文里精确找到，已跳过（原句必须一字不差）`);
       if (roles.note) report('warning', roles.note);
     }

@@ -82,7 +82,7 @@ function isGoogleGeminiUrl(url: string): boolean {
 }
 
 /** 直接使用 ST-API（API 管理）中勾选的渠道与模型发起文字请求（未选时回落第一条可用渠道） */
-async function callStApiChat(messages: ChatMessage[]): Promise<{ text: string; channel: string; model: string }> {
+async function callStApiChat(messages: ChatMessage[]): Promise<{ text: string; channel: string; model: string; truncated?: boolean }> {
   const general = getSettings().general;
   const profiles = listStApiProfiles();
   if (!profiles.length) {
@@ -125,7 +125,7 @@ async function callStApiChat(messages: ChatMessage[]): Promise<{ text: string; c
       },
       body: JSON.stringify({
         model,
-        max_tokens: 16384,
+        max_tokens: 32768,
         ...(systemText ? { system: systemText } : {}),
         messages: chatMsgs.length ? chatMsgs : [{ role: 'user', content: '' }],
       }),
@@ -138,7 +138,7 @@ async function callStApiChat(messages: ChatMessage[]): Promise<{ text: string; c
     const text = Array.isArray(data?.content)
       ? data.content.filter((b: any) => b?.type === 'text').map((b: any) => String(b.text || '')).join('')
       : '';
-    return { text, channel: `stapi:${profile.name}`, model };
+    return { text, channel: `stapi:${profile.name}`, model, truncated: data?.stop_reason === 'max_tokens' };
   }
 
   // 2) Google Gemini 官方接口
@@ -166,7 +166,8 @@ async function callStApiChat(messages: ChatMessage[]): Promise<{ text: string; c
     }
     const parts = data?.candidates?.[0]?.content?.parts;
     const text = Array.isArray(parts) ? parts.map((p: any) => String(p?.text || '')).join('') : '';
-    return { text, channel: `stapi:${profile.name}`, model };
+    const finish = String(data?.candidates?.[0]?.finishReason || '');
+    return { text, channel: `stapi:${profile.name}`, model, truncated: finish === 'MAX_TOKENS' };
   }
 
   // 3) OpenAI 兼容接口（绝大多数中转/反代/DeepSeek/OpenRouter 等）
@@ -178,18 +179,23 @@ async function callStApiChat(messages: ChatMessage[]): Promise<{ text: string; c
     if (/^https?:\/\/[^/?#]+$/i.test(c)) return `${c}/v1`;
     return c;
   };
-  const readSse = async (resp: Response): Promise<string> => {
+  const readSse = async (resp: Response): Promise<{ text: string; truncated: boolean }> => {
     const reader = resp.body?.getReader?.();
     if (!reader) {
       const d = await resp.json().catch(() => null);
-      const msg = d?.choices?.[0]?.message;
+      const ch = d?.choices?.[0];
+      const msg = ch?.message;
       const c = typeof msg?.content === 'string' ? msg.content : '';
-      return c.trim() || String(msg?.reasoning ?? msg?.reasoning_content ?? msg?.thinking ?? '').trim();
+      return {
+        text: c.trim() || String(msg?.reasoning ?? msg?.reasoning_content ?? msg?.thinking ?? '').trim(),
+        truncated: ch?.finish_reason === 'length' || ch?.finish_reason === 'max_tokens',
+      };
     }
     const decoder = new TextDecoder();
     let buf = '';
     let out = '';
     let reasoningOut = '';
+    let truncated = false;
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
@@ -205,6 +211,7 @@ async function callStApiChat(messages: ChatMessage[]): Promise<{ text: string; c
           const json = JSON.parse(payload);
           if (json?.error) throw new Error(json.error.message || '接口返回错误');
           const choice = json?.choices?.[0];
+          if (choice?.finish_reason === 'length' || choice?.finish_reason === 'max_tokens') truncated = true;
           const src = choice?.delta ?? choice?.message;
           const delta = src?.content ?? choice?.text;
           if (typeof delta === 'string') out += delta;
@@ -215,11 +222,12 @@ async function callStApiChat(messages: ChatMessage[]): Promise<{ text: string; c
         }
       }
     }
-    return out.trim() || reasoningOut.trim();
+    return { text: out.trim() || reasoningOut.trim(), truncated };
   };
 
   if (ctx) {
-    const ac = new AbortController();
+    const AcCtor = (hostWindow as any).AbortController || AbortController;
+    const ac = new AcCtor();
     const timer = setTimeout(() => ac.abort(), llmTimeoutMs);
     try {
       const headers = typeof ctx.getRequestHeaders === 'function'
@@ -236,7 +244,6 @@ async function callStApiChat(messages: ChatMessage[]): Promise<{ text: string; c
           model,
           messages,
           temperature: 0.3,
-          max_tokens: 16384,
           stream: true,
         }),
       });
@@ -244,9 +251,9 @@ async function callStApiChat(messages: ChatMessage[]): Promise<{ text: string; c
         const errText = await resp.text().catch(() => '');
         throw new Error(`API 请求失败（${profile.name}，HTTP ${resp.status}）：${errText.slice(0, 200)}`);
       }
-      const text = await readSse(resp);
-      if (!text) throw new Error(`API 返回空内容（${profile.name}）`);
-      return { text, channel: `stapi:${profile.name}`, model };
+      const sse = await readSse(resp);
+      if (!sse.text) throw new Error(`API 返回空内容（${profile.name}）`);
+      return { text: sse.text, channel: `stapi:${profile.name}`, model, truncated: sse.truncated };
     } catch (err: any) {
       if (err?.name === 'AbortError') {
         throw new Error(`API 请求超时（>${Math.round(llmTimeoutMs / 1000)}秒，${profile.name}）`);
@@ -257,7 +264,7 @@ async function callStApiChat(messages: ChatMessage[]): Promise<{ text: string; c
     }
   }
 
-  // 无 ST 上下文时兜底直连
+  // 无 ST 上下文时兜底直连（不强设 max_tokens，走模型自身最大输出上限）
   const endpoint = normalizeOpenAIEndpoint(base);
   const res = await request(endpoint, {
     method: 'POST',
@@ -270,7 +277,6 @@ async function callStApiChat(messages: ChatMessage[]): Promise<{ text: string; c
       model,
       messages,
       temperature: 0.3,
-      max_tokens: 16384,
     }),
   });
   const data = await res.json().catch(() => null);
@@ -278,7 +284,8 @@ async function callStApiChat(messages: ChatMessage[]): Promise<{ text: string; c
     const msg = data?.error?.message || data?.message || `HTTP ${res.status}`;
     throw new Error(`API 请求失败（${profile.name}）：${msg}`);
   }
-  const msgObj = data?.choices?.[0]?.message;
+  const chObj = data?.choices?.[0];
+  const msgObj = chObj?.message;
   const choice = msgObj?.content;
   const text = (typeof choice === 'string'
     ? choice
@@ -286,7 +293,8 @@ async function callStApiChat(messages: ChatMessage[]): Promise<{ text: string; c
       ? choice.map((item: any) => (typeof item === 'string' ? item : String(item?.text || ''))).join('')
       : ''
   ).trim() || String(msgObj?.reasoning ?? msgObj?.reasoning_content ?? msgObj?.thinking ?? '').trim();
-  return { text, channel: `stapi:${profile.name}`, model: String(data?.model || model) };
+  const truncated = chObj?.finish_reason === 'length' || chObj?.finish_reason === 'max_tokens';
+  return { text, channel: `stapi:${profile.name}`, model: String(data?.model || model), truncated };
 }
 
 export function pushVoiceRouteToStApi(profileId: string, model: string): void {
@@ -388,6 +396,8 @@ export interface AnnotateResult {
   sounds: number;
   speakers: string[];
   unmatched: number;
+  /** 模型输出是否达到上限被截断（后半段可能漏标） */
+  truncated?: boolean;
 }
 
 /**
@@ -440,6 +450,7 @@ export async function annotateReply(
     sounds: applied.sounds,
     speakers: applied.speakers,
     unmatched: applied.unmatched,
+    truncated: result.truncated === true,
   };
 }
 
